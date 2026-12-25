@@ -40,17 +40,39 @@ function summarize(rows) {
 
 function countReasons(rows) {
   const counts = new Map();
-  for (const row of rows) for (const reason of row.miss_reason.split(";").map(x => x.trim()).filter(Boolean)) {
-    counts.set(reason, (counts.get(reason) || 0) + 1);
+  for (const row of rows) {
+    const raw = row.miss_reason.trim();
+    if (!raw) continue;
+    const reasons = raw.startsWith("No single entry indicator explains") ? ["UNEXPLAINED_LOSS_REQUIRES_CANDLE_REVIEW"] : raw.split(";").map(x => x.trim()).filter(x => x && !x.startsWith("review the full candle path"));
+    for (const reason of reasons) counts.set(reason, (counts.get(reason) || 0) + 1);
   }
   return [...counts.entries()].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason));
+}
+
+function groupMarketWindows(trades) {
+  const groups = new Map();
+  for (const row of trades) {
+    // Multiple entries in one contract window are correlated observations, not
+    // independent evidence. Group by ticker + side before the chronological split.
+    const key = row.ticker ? row.ticker + "|" + row.direction : (row.call_key || row.created_at || String(groups.size));
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return [...groups.values()].map(members => {
+    const sorted = members.slice().sort((a, b) => Date.parse(a.created_at || a.time || 0) - Date.parse(b.created_at || b.time || 0));
+    const base = readFeatures(sorted[0]);
+    const avgNet = members.reduce((sum, row) => sum + (finite(row.net_pnl_per_contract) ?? 0), 0) / members.length;
+    const outcomes = members.map(x => Number(x.won) === 1);
+    return { ...base, net: avgNet, won: outcomes.every(x => x) ? true : outcomes.every(x => !x) ? false : avgNet > 0, entry_count: members.length };
+  });
 }
 
 export function buildLearningReport(trades = []) {
   // Only settlement-verified, priced trades qualify. Sort by settlement time before
   // splitting so recent outcomes can never leak into the historical training segment.
-  const rows = trades.filter(x => x.status === "RESOLVED" && x.won !== null && finite(x.net_pnl_per_contract) !== null)
-    .map(readFeatures).sort((a, b) => Date.parse(a.settled_at || 0) - Date.parse(b.settled_at || 0));
+  const eligibleTrades = trades.filter(x => x.status === "RESOLVED" && x.won !== null && finite(x.net_pnl_per_contract) !== null);
+  const tradeEntries = eligibleTrades.length;
+  const rows = groupMarketWindows(eligibleTrades).sort((a, b) => Date.parse(a.settled_at || 0) - Date.parse(b.settled_at || 0));
   const splitAt = Math.floor(rows.length * .7), training = rows.slice(0, splitAt), holdout = rows.slice(splitAt);
   const directions = {};
   for (const direction of ["UP", "DOWN"]) {
@@ -77,11 +99,13 @@ export function buildLearningReport(trades = []) {
 
   const recent = rows.slice(-10).reverse().map(x => ({
     ticker: x.ticker, direction: x.direction, settled_at: x.settled_at,
-    won: x.won, net_per_contract: x.net, miss_reason: x.miss_reason || null
+    entry_count: x.entry_count, won: x.won, average_net_per_contract: x.net, miss_reason: x.miss_reason || null
   }));
   return {
     model: "SETTLEMENT_FEEDBACK_V2",
     settled_sample: rows.length,
+    settled_trade_entries: tradeEntries,
+    independent_market_windows: rows.length,
     chronological_split: { method: "First 70% of settlement-ordered trades for historical analysis; final 30% untouched holdout.", training_sample: training.length, holdout_sample: holdout.length },
     overall: { ...summarize(rows), chronological_training: summarize(training), untouched_holdout: summarize(holdout) },
     directions, cohorts, recommendations,
