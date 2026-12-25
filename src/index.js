@@ -81,6 +81,16 @@ async function snapshot(){
   return out;
 }
 
+async function persistObservation(env,d){
+ if(!env.DB)return;
+ const m=d?.kalshi?.market,s=d?.signal||{},ticker=m?.ticker;
+ if(!ticker)return;
+ const now=new Date(),minute=new Date(Math.floor(now.getTime()/60000)*60000).toISOString();
+ const key=ticker+"|"+minute;
+ const metrics=s.metrics||{};
+ await env.DB.prepare("INSERT OR IGNORE INTO market_observations(observation_key,ticker,observed_at,direction,setup,confidence,spot_price,strike,seconds_remaining,diagnostic_json) VALUES(?,?,?,?,?,?,?,?,?,?)")
+ .bind(key,ticker,minute,["UP","DOWN"].includes(s.direction)?s.direction:"WAIT",s.setup||"NONE",s.confidence??null,metrics.price??null,m.floor_strike??m.cap_strike??null,s.seconds_remaining??null,JSON.stringify({reasons:s.reasons||[],metrics,kalshi:{yes_ask:m.yes_ask??null,no_ask:m.no_ask??null}})).run();
+}
 async function persistSignal(env,d){
  if(!env.DB)return;const m=d?.kalshi?.market,s=d?.signal;if(!m?.ticker||!["UP","DOWN"].includes(s?.direction))return;
  const setup=s.setup&&s.setup!=="NONE"?s.setup:"GENERAL",raw=s.direction==="UP"?(m.yes_ask_dollars??m.yes_ask):(m.no_ask_dollars??m.no_ask);
@@ -101,11 +111,12 @@ async function resolvePending(env){
 async function performance(env){
  if(!env.DB)return {ok:false,error:"Persistent database is not configured.",calls:[],summary:{}};
  const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason FROM trade_calls ORDER BY created_at DESC LIMIT 1000").all();
+ const observationCount=(await env.DB.prepare("SELECT COUNT(*) AS n FROM market_observations").first())?.n||0;
  const done=results.filter(x=>x.status==="RESOLVED"),wins=done.filter(x=>x.won===1).length,losses=done.filter(x=>x.won===0).length;
- return {ok:true,calls:results,summary:{total:results.length,settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:done.reduce((a,x)=>a+(Number(x.net_pnl_per_contract)||0),0)}};
+ return {ok:true,calls:results,summary:{total:results.length,observations:observationCount,settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:done.reduce((a,x)=>a+(Number(x.net_pnl_per_contract)||0),0)}};
 }
 
-export default {async fetch(request,env){
+export default {async fetch(request,env,ctx){
   const url=new URL(request.url);
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:CORS});
   if(url.pathname==="/api/health")return json({ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database:!!env.DB});
@@ -117,8 +128,8 @@ export default {async fetch(request,env){
     catch(e){return json({ok:false,ticker,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
-    try{const d=await snapshot();await persistSignal(env,d);if(ctx?.waitUntil)ctx.waitUntil(resolvePending(env).catch(e=>console.error("background settlement check failed",String(e))));return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
+    try{const d=await snapshot();await persistObservation(env,d);await persistSignal(env,d);if(ctx?.waitUntil)ctx.waitUntil(resolvePending(env).catch(e=>console.error("background settlement check failed",String(e))));return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   return env.ASSETS.fetch(request);
-},async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{try{const d=await snapshot();await persistSignal(env,d);await resolvePending(env);}catch(e){console.error("scheduled tracking failed",String(e));}})());}};
+},async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{try{const d=await snapshot();await persistObservation(env,d);await persistSignal(env,d);await resolvePending(env);}catch(e){console.error("scheduled tracking failed",String(e));}})());}};
