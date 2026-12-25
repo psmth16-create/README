@@ -116,7 +116,7 @@ test("authenticated monitor health contains coarse paper tape only and owner con
  assert.equal((await fetch("/api/paper-tape",{headers:{Authorization:"Bearer "+env.MONITOR_TOKEN}})).status,401);
  const login=await fetch("/auth/admin",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({password:env.ADMIN_PASSWORD})});
  const headers={Cookie:login.headers.get("Set-Cookie").split(";")[0]};
- const admin=await (await fetch("/admin",{headers})).text();assert.match(admin,/Independent paper decisions/);assert.match(admin,/Pre-D1 learning\/risk gate; no actual trades/);assert.match(admin,/refreshTape/);
+ const admin=await (await fetch("/admin",{headers})).text();assert.match(admin,/Independent paper decisions/);assert.match(admin,/Decision reason associations/);assert.match(admin,/Pre-D1 learning\/risk gate; no actual trades/);assert.match(admin,/refreshTape/);
  assert.doesNotMatch(await (await fetch("/admin")).text(),/Independent paper decisions/);
 });
 
@@ -137,7 +137,7 @@ test("forward exact horizons score captured, abstention, late and missing separa
   report=await readPaperTape(env);assert.equal(report.exact_horizon_summary.finalized_binary_contracts,0);
   now+=5*MIN;await call(null,async()=>({market:{ticker,status:"finalized",result:"no"}}));
   report=await readPaperTape(env);let x=report.exact_horizon_summary;
-  assert.equal(x.finalized_binary_contracts,1);assert.equal(x.horizons[0].forecast.by_direction.UP.incorrect,1);assert.equal(x.horizons[0].hypothetical_entry.by_direction.DOWN.correct,1);
+  assert.equal(x.finalized_binary_contracts,1);assert.equal(x.reason_attribution.attributed_finalized_contracts,1);assert.equal(x.reason_attribution.horizons[0].dimensions.forecast_basis.STRICT_UNSPECIFIED.forecast.by_direction.UP.incorrect,1);assert.equal(x.horizons[0].forecast.by_direction.UP.incorrect,1);assert.equal(x.horizons[0].hypothetical_entry.by_direction.DOWN.correct,1);
   assert.equal(x.horizons[0].hypothetical_entry.net_after_estimated_cost,.4);assert.equal(x.horizons[0].forecast.coverage,1);
   assert.equal(x.horizons[1].missing,1);assert.equal(x.horizons[1].forecast.coverage,0);assert.equal(x.horizons[2].late,1);assert.equal(x.horizons[2].hypothetical_entry.calls,0);
   // A second contract with an abstention at the exact third minute.
@@ -147,7 +147,7 @@ test("forward exact horizons score captured, abstention, late and missing separa
   x=(await readPaperTape(env)).exact_horizon_summary;assert.equal(x.finalized_binary_contracts,2);assert.equal(x.horizons[1].abstain,1);assert.equal(x.horizons[1].missing,1);assert.equal(x.horizons[1].forecast.coverage,0);
   // Repeated resolve attempts cannot increment daily bucket and raw prune doesn't erase it.
   now+=MIN;await call(null,async(t)=>({market:{ticker:t,status:"finalized",result:"yes"}}));
-  now+=4*86400000;await call(null);report=await readPaperTape(env);assert.equal(report.summary.contracts,0);assert.equal(report.exact_horizon_summary.finalized_binary_contracts,2);assert.equal([...map.keys()].filter(k=>k.startsWith("h:")).length,1);
+  now+=4*86400000;await call(null);report=await readPaperTape(env);assert.equal(report.summary.contracts,0);assert.equal(report.exact_horizon_summary.finalized_binary_contracts,2);assert.equal(report.exact_horizon_summary.reason_attribution.attributed_finalized_contracts,2);assert.equal([...map.keys()].filter(k=>k.startsWith("h:")).length,1);
   now+=30*86400000;await call(null);report=await readPaperTape(env);assert.equal(report.exact_horizon_summary.finalized_binary_contracts,0);assert.equal([...map.keys()].filter(k=>k.startsWith("h:")).length,0);
  }finally{Date.now=realNow;}
 });
