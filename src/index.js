@@ -74,6 +74,7 @@ async function snapshot(){
       }catch(e){out.candles={ok:false,count:0,source:null,error:"Kraken: "+String(krakenError.message||krakenError)+"; Coinbase: "+String(e.message||e)};}
     }
   }
+  if(!out.kraken.ok&&candles.length&&String(out.candles.source||"").startsWith("Kraken")){out.kraken.ok=true;out.kraken.price=candles[candles.length-1].close;out.kraken.source="Kraken latest completed 1-minute candle (ticker fallback)";out.kraken.error=null;}
   out.candles.series=candles.slice(-180);
   out.signal=analyzeMarket({candles,market:out.kalshi.market,now:Date.now()});
   return out;
