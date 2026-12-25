@@ -1,0 +1,8 @@
+{
+  "name": "btc-kalshi-paper-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}
