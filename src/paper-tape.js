@@ -11,6 +11,7 @@ const key=(close,ticker)=>"c:"+String(close).padStart(13,"0")+":"+ticker;
 const pendingKey=(when,k)=>"p:"+String(when).padStart(13,"0")+":"+k;
 const iso=t=>new Date(t).toISOString();
 const num=v=>typeof v==="number"&&Number.isFinite(v)?v:null;
+const HEALTH_GRACE=5*MIN, HEALTH_STALE=3*MIN;
 const response=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
 
 export function tapeObservation(snapshot,now=Date.now()){
@@ -62,11 +63,19 @@ function summarize(rows){
   first_quote_eligible_buy_per_contract:{...score(buys),coverage:rows.length?buys.length/rows.length:null,settled:pricedSettled.length,hypothetical_net:net(pricedSettled),net_by_direction:Object.fromEntries(["UP","DOWN"].map(d=>[d,net(pricedSettled.filter(r=>r.direction===d))]))}};
 }
 
+// Only a single compact row is read; no report scans or raw decision fields.
+export function paperTapeHealth(meta,now=Date.now()){
+ const first=num(meta?.first_attempt_at),attempt=num(meta?.latest_attempt_at),capture=num(meta?.latest_observation_at),gap=num(meta?.latest_gap_at);
+ const status=capture===null?(first!==null&&now-first<HEALTH_GRACE?"COLLECTING":"EMPTY"):now-capture>=HEALTH_STALE?"STALE":gap!==null&&gap>capture?"GAP":"HEALTHY";
+ return {ok:true,status,as_of:iso(now),first_attempt_at:first,latest_attempt_at:attempt,latest_observation_at:capture,latest_gap_at:gap,observations_recorded:Number.isSafeInteger(meta?.observations_recorded)?meta.observations_recorded:0,scope:"Since health tracking enabled",freshness_limit_ms:HEALTH_STALE,initial_grace_ms:HEALTH_GRACE};
+}
+
 export class PaperDecisionTape{
  constructor(state){this.storage=state.storage;}
  async fetch(request){
   const path=new URL(request.url).pathname,now=Date.now(),store=this.storage;
   try{
+   if(path==="/health"&&request.method==="GET")return response(paperTapeHealth(await store.get("health"),now));
    if(path==="/report"&&request.method==="GET"){
     const rows=[...(await store.list({prefix:"c:",start:"c:"+String(now-RETENTION),reverse:true,limit:MAX_CONTRACTS})).values()];
     const gaps=await store.get("gaps")||[];
@@ -82,7 +91,10 @@ export class PaperDecisionTape{
      // At most 3 days of rows; prune oldest on every scheduled collection.
      const old=await tx.list({prefix:"c:",end:"c:"+String(now-RETENTION),limit:16});
      for(const [k,r] of old){if(r.pending_key)await tx.delete(r.pending_key);await tx.delete(k);}
+     const meta=await tx.get("health")||{first_attempt_at:now,latest_attempt_at:now,latest_observation_at:null,latest_gap_at:null,observations_recorded:0};
+     meta.latest_attempt_at=now;
      if(!o){
+      meta.latest_gap_at=now;
       const gaps=(await tx.get("gaps")||[]).filter(t=>t>=now-RETENTION),minute=Math.floor(now/MIN)*MIN;
       if(!gaps.includes(minute))await tx.put("gaps",[...gaps,minute].slice(-4321));
      }else{
@@ -93,8 +105,11 @@ export class PaperDecisionTape{
        r.observations.push(o);r.observations.sort((a,b)=>a.observed_at-b.observed_at);
        await tx.put(k,r);
        if(fresh)await tx.put(r.pending_key,k);
+       meta.latest_observation_at=Math.max(meta.latest_observation_at??0,o.observed_at);
+       meta.observations_recorded++;
       }
      }
+     await tx.put("health",meta);
      const due=await tx.list({prefix:"p:",end:"p:"+String(now+1),limit:MAX_PENDING});
      return response({ok:true,due:[...due].map(([pending_key,k])=>({pending_key,key:k,ticker:k.split(":")[2]}))});
     });
@@ -153,4 +168,14 @@ export async function collectPaperTape(env,snapshot,lookup,now=Date.now()){
 }
 export async function readPaperTape(env){
  try{return await call(env,"/report");}catch{return {ok:false,error:"Independent paper tape unavailable; no observation assumed."};}
+}
+
+// The external health API forwards only validated coarse fields. Never return
+// raw DO payloads or provider error strings to the monitor.
+export async function readPaperTapeHealth(env){
+ try{
+  const data=await call(env,"/health");
+  if(!["COLLECTING","EMPTY","STALE","GAP","HEALTHY"].includes(data.status))throw Error("Tape status unavailable");
+  return paperTapeHealth(data);
+ }catch{return {ok:false,status:"UNAVAILABLE",latest_observation_at:null,observations_recorded:null};}
 }

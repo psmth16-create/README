@@ -1,5 +1,5 @@
 import {createHmac} from "node:crypto";
-import {classifyResearchHealth,safeHistoryIssue} from "./health-status.mjs";
+import {classifyResearchHealth,safeHistoryIssue,classifyTapeHealth} from "./health-status.mjs";
 const base = process.env.DASHBOARD_URL || "https://autumn-dawn-7169.psmth16.workers.dev";
 const timeoutMs = 45000;
 const monitorToken=process.env.CLOUDFLARE_API_TOKEN?createHmac("sha256",process.env.CLOUDFLARE_API_TOKEN).update("btc-dashboard-health-monitor-v1").digest("hex"):null;
@@ -32,6 +32,10 @@ try {
   const health = await read("/api/health");
   check("Worker health", health.ok === true && health.service === "btc-kalshi-auto-analysis-bot", "service health returned");
   check("D1 database", health.database === true, health.database===true?"Database binding present":"Database binding missing");
+
+  const tape=classifyTapeHealth(health.paper_tape);
+  if(tape.status==="WARN")warn("Independent paper decision tape",tape.detail);
+  else check("Independent paper decision tape",tape.status==="PASS",tape.detail);
 
   const snapshot = await read("/api/snapshot");
   check("Snapshot response", !!snapshot.timestamp && !!snapshot.signal && !!snapshot.kalshi, "Snapshot structure returned");
