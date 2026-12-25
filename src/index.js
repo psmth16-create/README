@@ -1,3 +1,4 @@
+import {ownerVolatilityResearch} from "./owner-volatility-research.js";
 import {ownerExperimentalPriceForecast} from "./owner-experimental-forecast.js";
 import { analyzeMarket, backtest15m } from "./strategy.js";
 import {createSnapshotReader,within,coherentSnapshot,staleSnapshot} from "./snapshot-cache.js";
@@ -815,7 +816,8 @@ el("admissionRefreshTop").addEventListener("click",()=>el("admissionRefresh").cl
       // Never pass it to analyzeMarket, entry eligibility, tracking or paper tape.
       const ownerExperiment=isOwner&&!monitorAuth&&request.method==="GET"&&url.pathname==="/api/snapshot";
       const experimental=ownerExperiment?{experimental_price_forecast:ownerExperimentalPriceForecast(freshCore,Date.now())}:{};
-      return await refreshApprovedCookie(json({...d,...experimental,release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()}));
+      const volatility=ownerExperiment&&env.OWNER_VOLATILITY_RESEARCH_ENABLED!=="false"?{experimental_volatility_research:ownerVolatilityResearch(freshCore,Date.now())}:{};
+      return await refreshApprovedCookie(json({...d,...experimental,...volatility,release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()}));
     }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString(),release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
