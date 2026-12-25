@@ -217,7 +217,7 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  // after the live entry setup loses its candle/structure confirmation.
  if(direction==="UP"&&!((bullishConfirm||bullReversal||earlyBull||developingBull))){direction="WAIT";setup="NONE";score=0;reasons.push("UP entry expired: the live bullish setup is no longer confirmed.");}
  if(direction==="DOWN"&&!((bearishConfirm||bearReversal||earlyBear||developingBear||(supplyHold&&downFrames>=2&&mac?.histogram<0&&r1>=30&&r1<=65)))){direction="WAIT";setup="NONE";score=0;reasons.push("DOWN entry expired: bearish continuation or supply-rejection confirmation is no longer valid.");}
- if(seconds!==null&&seconds<90){direction="WAIT";setup="NONE";score=0;reasons.push("Main entry blocked: less than 90 seconds remain.");}
+ if(seconds!==null&&seconds<=60){direction="WAIT";setup="NONE";score=0;reasons.push("Main entry blocked: 60 seconds or less remain.");}
  const nearestZoneByDistance=(type)=>supplyDemand.filter(z=>z.type===type).sort((a,b)=>Math.abs((a.low+a.high)/2-last.close)-Math.abs((b.low+b.high)/2-last.close))[0]||null;
  const nearestDemand=nearestZoneByDistance("DEMAND"),nearestSupply=nearestZoneByDistance("SUPPLY");
  const contractOpen=market?.open_time?Date.parse(market.open_time):null;
