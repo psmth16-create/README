@@ -23,11 +23,13 @@ test("coherent refresh preserves the previous chart/ticker/timestamp across inco
  now+=1000*121;const aged=await read();assert.equal(aged.snapshot_status,"UNAVAILABLE");assert.equal(aged.kalshi.market,null);
  now+=4000;mode="good";good=fixture(now,"RECOVERED");const recovery=await read();assert.equal(recovery.snapshot_status,"LIVE");assert.equal(recovery.kalshi.market.ticker,"RECOVERED");
 });
-test("single-flight warm refresh returns bounded stale display and background completion recovers without additional provider calls",async()=>{
+test("single-flight warm refresh keeps still-verified data live until conservative age bound, then fails closed",async()=>{
  let now=1_800_000_000_000,calls=0,resolve;const old=fixture(now),ctx={waitUntil(p){this.pending=p;}};
  const read=createSnapshotReader({clock:()=>now,warmBudgetMs:5,read:()=>++calls===1?Promise.resolve(old):new Promise(r=>{resolve=r;})});
  assert.equal((await read(ctx)).snapshot_status,"LIVE");now+=2000;
- const [a,b]=await Promise.all([read(ctx),read(ctx)]);assert.equal(a.snapshot_status,"STALE");assert.equal(b.snapshot_status,"STALE");assert.equal(calls,2);assert.ok(ctx.pending);
+ const [a,b]=await Promise.all([read(ctx),read(ctx)]);assert.equal(a.snapshot_status,"LIVE");assert.equal(b.snapshot_status,"LIVE");assert.equal(a.snapshot_refreshing,true);assert.equal(a.timestamp,old.timestamp);assert.equal(a.snapshot_age_ms,2000);assert.equal(calls,2);assert.ok(ctx.pending);
+ now+=3000;const still=await read(ctx);assert.equal(still.snapshot_status,"LIVE");assert.equal(still.snapshot_age_ms,5000);assert.equal(calls,2);
+ now+=2001;const stale=await read(ctx);assert.equal(stale.snapshot_status,"STALE");assert.equal(stale.kalshi.orderbook,null);assert.equal(stale.signal.paper_entry.eligible,false);
  resolve(fixture(now,"NEXT"));await ctx.pending;assert.equal((await read(ctx)).snapshot_status,"LIVE");assert.equal((await read(ctx)).kalshi.market.ticker,"NEXT");assert.equal(calls,2);
 });
 test("cold bounded wait fails closed, no fake timestamps; expiry and optional reads cannot manufacture freshness",async()=>{
@@ -40,4 +42,16 @@ test("cold bounded wait fails closed, no fake timestamps; expiry and optional re
  assert.equal(staleSnapshot(last,now).kalshi.orderbook,null);
  const fallback={ok:false};assert.equal(await within(Promise.reject(Error("private")),5,fallback),fallback);
  assert.equal(await within(new Promise(()=>{}),5,fallback),fallback);
+});
+
+test("known incomplete result or contract expiry immediately inhibits reuse even under 7 seconds",async()=>{
+ let now=1_800_000_000_000,calls=0,resolve;
+ const old=fixture(now),ctx={waitUntil(p){this.pending=p;}},read=createSnapshotReader({clock:()=>now,warmBudgetMs:5,read:()=>++calls===1?Promise.resolve(old):new Promise(r=>{resolve=r;})});
+ await read(ctx);now+=3000;assert.equal((await read(ctx)).snapshot_refreshing,true);
+ resolve({...fixture(now),kalshi:{ok:false,market:null}});await ctx.pending;
+ now+=1;const stale=await read(ctx);assert.equal(stale.snapshot_status,"STALE");assert.equal(stale.signal.paper_entry.eligible,false);assert.equal(calls,2);
+ let phase=0,endResolve;const end=fixture(now);end.kalshi.market.close_time=new Date(now+2000).toISOString();
+ const atEnd=createSnapshotReader({clock:()=>now,warmBudgetMs:5,read:()=>phase++===0?Promise.resolve(end):new Promise(r=>{endResolve=r;})});
+ await atEnd(ctx);now+=2001;const expired=await atEnd(ctx);assert.equal(expired.snapshot_status,"STALE");assert.equal(expired.kalshi.orderbook,null);
+ endResolve(fixture(now,"AFTER"));await ctx.pending;
 });
