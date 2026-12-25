@@ -29,7 +29,7 @@ export function evaluateExitAdvisor({position,market,signal}={}) {
   if(netPerContract>0&&confirmations>=2){status="TAKE_PROFIT";label="TAKE PROFIT";reason="The position is currently profitable after estimated entry and exit fees, and at least two reversal warnings oppose the position. Consider protecting the available gain.";}
   else if(netPerContract<=0&&confirmations>=2){status="EXIT_WARNING";label="EXIT RISK";reason="The position is below break-even after estimated fees and multiple market signals oppose it. Review the risk rather than assuming a recovery.";}
   else if(netPerContract>0){status="PROFIT_OPEN";label="PROFIT AVAILABLE";reason="The position is currently above break-even after estimated fees, but a confirmed reversal has not appeared. You can choose to protect the gain; this is not a prediction that price will keep rising.";}
-  const qty=Math.max(1,finite(position.contracts)||1);
+  const qty=Math.max(1,finite(position.contracts)||finite(diagnostic.contracts)||1);
   return {status,label,can_estimate:true,ticker:position.ticker,direction,contracts:qty,entry_price:entry,entry_fee:entryFee,live_bid:bid,estimated_exit_fee:exitFee,net_per_contract:Number(netPerContract.toFixed(4)),estimated_net_total:Number((netPerContract*qty).toFixed(2)),return_pct:Number((netPerContract/(entry+entryFee)*100).toFixed(2)),reversal_confirmations:confirmations,signals:{opposing_timeframes:opposingFrames,macd_opposes:macdOpposes,fakeout_against:fakeoutAgainst,rsi_extreme:rsiExtreme},reason,advisory_only:true,automatic_exit:false};
 }
 export function buildExitAdvisor({positions=[],market,signal}={}) {
