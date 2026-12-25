@@ -1,0 +1,51 @@
+const base = process.env.DASHBOARD_URL || "https://autumn-dawn-7169.psmth16.workers.dev";
+const timeoutMs = 45000;
+
+async function read(path) {
+  const response = await fetch(new URL(path, base), {
+    cache: "no-store",
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(path + " returned HTTP " + response.status + ": " + JSON.stringify(body));
+  if (!body || typeof body !== "object") throw new Error(path + " did not return JSON.");
+  return body;
+}
+
+const failures = [];
+const report = { checked_at: new Date().toISOString(), target: base, checks: [] };
+function check(name, ok, detail) {
+  report.checks.push({ name, status: ok ? "PASS" : "FAIL", detail });
+  if (!ok) failures.push(name + ": " + detail);
+}
+
+try {
+  const health = await read("/api/health");
+  check("Worker health", health.ok === true && health.service === "btc-kalshi-auto-analysis-bot", JSON.stringify(health));
+  check("D1 database", health.database === true, "database=" + health.database);
+
+  const snapshot = await read("/api/snapshot");
+  check("Snapshot response", !!snapshot.timestamp && !!snapshot.signal && !!snapshot.kalshi, "timestamp=" + snapshot.timestamp);
+  check("Kalshi active contract", snapshot.kalshi?.ok === true && !!snapshot.kalshi?.market?.ticker, snapshot.kalshi?.error || snapshot.kalshi?.market?.ticker || "No active contract");
+  check("Kalshi order book", !!snapshot.kalshi?.orderbook && (snapshot.kalshi.orderbook.yes_bids_top?.length || snapshot.kalshi.orderbook.no_bids_top?.length), "Order book returned");
+  check("Coinbase spot", snapshot.coinbase?.ok === true && Number.isFinite(snapshot.coinbase.price), snapshot.coinbase?.error || String(snapshot.coinbase?.price));
+  check("Kraken spot", snapshot.kraken?.ok === true && Number.isFinite(snapshot.kraken.price), snapshot.kraken?.error || String(snapshot.kraken?.price));
+  check("Binance spot", snapshot.binance?.ok === true && Number.isFinite(snapshot.binance.price), snapshot.binance?.error || String(snapshot.binance?.price));
+  check("Completed candle feed", snapshot.candles?.ok === true && Number(snapshot.candles.count) >= 35, "count=" + snapshot.candles?.count + "; source=" + snapshot.candles?.source + "; error=" + snapshot.candles?.error);
+  check("Signal engine", !!snapshot.signal && ["UP", "DOWN", "WAIT"].includes(snapshot.signal.direction), "direction=" + snapshot.signal?.direction + "; mode=" + snapshot.signal?.mode);
+
+  const performance = await read("/api/performance");
+  check("Performance endpoint", performance.ok === true && !!performance.summary, performance.error || "summary returned");
+  check("Learning feedback", performance.learning?.model === "SETTLEMENT_FEEDBACK_V2", "model=" + performance.learning?.model);
+} catch (error) {
+  failures.push("Monitor execution: " + String(error?.stack || error));
+  report.execution_error = String(error?.message || error);
+}
+
+report.ok = failures.length === 0;
+console.log(JSON.stringify(report, null, 2));
+if (failures.length) {
+  console.error("\nPRODUCTION HEALTH CHECK FAILED\n" + failures.join("\n"));
+  process.exitCode = 1;
+}
