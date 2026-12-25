@@ -8,6 +8,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Retry pending schema/deploy work after Cloudflare's UTC daily D1 quota reset.
+  schedule:
+    - cron: "10 0 * * *"
 
 jobs:
   test-and-deploy:
@@ -42,21 +45,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      - name: Detect database migration changes
-        id: migration_changes
-        shell: bash
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" || "$BEFORE_SHA" =~ ^0+$ ]]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA" | grep -q '^migrations/'; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
       - name: Apply database migrations
-        if: steps.migration_changes.outputs.changed == 'true'
+        # Always reconcile schema before deploying code that depends on it.
         run: wrangler d1 migrations apply btc-kalshi-trades --remote
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
