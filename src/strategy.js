@@ -124,6 +124,13 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  forecast.live_bias=liveBias;
  forecast.live_pressure=liveBias?(liveBias+" pressure confirmed by "+Math.max(liveUpVotes,liveDownVotes)+" live spot feeds; entry still requires a completed 1m candle and Kalshi checks."):"No decisive live spot pressure; use the completed-candle forecast.";
  // Live spot pressure is diagnostic only; it cannot change the 15-minute forecast direction.
+ const nearestZone=(type)=>supplyDemand.filter(z=>z.type===type).sort((a,b)=>{const da=last.close<a.low?a.low-last.close:last.close>a.high?last.close-a.high:0;const db=last.close<b.low?b.low-last.close:last.close>b.high?last.close-b.high:0;return da-db;})[0]||null;
+ const demandZone=nearestZone("DEMAND"),supplyZone=nearestZone("SUPPLY");
+ const zoneTouched=z=>!!z&&last.low<=z.high&&last.high>=z.low;
+ const demandHold=zoneTouched(demandZone)&&last.close>last.open&&last.close>=demandZone.high&&closePosition>=.6&&volRatio!==null&&volRatio>=.85;
+ const supplyHold=zoneTouched(supplyZone)&&last.close<last.open&&last.close<=supplyZone.low&&closePosition<=.4&&volRatio!==null&&volRatio>=.85;
+ const supplyBreak=!!supplyZone&&last.close>supplyZone.high&&last.close>last.open&&closePosition>=.7&&bodyRatio>=.5&&volRatio!==null&&volRatio>=1.35;
+ const demandBreak=!!demandZone&&last.close<demandZone.low&&last.close<last.open&&closePosition<=.3&&bodyRatio>=.5&&volRatio!==null&&volRatio>=1.35;
  const reasons=[],bull=[],bear=[];let direction="WAIT",setup="NONE",score=0;
  if(upTrend)bull.push("All four completed timeframes (1m/3m/5m/15m) have EMA9 above EMA21.");
  if(downTrend)bear.push("All four completed timeframes (1m/3m/5m/15m) have EMA9 below EMA21.");
@@ -143,13 +150,6 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  const bullishConfirm=upTrend&&(upBreak||supplyBreak)&&mac?.histogram>0&&r1>30&&r1<75;
  const earlyBull=upFrames>=3&&five.ema9>five.ema21&&fifteen.ema9>fifteen.ema21&&one.last.close>one.ema9&&mac?.histogram>0&&r1>=42&&r1<=70&&volRatio!==null&&volRatio>=.85;
  const bearishPullbackReject=!!prev&&prev.high>=one.ema9&&last.close<one.ema9&&last.close<last.open&&last.close<prev.close&&closePosition<=.45;
- const nearestZone=(type)=>supplyDemand.filter(z=>z.type===type).sort((a,b)=>{const da=last.close<a.low?a.low-last.close:last.close>a.high?last.close-a.high:0;const db=last.close<b.low?b.low-last.close:last.close>b.high?last.close-b.high:0;return da-db;})[0]||null;
- const demandZone=nearestZone("DEMAND"),supplyZone=nearestZone("SUPPLY");
- const zoneTouched=z=>!!z&&last.low<=z.high&&last.high>=z.low;
- const demandHold=zoneTouched(demandZone)&&last.close>last.open&&last.close>=demandZone.high&&closePosition>=.6&&volRatio!==null&&volRatio>=.85;
- const supplyHold=zoneTouched(supplyZone)&&last.close<last.open&&last.close<=supplyZone.low&&closePosition<=.4&&volRatio!==null&&volRatio>=.85;
- const supplyBreak=!!supplyZone&&last.close>supplyZone.high&&last.close>last.open&&closePosition>=.7&&bodyRatio>=.5&&volRatio!==null&&volRatio>=1.35;
- const demandBreak=!!demandZone&&last.close<demandZone.low&&last.close<last.open&&closePosition<=.3&&bodyRatio>=.5&&volRatio!==null&&volRatio>=1.35;
  const earlyBear=downFrames>=3&&five.ema9<five.ema21&&fifteen.ema9<fifteen.ema21&&one.last.close<one.ema9&&mac?.histogram<0&&r1!==null&&r1>=30&&r1<=58&&volRatio!==null&&volRatio>=.85&&!div.bullish&&!upFakeout&&(supplyHold||demandBreak||downBreak||downRetest||bearishPullbackReject||!zoneTouched(demandZone));
  const bullReversal=upSweep&&one.ema9>one.ema21&&three.ema9>three.ema21&&mac?.histogram>0&&r1>35&&r1<70;
  const downTrigger=downBreak||downRetest||(upFakeout&&last.close<last.open&&closePosition<=.35);
