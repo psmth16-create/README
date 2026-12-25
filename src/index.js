@@ -13,6 +13,18 @@ async function getCachedSnapshot(){
   try{return {data:await snapshotInFlight,fresh:true};}finally{snapshotInFlight=null;}
 }
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...CORS,"Content-Type":"application/json"}});
+
+const enc=new TextEncoder();
+const b64u=s=>btoa(s).replace(/=/g,"").replace(/\\+/g,"-").replace(/\\//g,"_");
+const unb64u=s=>atob(s.replace(/-/g,"+").replace(/_/g,"/")+"===".slice((s.length+3)%4));
+async function digest(value){return new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(value)));}
+function safeEqual(a,b){if(a.length!==b.length)return false;let n=0;for(let i=0;i<a.length;i++)n|=a[i]^b[i];return n===0;}
+async function passwordMatches(input,expected){if(!expected||!input)return false;return safeEqual(await digest(input),await digest(expected));}
+async function signSession(payload,secret){const key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);const body=b64u(JSON.stringify(payload));const sig=new Uint8Array(await crypto.subtle.sign("HMAC",key,enc.encode(body)));return body+"."+b64u(String.fromCharCode(...sig));}
+async function readSession(request,secret){try{if(!secret)return null;const cookie=request.headers.get("Cookie")||"",raw=cookie.split(";").map(x=>x.trim()).find(x=>x.startsWith("__Host-kalshi_session="))?.split("=").slice(1).join("=");if(!raw)return null;const [body,sig]=raw.split(".");if(!body||!sig)return null;const key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);const bytes=Uint8Array.from(unb64u(sig),c=>c.charCodeAt(0));if(!await crypto.subtle.verify("HMAC",key,bytes,enc.encode(body)))return null;const p=JSON.parse(unb64u(body));return p.exp>Date.now()?p:null;}catch{return null;}}
+const cookie=(token,maxAge)=>"__Host-kalshi_session="+token+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age="+maxAge;
+const loginPage=(admin=false)=>new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#080c14"><title>${admin?"Admin access":"Private dashboard"}</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;background:radial-gradient(ellipse at 20% 0,#1c3556,transparent 45%),#080c14;color:#f4f7fb;font:15px/1.5 system-ui}main{width:min(420px,100%);padding:30px;border:1px solid #34445c;border-radius:22px;background:linear-gradient(145deg,#172235,#0d1420);box-shadow:0 24px 80px #0008}small{color:#a9b7ca;letter-spacing:.14em;text-transform:uppercase}h1{font-size:25px;margin:8px 0}p{color:#a9b7ca}label{display:block;margin:22px 0 8px;color:#cbd6e5}input{width:100%;padding:14px;border-radius:11px;border:1px solid #42536b;background:#080f1b;color:white;font-size:16px}button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:11px;background:linear-gradient(110deg,#7db4ff,#9c8bff);color:#08111e;font-weight:800;font-size:15px;cursor:pointer}.error{color:#ff8293;min-height:22px;font-size:13px}</style><main><small>BTC / Kalshi Intelligence</small><h1>${admin?"Admin & developer access":"Private dashboard"}</h1><p>${admin?"Enter the separate administrator password. This area is restricted to the site owner.":"This dashboard is private. Enter the site password to continue."}</p><form method="post" action="${admin?"/auth/admin":"/auth/login"}"><label for="password">${admin?"Administrator password":"Site password"}</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus><button type="submit">Unlock ${admin?"admin area":"dashboard"}</button></form><div class="error">${admin?"Admin access is separate from the site login.":"Access is restricted to authorized users."}</div>${admin?'<p><a style="color:#9fc4ff" href="/">Return to dashboard</a></p>':""}</main></html>`,{status:200,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
+
 async function getJson(url,init={}){
   let lastError=null;
   for(let attempt=0;attempt<3;attempt++){
@@ -201,7 +213,34 @@ async function performance(env){
 
 export default {async fetch(request,env,ctx){
   const url=new URL(request.url);
-  if(request.method==="OPTIONS")return new Response(null,{status:204,headers:CORS});
+  if(request.method==="OPTIONS")return new Response(null,{status:204,headers:{"Cache-Control":"no-store"}});
+  if(url.pathname==="/auth/login"&&request.method==="POST"){
+    if(!env.SITE_PASSWORD||!env.AUTH_SECRET)return new Response("Private-site credentials are not configured.",{status:503});
+    const form=await request.formData(),password=String(form.get("password")||"");
+    if(!await passwordMatches(password,env.SITE_PASSWORD))return loginPage(false);
+    const token=await signSession({role:"member",exp:Date.now()+8*60*60*1000},env.AUTH_SECRET);
+    return new Response(null,{status:303,headers:{Location:"/", "Set-Cookie":cookie(token,8*60*60),"Cache-Control":"no-store"}});
+  }
+  if(url.pathname==="/auth/admin"&&request.method==="POST"){
+    const session=await readSession(request,env.AUTH_SECRET);
+    if(!session)return new Response(null,{status:303,headers:{Location:"/login","Cache-Control":"no-store"}});
+    const form=await request.formData(),password=String(form.get("password")||"");
+    if(!await passwordMatches(password,env.ADMIN_PASSWORD))return loginPage(true);
+    const token=await signSession({role:"admin",exp:Date.now()+4*60*60*1000},env.AUTH_SECRET);
+    return new Response(null,{status:303,headers:{Location:"/admin","Set-Cookie":cookie(token,4*60*60),"Cache-Control":"no-store"}});
+  }
+  if(url.pathname==="/auth/logout")return new Response(null,{status:303,headers:{Location:"/","Set-Cookie":cookie("",0),"Cache-Control":"no-store"}});
+  if(!env.SITE_PASSWORD||!env.ADMIN_PASSWORD||!env.AUTH_SECRET)return new Response("Private-site authentication is not configured. Set SITE_PASSWORD, ADMIN_PASSWORD, and AUTH_SECRET deployment secrets.",{status:503});
+  const session=await readSession(request,env.AUTH_SECRET);
+  if(!session){
+    if(url.pathname.startsWith("/api/"))return json({ok:false,error:"Authentication required."},401);
+    return loginPage(false);
+  }
+  if(url.pathname==="/admin"){
+    if(session.role!=="admin")return loginPage(true);
+    return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Owner Admin · BTC Dashboard</title><style>*{box-sizing:border-box}body{margin:0;padding:28px;background:#080c14;color:#edf3fb;font:15px/1.6 system-ui}main{max-width:900px;margin:auto}.panel{padding:24px;border:1px solid #34445c;border-radius:18px;background:#121d2d;margin:16px 0}a{color:#a9caff}code{color:#d9c7ff}</style><main><p>OWNER CONSOLE · RESTRICTED</p><h1>Admin & developer area</h1><p>Signed in with administrator access. This page is server-gated and is not available to ordinary site users.</p><section class="panel"><h2>Deployment & runtime</h2><p>Service: <code>kalshi-btc-monitor</code></p><p>Environment: Cloudflare Worker + static assets + D1 database</p><p>Access role: <strong>ADMIN</strong></p><p>Protected endpoints: market snapshot, signal, performance, backtest, visitor stats, and market result.</p></section><section class="panel"><h2>Owner controls</h2><p>Use the dashboard for market monitoring. Source code and deployment history remain available through the connected private GitHub repository.</p><p><a href="/">Open dashboard</a> · <a href="/auth/logout">Sign out</a></p></section></main></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
+  }
+  if(url.pathname==="/login")return loginPage(false);
   if(url.pathname==="/api/visitors/heartbeat"&&request.method==="POST"){
     if(!env.DB)return json({ok:false,error:"Visitor database is not configured."},503);
     try{
