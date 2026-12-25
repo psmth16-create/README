@@ -128,7 +128,7 @@ for (let i = 0; i + 15 < candles.length; ) {
 }
 const split = Math.floor(results.length * 0.7);
 const train = results.slice(0, split), holdout = results.slice(split);
-const candidates = ["at13","forecast13","short13","hybrid13","forced13","momentum13","spotOpen13","majority13","at12","forecast12","short12","hybrid12","forced12","momentum12","spotOpen12","majority12",[...Array(5).keys()].flatMap((_,n)=>{const r=[10,8,6,4,2][n];return ["strict_r"+r,"forecast_r"+r,"hybrid_r"+r,"spot_open_r"+r,"momentum_r"+r];})].flat();
+const candidates = ["at13","forecast13","short13","hybrid13","forced13","momentum13","spotOpen13","majority13","at12","forecast12","short12","hybrid12","forced12","momentum12","spotOpen12","majority12",[4,2].flatMap(r=>["strict_r"+r,"forecast_r"+r,"hybrid_r"+r,"spot_open_r"+r,"momentum_r"+r])].flat();
 const report = {
   source: dataSource, retrieval_warning: retrievalWarning, retrieved_at: new Date().toISOString(), range_start: new Date(candles[0].time).toISOString(),
   range_end: new Date(candles.at(-1).time).toISOString(), candle_count: candles.length, total_windows: results.length,
