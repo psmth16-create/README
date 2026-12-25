@@ -466,8 +466,8 @@ test("owner-only existing experimental entry research shows fixed hypothetical q
 });
 
 test("fixed owner volatility result retained only for same fresh verified contract with moved source window",()=>{
- const nodes=new Proxy({}, {get:(o,k)=>o[k]??={hidden:false,textContent:""}});
- const ctx=vm.createContext({Date,Number,Math,$:k=>nodes[k]});
+ const nodes=new Proxy({}, {get:(o,k)=>o[k]??={hidden:false,textContent:"",setAttribute(name,value){this[name]=value;}}});
+ const ctx=vm.createContext({Date,Number,Math,$:k=>nodes[k],localStorage:{getItem:()=>null,setItem(){}}});
  vm.runInContext(extract('let retainedOwnerVolatility=null;','function decisionPresentation('),ctx);
  const open=Math.floor(now/1000)*1000-240000,end=open+900000,m={ticker:"KXBTC15M-FIXTURE",open_time:new Date(open).toISOString(),close_time:new Date(end).toISOString()},opts={owner:true,fresh:true,now};
  const field={model:"BINANCE_US_TECHNICAL_VOLATILITY_DIAGNOSTICS_V1",mode:"DESCRIPTIVE_RESEARCH_ONLY",source:"Binance.US BTCUSDT",status:"AVAILABLE",available:true,ticker:m.ticker,decision_ts:(end-720000)/1000,normal_down:true,regime:"NORMAL",technical_direction:"DOWN",executable:false};
@@ -482,4 +482,21 @@ test("fixed owner volatility result retained only for same fresh verified contra
  for(const invalid of [{...field,ticker:"OTHER"},{...field,source:"OTHER"},{...field,normal_down:false},{...field,executable:true}])assert.equal(ctx.ownerVolatilityPresentation(invalid,m,opts),null);
  assert.equal(ctx.ownerVolatilityPresentation(field,m,{...opts,owner:false}),null);assert.equal(ctx.ownerVolatilityPresentation(field,m,{...opts,now:end}),null);
  assert.match(ctx.ownerVolatilityPresentation({...field,normal_down:false,technical_direction:"WAIT"},m,opts).line,/NO MATCH/);
+});
+
+test("owner volatility display preference persists, does not expose visitor controls, and server omission overrides ON",()=>{
+ const storage=new Map(),nodes=new Proxy({}, {get:(o,k)=>o[k]??={hidden:false,textContent:"",setAttribute(name,value){this[name]=value;}}});
+ const localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)};
+ const make=()=>{const ctx=vm.createContext({Date,Number,Math,$:k=>nodes[k],localStorage,chartServerNow:()=>now,snapshotDisplayStale:false});vm.runInContext(extract('let retainedOwnerVolatility=null;','function decisionPresentation('),ctx);return ctx;};
+ let ctx=make();
+ const open=Math.floor(now/1000)*1000-240000,end=open+900000,m={ticker:"KXBTC15M-FIXTURE",open_time:new Date(open).toISOString(),close_time:new Date(end).toISOString()},opts={owner:true,fresh:true,now};
+ const field={model:"BINANCE_US_TECHNICAL_VOLATILITY_DIAGNOSTICS_V1",mode:"DESCRIPTIVE_RESEARCH_ONLY",source:"Binance.US BTCUSDT",status:"AVAILABLE",available:true,ticker:m.ticker,decision_ts:(end-720000)/1000,normal_down:true,regime:"NORMAL",technical_direction:"DOWN",executable:false};
+ ctx.renderOwnerVolatilityResearch(field,m,opts);assert.equal(nodes.ownerVolatilityLine.hidden,false);assert.equal(nodes.ownerVolatilityToggle["aria-checked"],"true");
+ ctx.toggleOwnerVolatilityDisplay();assert.equal(nodes.ownerVolatilityToggle["aria-checked"],"false");assert.equal(nodes.ownerVolatilityLine.hidden,true);assert.equal(nodes.ownerVolatilityControl.hidden,false);assert.match(nodes.ownerVolatilityState.textContent,/tracker unchanged/);
+ ctx=make();ctx.renderOwnerVolatilityResearch(field,m,opts);assert.equal(nodes.ownerVolatilityToggle["aria-checked"],"false");assert.equal(nodes.ownerVolatilityLine.hidden,true);
+ ctx.toggleOwnerVolatilityDisplay();assert.equal(nodes.ownerVolatilityToggle["aria-checked"],"true");assert.equal(nodes.ownerVolatilityLine.hidden,false);
+ ctx.renderOwnerVolatilityResearch(undefined,m,opts);assert.equal(nodes.ownerVolatilityLine.hidden,true);assert.match(nodes.ownerVolatilityState.textContent,/server research unavailable/);assert.equal(nodes.ownerVolatilityControl.hidden,false);
+ ctx.renderOwnerVolatilityResearch(field,m,{...opts,owner:false});assert.equal(nodes.ownerVolatilityControl.hidden,true);assert.equal(nodes.ownerVolatilityLine.hidden,true);
+ ctx=vm.createContext({Date,Number,Math,$:k=>nodes[k],localStorage:{getItem(){throw Error("blocked")},setItem(){throw Error("blocked")}},chartServerNow:()=>now,snapshotDisplayStale:false});vm.runInContext(extract('let retainedOwnerVolatility=null;','function decisionPresentation('),ctx);
+ ctx.renderOwnerVolatilityResearch(field,m,opts);ctx.toggleOwnerVolatilityDisplay();assert.equal(nodes.ownerVolatilityToggle["aria-checked"],"false");assert.match(nodes.ownerVolatilityState.textContent,/This session only/);
 });

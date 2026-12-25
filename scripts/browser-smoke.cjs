@@ -50,6 +50,7 @@ async function scenario(owner, viewport) {
         if(coreMode==="processed-delay"){const d=withResearch(coreSnapshot(market)),started=d.request_received_ms;await new Promise(resolve=>setTimeout(resolve,5200));d.server_time_ms=Date.now();d.snapshot_age_ms=d.server_time_ms-started;return route.fulfill({json:d});}
         if(coreMode==="stall"){await new Promise(resolve=>setTimeout(resolve,6500));return route.fulfill({status:502,body:"{}"}).catch(()=>{});}
         if(coreMode==="neutral"){const d=coreSnapshot(market);d.signal={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No confirmed technical setup"},forecast:{bias:"NEUTRAL",reason:"Mixed technical evidence"},metrics:{}};return route.fulfill({json:d});}
+        if(coreMode==="research-disabled"){const d=withResearch(coreSnapshot(market));delete d.experimental_volatility_research;return route.fulfill({json:d});}
         if(coreMode==="explicit-stale"){const d=coreSnapshot(market);d.snapshot_stale=true;d.kalshi.ok=false;d.kalshi.orderbook=null;return route.fulfill({json:d});}
         return route.fulfill({json:withResearch(coreSnapshot(market))});
       }
@@ -79,6 +80,17 @@ async function scenario(owner, viewport) {
     assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
     assert.equal(await page.locator("#simpleAction").textContent(),"BUY UP");
     if(owner){assert.match(await page.locator("#ownerVolatilityLine").textContent(),/Normal-vol DOWN research · MATCH · history 81\.8%/);assert.match(await page.locator("#experimentalPriceLine").textContent(),/Experimental 12m call · DOWN/);assert.match(await page.locator("#experimentalPriceMeta").textContent(),/score 0.63 uncal./);assert.match(await page.locator("#researchCandidateText").textContent(),/Experimental paper candidate · DOWN · fixed 12m hypothetical ask/);assert.equal(await page.locator("#researchCandidateDisclosureHint").isVisible(),true);}else{assert.equal(await page.locator("#ownerVolatilityLine").isHidden(),true);assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);}
+    const studySwitch=page.getByRole("switch",{name:"Normal-vol DOWN research display on this device"});
+    if(owner){
+      assert.equal(await studySwitch.isVisible(),true);assert.equal(await studySwitch.getAttribute("aria-checked"),"true");
+      await studySwitch.focus();await page.keyboard.press("Space");assert.equal(await studySwitch.getAttribute("aria-checked"),"false");assert.equal(await page.locator("#ownerVolatilityLine").isHidden(),true);assert.match(await page.locator("#ownerVolatilityState").textContent(),/This device only · tracker unchanged/);
+      await page.reload({waitUntil:"domcontentloaded"});await page.waitForFunction(()=>document.querySelector("#simpleAction").textContent==="BUY UP");
+      assert.equal(await studySwitch.getAttribute("aria-checked"),"false");assert.equal(await studySwitch.isVisible(),true);assert.equal(await page.locator("#ownerVolatilityLine").isHidden(),true);
+      await studySwitch.click();assert.equal(await studySwitch.getAttribute("aria-checked"),"true");await page.waitForFunction(()=>!document.querySelector("#ownerVolatilityLine").hidden);
+      coreMode="research-disabled";await page.evaluate(()=>{refresh();});await page.waitForFunction(()=>document.querySelector("#ownerVolatilityState").textContent.includes("server research unavailable"));
+      assert.equal(await studySwitch.getAttribute("aria-checked"),"true");assert.equal(await page.locator("#ownerVolatilityLine").isHidden(),true);assert.equal(await studySwitch.isVisible(),true);
+      coreMode="good";await page.evaluate(()=>{refresh();});await page.waitForFunction(()=>!document.querySelector("#ownerVolatilityLine").hidden);
+    }else {assert.equal(await studySwitch.count(),0);assert.equal(await page.locator("#ownerVolatilityControl").isHidden(),true);}
     assert.match(await page.locator("#entryHint").textContent(),/UP · paper at 62¢/);
     assert.equal(await page.locator("#simpleDirection").textContent(),"UP");
     assert.equal(await page.locator("#feederrors").textContent(),"All requested feeds responded.");
@@ -113,7 +125,7 @@ async function scenario(owner, viewport) {
       await page.waitForFunction(()=>document.querySelector("#simpleAction").textContent==="WAIT");
       assert.equal(await page.locator("#manualOpenTrade").isDisabled(),true);
       assert.equal(await page.locator("#manualFocusSell").isDisabled(),true);
-      assert.equal(await page.locator("#ownerVolatilityLine").isHidden(),true);assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);
+      assert.equal(await page.locator("#ownerVolatilityLine").isHidden(),true);assert.equal(await studySwitch.isVisible(),true);assert.match(await page.locator("#ownerVolatilityState").textContent(),/awaiting fresh data/);assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);
       assert.equal(await page.locator("#chartBuyUp").isDisabled(),true);
       assert.equal(await page.locator("#chartNowLabel").textContent(),"Now · reference");
       assert.match(await page.locator("#chartSpotSource").textContent(),/contract last verified/);
