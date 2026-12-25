@@ -1,0 +1,29 @@
+name: DOWN strategy shadow paper replay
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/down-research*'
+      - 'scripts/down-research-replay.mjs'
+      - '.github/workflows/down-research.yml'
+concurrency:
+  group: down-shadow-replay
+  cancel-in-progress: false
+jobs:
+  paper-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify frozen model parity and input guards
+        run: node --test tests/down-research.test.js
+      - name: Replay recent official Kalshi settlements
+        run: node scripts/down-research-replay.mjs
