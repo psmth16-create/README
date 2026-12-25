@@ -36,6 +36,7 @@ test("dashboard script parses and premium forecast-first trading layout is prese
  assert.match(html,/setInterval\(refreshTrackingHealth,30000\)/);
  assert.match(html,/Recent active signals/);
  assert.match(html,/id="trackingHealth"/);
+ assert.match(html,/SCHEMA PENDING/);
  assert.match(html,/id="trackingLastRun"/);
  assert.match(html,/id="trackingDbUsage"/);
  assert.match(html,/id="lifecycleActive"/);
