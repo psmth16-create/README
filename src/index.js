@@ -3,6 +3,14 @@ import { evaluatePaperEntry } from "./trade-decision.js";
 
 const BASE="https://external-api.kalshi.com/trade-api/v2";
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
+// Reuse the latest exchange snapshot between rapid browser polls.
+let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
+async function getCachedSnapshot(){
+  if(snapshotCache && Date.now()-snapshotCacheAt<1800)return {data:snapshotCache,fresh:false};
+  if(snapshotInFlight)return {data:await snapshotInFlight,fresh:false};
+  snapshotInFlight=(async()=>{const data=await snapshot();snapshotCache=data;snapshotCacheAt=Date.now();return data;})();
+  try{return {data:await snapshotInFlight,fresh:true};}finally{snapshotInFlight=null;}
+}
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...CORS,"Content-Type":"application/json"}});
 async function getJson(url,init={}){
   const r=await fetch(url,{...init,signal:init.signal||AbortSignal.timeout(8000),headers:{"Accept":"application/json",...(init.headers||{})}});
@@ -180,7 +188,7 @@ export default {async fetch(request,env,ctx){
     catch(e){return json({ok:false,ticker,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
-    try{const d=await snapshot();await persistObservation(env,d);await persistSignal(env,d);if(ctx?.waitUntil)ctx.waitUntil(resolvePending(env).catch(e=>console.error("background settlement check failed",String(e))));return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
+    try{const cached=await getCachedSnapshot(),d=cached.data;if(cached.fresh){await persistObservation(env,d);await persistSignal(env,d);if(ctx?.waitUntil)ctx.waitUntil(resolvePending(env).catch(e=>console.error("background settlement check failed",String(e))));}return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   return env.ASSETS.fetch(request);
