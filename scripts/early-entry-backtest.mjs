@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { analyzeMarket } from "../src/strategy.js";
+import { earlyEntryWindowIndices } from "./early-entry-windows.mjs";
 
 const fixture = JSON.parse(await readFile(new URL("../tests/fixtures/btcusdt-1m-history.json", import.meta.url), "utf8"));
 let candles = fixture.candles;
@@ -65,9 +66,7 @@ function evaluateAt(index, minute) {
   return analyzeMarket({ candles: prefix, now, market });
 }
 
-for (let i = 0; i + 15 < candles.length; ) {
-  const aligned = Math.ceil(candles[i].time / WINDOW) * WINDOW;
-  if (candles[i].time !== aligned) { i++; continue; }
+for (const i of earlyEntryWindowIndices(candles)) {
   const start = candles[i].time;
   const startPrice = (candles[i].high + candles[i].low + candles[i].close) / 3;
   const finalPrice = (candles[i + 14].high + candles[i + 14].low + candles[i + 14].close) / 3;
@@ -124,7 +123,6 @@ for (let i = 0; i + 15 < candles.length; ) {
       (at12.forecast?.score >= 0 ? "UP" : "DOWN"),
     momentum12: momentum12Direction, spotOpen12, majority12,
   });
-  i += 15;
 }
 const split = Math.floor(results.length * 0.7);
 const train = results.slice(0, split), holdout = results.slice(split);
