@@ -24,7 +24,9 @@ test("dashboard script parses and silver trading layout is present",async()=>{
  assert.match(html,/PAPER ENTRY ELIGIBLE/);
  assert.match(html,/btOosAccuracy/);
  assert.match(html,/id="paperTrader"/);
- assert.match(html,/setInterval\(refreshPerformance,2500\)/);
+ assert.match(html,/setInterval\(refresh,3000\)/);
+ assert.match(html,/setInterval\(refreshPerformance,300000\)/);
+ assert.match(html,/setInterval\(refreshBacktest,300000\)/);
  assert.match(html,/Visible rain layer/);
  assert.match(html,/body\{isolation:isolate/);
  assert.match(html,/id="upBidLevels"/);
