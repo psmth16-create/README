@@ -1,6 +1,6 @@
 import {evaluatePaperEntry} from "./trade-decision.js";
 import {captureDecisionAttribution,sanitizeAttribution} from "./tape-attribution.js";
-import {HORIZON_RETENTION_DAYS,horizonStart,horizonDayKey,horizonRetentionKey,horizonCapture,newHorizonBucket,scoreHorizonContract,horizonSummary} from "./tape-horizons.js";
+import {HORIZONS,HORIZON_RETENTION_DAYS,horizonStart,horizonDayKey,horizonRetentionKey,horizonCapture,newHorizonBucket,scoreHorizonContract,horizonSummary} from "./tape-horizons.js";
 
 // Independent, bounded, paper-only record of the scheduled dashboard decision.
 // This is NOT a position ledger; it observes the pre-D1 strategy/quote gate.
@@ -29,6 +29,8 @@ export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(n
  const buy=Boolean(e.eligible===true&&entry&&entry===strategy);
  const verified=evaluatePaperEntry({direction:entry,market:m,secondsRemaining:(close-now)/1000});
  const quoteValid=buy&&verified.eligible===true&&[e.bid,e.ask,e.fee].every(Number.isFinite)&&e.bid===verified.bid&&e.ask===verified.ask&&e.fee===verified.fee;
+ const attribution=captureDecisionAttribution(snapshot,quoteValid,now);
+ const audit_codes=Object.fromEntries(["entry_gate","flip","source_validity"].map(k=>[k,attribution.codes[k]]));
  return {ticker:m.ticker,open,close,observed_at:now,snapshot_at:snapshotAt,scheduled_at:Number.isFinite(scheduledAt)?scheduledAt:null,minute:Math.floor(now/MIN)*MIN,
   forecast:forecast||"WAIT",strategy:strategy||"WAIT",decision:buy?"BUY "+entry:watch?"WATCH "+watch:"WAIT",
   eligible:buy,quote_eligible:quoteValid,quote:quoteValid?{bid:e.bid,ask:e.ask,estimated_fee:e.fee}:null,
@@ -36,7 +38,7 @@ export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(n
   reasons:(Array.isArray(s.reasons)?s.reasons:[]).slice(0,6).map(r=>bounded(r,140)).filter(Boolean),
   score:num(f.score),strike:num(m.floor_strike??m.cap_strike),spot:num(s.metrics?.price),
   candle_source:bounded(snapshot.candles?.source,100),flip:bounded(s.market_flip?.status,40),
-  attribution:captureDecisionAttribution(snapshot,quoteValid,now)};
+  audit_codes,...(HORIZONS.includes(Math.floor((scheduledAt-open)/MIN))?{attribution}:{})};
 }
 
 function summarize(rows){
@@ -75,7 +77,7 @@ const auditDecision=v=>["WAIT","WATCH UP","WATCH DOWN","BUY UP","BUY DOWN"].incl
 const auditInt=v=>Number.isSafeInteger(v)&&v>=0?v:null;
 function auditPoint(o){
  if(!o)return null;
- const a=sanitizeAttribution(o.attribution);
+ const a=sanitizeAttribution(o.audit_codes?{version:1,codes:o.audit_codes}:o.attribution);
  return {at:auditInt(o.observed_at),forecast:auditDir(o.forecast),strategy:auditDir(o.strategy),decision:auditDecision(o.decision),
   entry_gate:a?.codes.entry_gate||"UNKNOWN",flip:a?.codes.flip||"UNKNOWN",source_validity:a?.codes.source_validity||"UNKNOWN"};
 }
