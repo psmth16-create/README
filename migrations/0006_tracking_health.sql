@@ -1,0 +1,42 @@
+CREATE TABLE IF NOT EXISTS tracking_runs (
+  run_id TEXT PRIMARY KEY,
+  started_at TEXT NOT NULL,
+  completed_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('HEALTHY','DEGRADED','FAILED')),
+  ticker TEXT,
+  attempt_count INTEGER NOT NULL DEFAULT 1,
+  source_health_json TEXT NOT NULL DEFAULT '{}',
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tracking_runs_completed ON tracking_runs(completed_at);
+
+CREATE TABLE IF NOT EXISTS source_health (
+  source TEXT PRIMARY KEY,
+  last_success_at TEXT,
+  last_failure_at TEXT,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  last_latency_ms INTEGER,
+  last_status TEXT NOT NULL DEFAULT 'UNKNOWN',
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_source_health_updated ON source_health(updated_at);
+
+CREATE TABLE IF NOT EXISTS signal_lifecycle (
+  signal_id TEXT PRIMARY KEY,
+  ticker TEXT NOT NULL,
+  direction TEXT NOT NULL CHECK(direction IN ('UP','DOWN')),
+  setup TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  close_time TEXT,
+  status TEXT NOT NULL CHECK(status IN ('ACTIVE','INVALIDATED','EXPIRED','SETTLED')),
+  invalidated_at TEXT,
+  invalidation_reason TEXT,
+  settled_result TEXT,
+  won INTEGER,
+  settled_at TEXT,
+  diagnostic_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_signal_lifecycle_ticker_status ON signal_lifecycle(ticker,status);
+CREATE INDEX IF NOT EXISTS idx_signal_lifecycle_started ON signal_lifecycle(started_at);
