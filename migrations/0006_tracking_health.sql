@@ -48,3 +48,5 @@ CREATE INDEX IF NOT EXISTS idx_trade_calls_status_settled_at ON trade_calls(stat
 CREATE INDEX IF NOT EXISTS idx_market_observations_observed_at ON market_observations(observed_at);
 CREATE INDEX IF NOT EXISTS idx_session_forecasts_locked_at ON session_forecasts(locked_at);
 CREATE INDEX IF NOT EXISTS idx_signal_lifecycle_status_time ON signal_lifecycle(status,started_at);
+
+-- Tracking health schema is applied before the Worker that reads these tables is deployed.
