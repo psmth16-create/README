@@ -1,6 +1,6 @@
 // Public data only. Replays the frozen DOWN candidate at exactly 12 minutes remaining.
 // The official outcome is read only for scoring after the pre-outcome features are computed.
-import {evaluateDownResearch} from "../src/down-research.js";
+import {evaluateDownResearch,evaluateDirectionResearch,scoreDirectionResearch,summarizeDirectionResearch} from "../src/down-research.js";
 import {analyzeMarket} from "../src/strategy.js";
 import {evaluatePaperEntry} from "../src/trade-decision.js";
 const base="https://external-api.kalshi.com/trade-api/v2",binance="https://data-api.binance.vision/api/v3/klines";
@@ -33,9 +33,12 @@ for(let i=0;i<settled.length;){
   const old=evaluatePaperEntry({direction:strict.direction,market,secondsRemaining:720});
   const baseline=old.direction==="DOWN"&&old.eligible;
   const won=m.result==="DOWN";
-  records.push({ticker:m.ticker,decision_ts:decision,settlement:m.result,research:{...research,won:research.eligible?won:null,net:research.eligible?Number(((won?1:0)-research.unit_cost).toFixed(4)):null},baseline:{eligible:baseline,reason:old.reason,won:baseline?won:null,net:baseline?Number(((won?1:0)-old.unit_cost).toFixed(4)):null}});
+  const directionResearch=[13,12,11].map(minutes=>scoreDirectionResearch(evaluateDirectionResearch({market:m,candles,quoteCandles},minutes),m.result));
+  records.push({ticker:m.ticker,decision_ts:decision,settlement:m.result,direction_research:directionResearch,research:{...research,won:research.eligible?won:null,net:research.eligible?Number(((won?1:0)-research.unit_cost).toFixed(4)):null},baseline:{eligible:baseline,reason:old.reason,won:baseline?won:null,net:baseline?Number(((won?1:0)-old.unit_cost).toFixed(4)):null}});
  }
 }
 const totals=key=>{const calls=records.filter(r=>r[key].eligible),wins=calls.filter(r=>r[key].won).length;return {calls:calls.length,wins,losses:calls.length-wins,accuracy:calls.length?wins/calls.length:null,net:Number(calls.reduce((s,r)=>s+r[key].net,0).toFixed(4))};};
 console.log("DOWN_RESEARCH_REPLAY "+JSON.stringify({mode:"SHADOW_ONLY",source:"Actual Kalshi quote closes and official settlement, Binance BTCUSDT completed candles",limitations:"Hypothetical one-contract ask and estimated fee, no execution/fill proof. Baseline omits historical order-book and live multi-feed checks.",total:records.length,research:totals("research"),baseline:totals("baseline"),records}));
-if(records.some(r=>!r.research.available)){console.error("One or more settled contracts had incomplete DOWN research inputs; inspect report.");process.exitCode=1;}
+const newest=settled.at(-1).close_ts,generated=Math.floor(Date.now()/1000);
+console.log("DIRECTION_SHADOW_REPLAY "+JSON.stringify({mode:"SHADOW_ONLY",generated_at:new Date(generated*1000).toISOString(),newest_settlement:new Date(newest*1000).toISOString(),settlement_stale:generated-newest>45*60,source:"Official Kalshi settlement, completed quote candles and Binance 1m BTCUSDT",limitations:"Historical replay, not contemporaneously logged live calls or proven contract fills. Frozen DOWN candidate only at 12m. UP complement and 13/11m uses are exploratory. Horizons overlap: never add their net together. Deduplicate runs by ticker and minutes_remaining.",total:records.length,horizons:summarizeDirectionResearch(records),records:records.map(({ticker,settlement,direction_research})=>({ticker,settlement,direction_research}))}));
+if(records.some(r=>!r.research.available||r.direction_research.some(x=>!x.available))||generated-newest>45*60){console.error("Incomplete research inputs or stale settlement feed; inspect report.");process.exitCode=1;}

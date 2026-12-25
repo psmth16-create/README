@@ -27,3 +27,13 @@ node scripts/down-research-replay.mjs
 ```
 
 This uses official public Kalshi outcomes and minute quote candles without the Cloudflare D1 database. The comparison to the existing strict DOWN signal omits historical multi-feed and order-book vetoes, so it is a diagnostic replay, not a record of actual bot decisions. API or missing input failures make the workflow fail rather than emit invented outcomes.
+
+## Two-sided continuous shadow scoring
+
+The same 15-minute scheduled workflow now logs `DIRECTION_SHADOW_REPLAY` after its backwards-compatible `DOWN_RESEARCH_REPLAY`. It scores the latest eight official settled contracts at exactly 13, 12 and 11 minutes remaining, using only completed public quote and spot minute candles at the respective decision times.
+
+Each contract/horizon records directional forecast, probability, official settlement, correct/wrong, entry eligibility, quoted ask, estimated fee, eligibility reason, and hypothetical net only when eligible. Summaries show both UP and DOWN forecast accuracy and coverage separately from entry accuracy, coverage and simulated net. A zero-entry window has no entry accuracy or net; unavailable snapshots count separately. Missing snapshots and a settlement feed older than 45 minutes fail the workflow after emitting the report.
+
+Only DOWN at 12 minutes is frozen under the original validation. UP (the probability complement) and the 13/11-minute adaptations are exploratory; their thresholds have not been independently optimized or validated. This is a deterministic historical replay after official settlement, **not** a contemporaneous record of live forecasts, actual fills, paper ledger entries or orders. Different horizons may overlap on the same contract: do not add their net together. Scheduled runs overlap to tolerate temporary API errors, so deduplicate by ticker, model ID and minutes remaining. GitHub scheduled workflows can be delayed.
+
+A separate 660-contract diagnostic over Dec 18 19:30 UTC to Dec 25 18:30 UTC produced 1,980 complete horizon snapshots. Of the 653 contracts in the overlapping later-week check, all-call forecast accuracy was 63.6%, 66.9%, 69.1% at 13/12/11 minutes (market-midpoint baseline 63.6%, 67.4%, 70.0%). Frozen DOWN entries at 12 minutes were 24/31 correct (77.4%, +$1.30 simulated net, 4.75% coverage). The broad 12-minute DOWN high-confidence group was 112/156 correct, but forcing every one of those entries would have simulated −$7.41. No new trading thresholds have been promoted from this analysis.
