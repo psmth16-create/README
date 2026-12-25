@@ -104,3 +104,23 @@ test("backtest reports a separate strict DOWN shadow holdout",()=>{
  assert.ok(r.strict_down_shadow.out_of_sample);
  assert.equal(r.strict_down_shadow.method.includes("shadow test only"),true);
 });
+
+test("early DOWN continuation is available on bearish 1m/3m/5m/15m alignment without a high-volume breakdown",()=>{
+ const now=Date.now(),start=Math.floor((now-500*60000)/60000)*60000,candles=[];
+ for(let i=0;i<500;i++){
+  const close=70000-i*1.2+Math.sin(i/5)*5;
+  candles.push({time:start+i*60000,open:close+.3,high:close+2,low:close-2,close,volume:100});
+ }
+ const last=candles.at(-1),prev=candles.at(-2);
+ last.open=last.close+5;
+ last.high=last.open+1;
+ last.low=last.close-2;
+ last.close=last.open-6;
+ prev.high=Math.max(prev.high,last.open+1);
+ const result=analyzeMarket({candles,now,market:{ticker:"KXBTC15M-DOWNTEST",close_time:new Date(now+600000).toISOString()}});
+ assert.equal(result.direction,"DOWN",JSON.stringify({setup:result.setup,forecast:result.forecast,metrics:result.metrics,reasons:result.reasons}));
+ assert.equal(result.setup,"EARLY CONTINUATION");
+ assert.equal(result.metrics.down_early.eligible,true);
+ assert.equal(result.mode,"PAPER_ONLY");
+ assert.equal(result.executable,false);
+});
