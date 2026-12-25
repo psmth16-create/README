@@ -54,3 +54,17 @@ CREATE INDEX IF NOT EXISTS idx_signal_lifecycle_status_time ON signal_lifecycle(
 -- Re-run migration detection alongside the final collector retention changes.
 
 -- Keep schema deployment synchronized with the settlement retry update.
+
+CREATE TABLE IF NOT EXISTS database_usage_snapshots (
+  snapshot_at TEXT PRIMARY KEY,
+  trade_calls INTEGER NOT NULL DEFAULT 0,
+  market_observations INTEGER NOT NULL DEFAULT 0,
+  market_candles INTEGER NOT NULL DEFAULT 0,
+  session_forecasts INTEGER NOT NULL DEFAULT 0,
+  signal_lifecycle INTEGER NOT NULL DEFAULT 0,
+  tracking_runs INTEGER NOT NULL DEFAULT 0,
+  source_health INTEGER NOT NULL DEFAULT 0,
+  site_visitors INTEGER NOT NULL DEFAULT 0,
+  total_rows INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_database_usage_snapshots_time ON database_usage_snapshots(snapshot_at);
