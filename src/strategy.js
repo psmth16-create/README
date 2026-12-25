@@ -12,7 +12,7 @@ function predictiveRead(input,now=Date.now(),closeTime=null,strike=null,openTime
  const cs=input.slice(-360),one=frame(cs),three=frame(aggregate(cs,3,now)),five=frame(aggregate(cs,5,now)),fifteen=frame(aggregate(cs,15,now),10);
  if(!one.last||!three.last||!five.last||!fifteen.last||![one.ema21,three.ema21,five.ema21,fifteen.ema21].every(Number.isFinite))return {bias:"NEUTRAL",score:0,entry:null,watch_direction:null,strength:"LOW",reason:"Not enough completed 1m/3m/5m/15m chart history to make a reliable 15-minute forecast.",confidence_type:"evidence_score_not_probability"};
  const closes=one.candles.map(c=>c.close),last=one.last,roc=n=>closes.length>n?(last.close/closes[closes.length-1-n]-1)*100:0;
- const mac=macd(closes),r=one.rsi,volBase=mean(one.candles.slice(-21,-1).map(c=>c.volume)),vol=volBase>0?last.volume/volBase:0;
+ const mac=macd(closes),macDirection=mac?(Math.abs(mac.histogram)>1e-10?Math.sign(mac.histogram):Math.sign(mac.line)):0,r=one.rsi,volBase=mean(one.candles.slice(-21,-1).map(c=>c.volume)),vol=volBase>0?last.volume/volBase:0;
  const frames=[one,three,five,fifteen],upFrames=frames.filter(f=>f.ema9>f.ema21).length,downFrames=frames.filter(f=>f.ema9<f.ema21).length;
  const r3=roc(3),r5=roc(5),recent=one.candles.slice(-8),prior=one.candles.slice(-16,-8);
  const structureUp=recent.length===8&&prior.length===8&&mean(recent.map(c=>c.high))>mean(prior.map(c=>c.high))&&mean(recent.map(c=>c.low))>mean(prior.map(c=>c.low));
@@ -31,7 +31,7 @@ function predictiveRead(input,now=Date.now(),closeTime=null,strike=null,openTime
  score+=(fifteen.ema9>fifteen.ema21?1.25:fifteen.ema9<fifteen.ema21?-1.25:0);
  if(r5>.035)score+=.45;else if(r5<-.035)score-=.45;
  if(r3>.015)score+=.2;else if(r3<-.015)score-=.2;
- if(mac?.histogram>0)score+=.45;else if(mac?.histogram<0)score-=.45;
+ if(macDirection>0)score+=.45;else if(macDirection<0)score-=.45;
  if(last.close>one.ema21)score+=.35;else if(last.close<one.ema21)score-=.35;
  if(structureUp)score+=.55;else if(structureDown)score-=.55;
  if(vol>=.65){if(last.close>last.open)score+=.15;else if(last.close<last.open)score-=.15;}
@@ -41,12 +41,12 @@ function predictiveRead(input,now=Date.now(),closeTime=null,strike=null,openTime
  if(strikeDistancePct!==null&&Math.abs(strikeDistancePct)>.04){score+=strikeDistancePct>0?.45:-.45;}
  const higherUp=five.ema9>five.ema21&&fifteen.ema9>fifteen.ema21;
  const higherDown=five.ema9<five.ema21&&fifteen.ema9<fifteen.ema21;
- const upReversalConfirmed=higherUp&&upFrames>=3&&mac?.histogram>0&&last.close>one.ema21&&r5>0&&structureUp&&!div.bearish;
- const downReversalConfirmed=higherDown&&downFrames>=3&&mac?.histogram<0&&last.close<one.ema21&&r5<0&&structureDown&&!div.bullish;
+ const upReversalConfirmed=higherUp&&upFrames>=3&&macDirection>0&&last.close>one.ema21&&r5>0&&structureUp&&!div.bearish;
+ const downReversalConfirmed=higherDown&&downFrames>=3&&macDirection<0&&last.close<one.ema21&&r5<0&&structureDown&&!div.bullish;
  // Do not let a tiny spot-price tick or one fast candle reverse the full-window call.
  let bias="NEUTRAL";
- if(score>=1.45&&higherUp&&upFrames>=3&&mac?.histogram>0&&last.close>one.ema21)bias="UP";
- if(score<=-1.45&&higherDown&&downFrames>=3&&mac?.histogram<0&&last.close<one.ema21)bias="DOWN";
+ if(score>=1.45&&higherUp&&upFrames>=3&&macDirection>0&&last.close>one.ema21)bias="UP";
+ if(score<=-1.45&&higherDown&&downFrames>=3&&macDirection<0&&last.close<one.ema21)bias="DOWN";
  const aligned=bias==="UP"?upFrames:bias==="DOWN"?downFrames:Math.max(upFrames,downFrames);
  const strength=bias==="NEUTRAL"?"LOW":Math.abs(score)>=2.8&&aligned===4&&(structureUp&&bias==="UP"||structureDown&&bias==="DOWN")?"HIGH":"MODERATE";
  const direction=bias!=="NEUTRAL"&&remaining!==null&&remaining>45?bias:null;
