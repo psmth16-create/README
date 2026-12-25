@@ -5,7 +5,6 @@ const fixture = JSON.parse(await readFile(new URL("../tests/fixtures/btcusdt-1m-
 const candles = fixture.candles;
 const WINDOW = 15 * 60_000;
 const results = [];
-const finite = Number.isFinite;
 
 function classify(pct, deadband) {
   if (Math.abs(pct) <= deadband) return "FLAT";
@@ -37,6 +36,7 @@ function evaluateAt(index, minute) {
 for (let i = 0; i + 15 < candles.length; ) {
   const aligned = Math.ceil(candles[i].time / WINDOW) * WINDOW;
   if (candles[i].time !== aligned) { i++; continue; }
+  const start = candles[i].time;
   const startPrice = candles[i].open;
   const finalPrice = candles[i + 14].close;
   const pct = (finalPrice / startPrice - 1) * 100;
