@@ -15,7 +15,7 @@ async function getCachedSnapshot(){
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...CORS,"Content-Type":"application/json"}});
 
 const enc=new TextEncoder();
-const b64u=s=>btoa(s).replace(/=/g,"").replace(/\\+/g,"-").replace(/\\//g,"_");
+const b64u=s=>btoa(s).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
 const unb64u=s=>atob(s.replace(/-/g,"+").replace(/_/g,"/")+"===".slice((s.length+3)%4));
 async function digest(value){return new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(value)));}
 function safeEqual(a,b){if(a.length!==b.length)return false;let n=0;for(let i=0;i<a.length;i++)n|=a[i]^b[i];return n===0;}
