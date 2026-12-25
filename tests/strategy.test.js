@@ -69,6 +69,9 @@ test("early forecast is independent from strict breakout confirmation",()=>{
  assert.ok("score" in result.forecast);
   assert.ok(["UP","DOWN",null].includes(result.forecast.watch_direction));
   assert.ok("trigger_rule" in result.forecast);
+  assert.ok(result.forecast.next_check_at);
+  assert.equal(Date.parse(result.forecast.next_check_at)%60000,0);
+  assert.match(result.forecast.entry_timing,/next completed 1-minute candle close/);
 });
 test("15-minute proxy backtest reports explicit sample and limitations",()=>{
  const candles=[],start=Date.now()-1000*60000;
