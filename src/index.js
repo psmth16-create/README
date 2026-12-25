@@ -87,7 +87,7 @@ async function snapshot(includeHistory=false){
   if(!out.kraken.ok&&candles.length&&String(out.candles.source||"").startsWith("Kraken")){out.kraken.ok=true;out.kraken.price=candles[candles.length-1].close;out.kraken.source="Kraken latest completed 1-minute candle (ticker fallback)";out.kraken.error=null;}
   out.candles.series=candles.slice(includeHistory?-1000:-180);
   out.signal=analyzeMarket({candles,market:out.kalshi.market,orderbook:out.kalshi.orderbook,spotFeeds:{coinbase:out.coinbase,kraken:out.kraken},now:Date.now()});
-  const forecastDirection=["UP","DOWN"].includes(out.signal.direction)?out.signal.direction:(["UP","DOWN"].includes(out.signal.forecast?.bias)?out.signal.forecast.bias:null);
+  const forecastDirection=["UP","DOWN"].includes(out.signal.forecast?.bias)?out.signal.forecast.bias:null;
   const riskBlock=(out.signal.reasons||[]).find(reason=>/spot feeds disagree|order-book pressure strongly conflicts|No verified active Kalshi contract window/i.test(reason))||null;
   out.signal.paper_entry=evaluatePaperEntry({direction:forecastDirection,market:out.kalshi.market,secondsRemaining:out.signal.seconds_remaining,blockedReason:riskBlock});
   out.signal.paper_executable=out.signal.paper_entry.eligible;
@@ -107,6 +107,34 @@ async function persistObservation(env,d){
   const batch=candleRows.slice(i,i+100).filter(x=>[x.time,x.open,x.high,x.low,x.close,x.volume].every(Number.isFinite)).map(x=>env.DB.prepare(statement).bind(x.time,x.open,x.high,x.low,x.close,x.volume,d.candles?.source||"unknown"));
   if(batch.length)await env.DB.batch(batch);
  }
+}
+async function persistSessionForecast(env,d){
+ const m=d?.kalshi?.market,s=d?.signal||{},f=s.forecast||{};
+ if(!env.DB||!m?.ticker)return null;
+ if(["UP","DOWN"].includes(f.bias)){
+  const now=new Date().toISOString(),metrics=s.metrics||{};
+  await env.DB.prepare("INSERT OR IGNORE INTO session_forecasts(ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,diagnostic_json,status) VALUES(?,?,?,?,?,?,?,?, 'PENDING')")
+   .bind(m.ticker,f.bias,now,metrics.price??null,m.floor_strike??m.cap_strike??null,m.close_time||null,f.score??null,JSON.stringify({forecast:f,metrics,reasons:s.reasons||[],candle_source:d.candles?.source||null,locked_policy:"FIRST_NON_NEUTRAL_FORECAST_FOR_THIS_15M_TICKER"})).run();
+ }
+ const row=await env.DB.prepare("SELECT ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,status,result,won,settled_at FROM session_forecasts WHERE ticker=?").bind(m.ticker).first();
+ if(row){
+  s.locked_forecast=row;
+  const riskBlock=(s.reasons||[]).find(reason=>/spot feeds disagree|order-book pressure strongly conflicts|No verified active Kalshi contract window/i.test(reason))||null;
+  s.paper_entry=evaluatePaperEntry({direction:row.direction,market:m,secondsRemaining:s.seconds_remaining,blockedReason:riskBlock});
+  s.paper_executable=s.paper_entry.eligible;
+ }
+ return row||null;
+}
+async function resolveSessionForecasts(env){
+ if(!env.DB)return;
+ const {results=[]}=await env.DB.prepare("SELECT ticker,direction FROM session_forecasts WHERE status='PENDING' ORDER BY locked_at LIMIT 100").all();
+ for(const x of results){try{
+  const data=await getJson(BASE+"/markets/"+encodeURIComponent(x.ticker)),m=data.market||{},result=String(m.result||"").toLowerCase();
+  if(!["yes","no","void"].includes(result))continue;
+  const won=result==="void"?null:(x.direction==="UP"?result==="yes":result==="no");
+  await env.DB.prepare("UPDATE session_forecasts SET status=?,result=?,won=?,settled_at=? WHERE ticker=? AND status='PENDING'")
+   .bind(result==="void"?"VOID":"RESOLVED",result,won===null?null:(won?1:0),m.settlement_ts||m.settled_time||new Date().toISOString(),x.ticker).run();
+ }catch(e){console.error("session forecast settlement check failed",x.ticker,String(e));}}
 }
 async function persistSignal(env,d){
  if(!env.DB)return;
@@ -130,7 +158,7 @@ async function persistSignal(env,d){
  const maxNewSpend=Math.min(equity*riskPct,Math.max(0,equity*.20-committed),Math.max(0,equity-committed));
  const contracts=Math.floor(maxNewSpend/unitCost);
  if(contracts<1)return;
- const diagnostic={snapshot_time:d.timestamp||createdAt,position_policy:"RISK_LIMITED_PAPER_POSITION_HELD_TO_OFFICIAL_KALSHI_SETTLEMENT",contracts,unit_cost:unitCost,risk_budget_pct:riskPct,adaptive_review:{settled_sample:history.length,rolling_win_rate:winRate,policy:"5% base; 2.5% after <40% rolling win rate; 6% after >=60% with 20 outcomes; total open exposure capped at 20% of equity"},direction_source:s.direction===direction?"CONFIRMED_SETUP":"FULL_WINDOW_FORECAST_BIAS",paper_entry:decision,window_direction:f.bias||direction,window_score:f.score??null,metrics:s.metrics||{},reasons:s.reasons||[],bullish_evidence:s.bullish_evidence||[],bearish_evidence:s.bearish_evidence||[],forecast:f,scalp:s.scalp||null,main:s.main||null,bucko_signal:s.bucko_signal||null,settlement_forecast:s.settlement_forecast||null,cf_benchmarks_reference:m.reference_price??null,kalshi:{ticker:m.ticker,yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null,strike:m.floor_strike??m.cap_strike??null,orderbook:d.kalshi?.orderbook||null},candle_source:d.candles?.source||null,candle_source_time:s.candle_source_time||null,fee_per_contract:fee};
+ const diagnostic={snapshot_time:d.timestamp||createdAt,position_policy:"RISK_LIMITED_PAPER_POSITION_HELD_TO_OFFICIAL_KALSHI_SETTLEMENT",contracts,unit_cost:unitCost,risk_budget_pct:riskPct,adaptive_review:{settled_sample:history.length,rolling_win_rate:winRate,policy:"5% base; 2.5% after <40% rolling win rate; 6% after >=60% with 20 outcomes; total open exposure capped at 20% of equity"},direction_source:s.direction===direction?"CONFIRMED_SETUP":"FULL_WINDOW_FORECAST_BIAS",paper_entry:decision,window_direction:s.locked_forecast?.direction||f.bias||direction,window_score:f.score??null,locked_forecast:s.locked_forecast||null,metrics:s.metrics||{},reasons:s.reasons||[],bullish_evidence:s.bullish_evidence||[],bearish_evidence:s.bearish_evidence||[],forecast:f,scalp:s.scalp||null,main:s.main||null,bucko_signal:s.bucko_signal||null,settlement_forecast:s.settlement_forecast||null,cf_benchmarks_reference:m.reference_price??null,kalshi:{ticker:m.ticker,yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null,strike:m.floor_strike??m.cap_strike??null,orderbook:d.kalshi?.orderbook||null},candle_source:d.candles?.source||null,candle_source_time:s.candle_source_time||null,fee_per_contract:fee};
  await env.DB.prepare("INSERT OR IGNORE INTO trade_calls(call_key,ticker,direction,setup,created_at,entry_ask,confidence,diagnostic_json,status,fee_per_contract) VALUES(?,?,?,?,?,?,?,?, 'PENDING',?)")
  .bind(m.ticker+"|15M_HOLD",m.ticker,direction,setup,createdAt,ask,f.score??s.confidence??null,JSON.stringify(diagnostic),fee).run();
 }
@@ -148,8 +176,10 @@ async function performance(env){
  if(!env.DB)return {ok:false,error:"Persistent database is not configured.",calls:[],summary:{}};
  const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason,diagnostic_json FROM trade_calls ORDER BY created_at DESC LIMIT 1000").all();
  const observationCount=(await env.DB.prepare("SELECT COUNT(*) AS n FROM market_observations").first())?.n||0;
+ const {results:forecasts=[]}=await env.DB.prepare("SELECT ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,status,result,won,settled_at FROM session_forecasts ORDER BY locked_at DESC LIMIT 1000").all();
  const done=results.filter(x=>x.status==="RESOLVED"),wins=done.filter(x=>x.won===1).length,losses=done.filter(x=>x.won===0).length;
- return {ok:true,calls:results,summary:{total:results.length,observations:observationCount,settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:done.reduce((a,x)=>{let q=1;try{q=Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{}return a+(Number(x.net_pnl_per_contract)||0)*q;},0)}};
+ const forecastDone=forecasts.filter(x=>x.status==="RESOLVED"),forecastWins=forecastDone.filter(x=>x.won===1).length;
+ return {ok:true,calls:results,forecasts,summary:{total:results.length,observations:observationCount,settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:done.reduce((a,x)=>{let q=1;try{q=Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{}return a+(Number(x.net_pnl_per_contract)||0)*q;},0),session_forecasts:forecasts.length,forecast_settled:forecastDone.length,forecast_wins:forecastWins,forecast_losses:forecastDone.length-forecastWins,forecast_accuracy:forecastDone.length?forecastWins/forecastDone.length:null}};
 }
 
 export default {async fetch(request,env,ctx){
@@ -188,8 +218,8 @@ export default {async fetch(request,env,ctx){
     catch(e){return json({ok:false,ticker,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
-    try{const cached=await getCachedSnapshot(),d=cached.data;if(cached.fresh){await persistObservation(env,d);await persistSignal(env,d);if(ctx?.waitUntil)ctx.waitUntil(resolvePending(env).catch(e=>console.error("background settlement check failed",String(e))));}return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
+    try{const cached=await getCachedSnapshot(),d=cached.data;if(cached.fresh){await persistObservation(env,d);await persistSessionForecast(env,d);await persistSignal(env,d);if(ctx?.waitUntil)ctx.waitUntil(Promise.all([resolvePending(env),resolveSessionForecasts(env)]).catch(e=>console.error("background settlement check failed",String(e))));}return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   return env.ASSETS.fetch(request);
-},async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{try{const d=await snapshot();await persistObservation(env,d);await persistSignal(env,d);await resolvePending(env);}catch(e){console.error("scheduled tracking failed",String(e));}})());}};
+},async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{try{const d=await snapshot();await persistObservation(env,d);await persistSessionForecast(env,d);await persistSignal(env,d);await resolvePending(env);await resolveSessionForecasts(env);}catch(e){console.error("scheduled tracking failed",String(e));}})());}};
