@@ -246,3 +246,19 @@ test('paper ticket hides routine visible depth and fee breakdown while retaining
  assert.ok(script.includes('plan.fee*plan.qty'));
  assert.ok(script.includes('Liquidity-limited order'));
 });
+test('release banner only appears for a confirmed differing nonempty release, never market movement',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(extract('function normalizeReleaseVersion(','let releaseState='),ctx);
+ const first=ctx.observeReleaseVersion({baseline:null,available:false},null);assert.equal(first.baseline,null);assert.equal(first.available,false);
+ const baseline=ctx.observeReleaseVersion(first,'release-old');assert.equal(baseline.baseline,'release-old');assert.equal(baseline.available,false);
+ assert.equal(ctx.observeReleaseVersion(baseline,'release-old').available,false);
+ assert.equal(ctx.observeReleaseVersion(baseline,'').available,false);
+ assert.equal(ctx.observeReleaseVersion(baseline,123).available,false);
+ const changed=ctx.observeReleaseVersion(baseline,'release-new');assert.equal(changed.available,true);assert.equal(changed.baseline,'release-old');
+ assert.equal(ctx.observeReleaseVersion(changed,'release-old').available,true);
+ assert.ok(html.includes('id="releaseBanner" class="release-banner" hidden'));
+ assert.ok(script.includes("document.querySelector('meta[name=\"btc-release-version\"]')"));
+ assert.ok(script.includes('checkReleaseVersion(d);'));
+ assert.ok(script.includes('addEventListener("click",refreshUpdatedDashboard)'));
+ assert.ok(script.includes('manualTrades.length&&!saveManualTrades()'));
+});
