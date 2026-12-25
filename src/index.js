@@ -80,10 +80,36 @@ async function snapshot(){
   out.signal=analyzeMarket({candles,market:out.kalshi.market,orderbook:out.kalshi.orderbook,spotFeeds:{coinbase:out.coinbase,kraken:out.kraken},now:Date.now()});
   return out;
 }
+
+async function persistSignal(env,d){
+ if(!env.DB)return;const m=d?.kalshi?.market,s=d?.signal;if(!m?.ticker||!["UP","DOWN"].includes(s?.direction))return;
+ const setup=s.setup&&s.setup!=="NONE"?s.setup:"GENERAL",raw=s.direction==="UP"?(m.yes_ask_dollars??m.yes_ask):(m.no_ask_dollars??m.no_ask);
+ const v=raw==null?null:Number(raw),ask=v==null?null:(v>1?v/100:v),fee=ask>0&&ask<1?Math.ceil((.07*ask*(1-ask)-1e-10)*100)/100:null;
+ await env.DB.prepare("INSERT OR IGNORE INTO trade_calls(call_key,ticker,direction,setup,created_at,entry_ask,confidence,diagnostic_json,status) VALUES(?,?,?,?,?,?,?,?, 'PENDING')")
+ .bind(m.ticker+"|"+s.direction+"|"+setup,m.ticker,s.direction,setup,new Date().toISOString(),ask,s.confidence??null,JSON.stringify({metrics:s.metrics||{},fee_per_contract:fee})).run();
+}
+async function resolvePending(env){
+ if(!env.DB)return;const {results=[]}=await env.DB.prepare("SELECT ticker,direction,setup,entry_ask,diagnostic_json FROM trade_calls WHERE status='PENDING' ORDER BY created_at LIMIT 100").all();
+ for(const x of results){try{const data=await getJson(BASE+"/markets/"+encodeURIComponent(x.ticker)),m=data.market||{},result=String(m.result||"").toLowerCase();if(!["yes","no","void"].includes(result))continue;
+ const won=result==="void"?null:(x.direction==="UP"?result==="yes":result==="no"),diag=JSON.parse(x.diagnostic_json||"{}"),q=diag.metrics||{},r=Number(q.rsi_1m),r5=Number(q.rsi_5m),vol=Number(q.volume_ratio),mac=Number(q.macd_1m?.histogram??q.macd_1m),why=[];
+ if(x.direction==="UP"&&r>=68)why.push("UP entered overbought");if(x.direction==="DOWN"&&r<=32)why.push("DOWN entered oversold");if(x.direction==="UP"&&mac<0)why.push("MACD bearish at entry");if(x.direction==="DOWN"&&mac>0)why.push("MACD bullish at entry");if(x.direction==="UP"&&r5<45)why.push("5m momentum did not confirm");if(x.direction==="DOWN"&&r5>55)why.push("5m momentum did not confirm");if(vol<.8)why.push("weak volume");
+ const ask=x.entry_ask==null?null:Number(x.entry_ask),fee=Number(diag.fee_per_contract),gross=ask==null?null:(result==="void"?0:(won?1-ask:-ask)),net=gross==null||!Number.isFinite(fee)?null:gross-fee;
+ await env.DB.prepare("UPDATE trade_calls SET status=?,result=?,won=?,settled_at=?,settlement_value=?,fee_per_contract=?,gross_pnl_per_contract=?,net_pnl_per_contract=?,miss_reason=? WHERE call_key=? AND status='PENDING'")
+ .bind(result==="void"?"VOID":"RESOLVED",result,won==null?null:(won?1:0),m.settlement_ts||m.settled_time||new Date().toISOString(),m.settlement_value_dollars??null,Number.isFinite(fee)?fee:null,gross,net,won===false?(why.slice(0,3).join("; ")||"No single entry indicator explains the miss; review the full candle path."):"",x.ticker+"|"+x.direction+"|"+x.setup).run();
+ }catch(e){console.error("settlement check failed",x.ticker,String(e));}}
+}
+async function performance(env){
+ if(!env.DB)return {ok:false,error:"Persistent database is not configured.",calls:[],summary:{}};
+ const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason FROM trade_calls ORDER BY created_at DESC LIMIT 1000").all();
+ const done=results.filter(x=>x.status==="RESOLVED"),wins=done.filter(x=>x.won===1).length,losses=done.filter(x=>x.won===0).length;
+ return {ok:true,calls:results,summary:{total:results.length,settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:done.reduce((a,x)=>a+(Number(x.net_pnl_per_contract)||0),0)}};
+}
+
 export default {async fetch(request,env){
   const url=new URL(request.url);
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:CORS});
-  if(url.pathname==="/api/health")return json({ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"PAPER_ONLY"});
+  if(url.pathname==="/api/health")return json({ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database:!!env.DB});
+  if(url.pathname==="/api/performance"){try{await resolvePending(env);return json(await performance(env));}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
   if(url.pathname==="/api/market-result"){
     const ticker=url.searchParams.get("ticker")||"";
     if(!/^KXBTC15M-[A-Z0-9-]+$/i.test(ticker))return json({ok:false,error:"Invalid BTC 15-minute market ticker."},400);
@@ -91,8 +117,8 @@ export default {async fetch(request,env){
     catch(e){return json({ok:false,ticker,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
-    try{return json(await snapshot());}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
+    try{const d=await snapshot();await persistSignal(env,d);await resolvePending(env);return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   return env.ASSETS.fetch(request);
-}};
+},async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{try{const d=await snapshot();await persistSignal(env,d);await resolvePending(env);}catch(e){console.error("scheduled tracking failed",String(e));}})());}};
