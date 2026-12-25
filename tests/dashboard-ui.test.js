@@ -293,27 +293,34 @@ test('strict WAIT displays its actual concise abstention reason without fabricat
 test('intermittent HTTP and explicit stale snapshots preserve last verified chart but disable every quote until recovery',()=>{
  const nodes=new Proxy({}, {get:(o,k)=>o[k]??=({textContent:"",style:{},setAttribute(){},getBoundingClientRect(){return{width:700};}})});
  const fixtureMarket={...market,floor_strike:90000};
- const ctx=vm.createContext({Date,Math,Number,Map,JSON,money:String,chartDollarLabel:String,$:k=>nodes[k],window:{},liveSpotState:null,liveSpotMarket:null,snapshotDisplayStale:false,chartDisplayStale:false,manualMarket:null,manualOrderBook:null,manualQuoteAt:null,closeMs:null,openMs:null,localStorage:{setItem(){throw Error("Private source must never persist");}},renderManualSimulator(){nodes.manualOpenTrade.disabled=true;nodes.chartBuyUp.disabled=true;},renderResearchCandidate(){},tick(){nodes.countdown.textContent="11:00";}});
- vm.runInContext(extract('function compactForecastState(','function renderSimpleOverview(')+extract('function verifiedChartSpot(','function lightweightFeedDescription('),ctx);
+ const ctx=vm.createContext({Date,Math,Number,Map,JSON,money:String,chartDollarLabel:String,$:k=>nodes[k],window:{},liveSpotState:null,liveSpotMarket:null,latestChartReference:null,latestCoreChart:null,latestDisplayedTick:null,chartSourceHistories:new Map(),serverClockSample:null,snapshotDisplayStale:false,chartDisplayStale:false,manualMarket:null,manualOrderBook:null,manualQuoteAt:null,closeMs:null,openMs:null,localStorage:{setItem(){throw Error("Private source must never persist");}},renderManualSimulator(){nodes.manualOpenTrade.disabled=true;nodes.chartBuyUp.disabled=true;},renderResearchCandidate(){},tick(){nodes.countdown.textContent="11:00";}});
+ vm.runInContext(extract('function compactForecastState(','function renderSimpleOverview(')+extract('function chartMonotonicNow(','function lightweightFeedDescription('),ctx);
  const fresh={timestamp:new Date(now).toISOString(),kalshi:{ok:true,market:fixtureMarket},kalshi_reference:{ok:true,kind:'KALSHI_PERPS_REFERENCE',symbol:'BRTI',price:90123,time_ms:now,resolution_usd:1}};
  assert.equal(ctx.snapshotFresh(fresh,now),true);
  assert.equal(ctx.snapshotFresh({...fresh,snapshot_stale:true},now),false);
  assert.equal(ctx.snapshotFresh({...fresh,timestamp:'no timestamp'},now),false);
  assert.equal(ctx.snapshotFresh(fresh,now+10001),false);
  assert.equal(ctx.snapshotFresh({...fresh,kalshi:{ok:false,market:fixtureMarket}},now),false);
- ctx.renderChartSpot(fresh);assert.equal(nodes.chartNowLabel.textContent,'Now · reference');
+ ctx.latestChartReference={kalshi_reference:fresh.kalshi_reference};ctx.renderChartSpot(fresh);assert.equal(nodes.chartNowLabel.textContent,'Now · reference');
  assert.equal(ctx.liveSpotState.points.length,1);assert.equal(nodes.liveSpotChart.style.opacity,'1');
  ctx.markSnapshotUnavailable('Snapshot unavailable',null,now+500);
- assert.equal(nodes.chartNowLabel.textContent,'Last · reference');assert.match(nodes.chartSpotTick.textContent,/90123/);
- assert.equal(ctx.liveSpotState.points.length,1);assert.equal(nodes.liveSpotChart.style.opacity,'.55');
+ ctx.latestChartReference={kalshi_reference:{...fresh.kalshi_reference,price:90124,time_ms:now+500}};ctx.renderIndependentChart(now+500);
+ assert.equal(nodes.chartNowLabel.textContent,'Now · reference');assert.match(nodes.chartSpotSource.textContent,/contract last verified/);assert.equal(nodes.manualOpenTrade.disabled,true);
+ ctx.latestChartReference=null;ctx.markSnapshotUnavailable('Snapshot unavailable',null,now+1000);
+ assert.equal(nodes.chartNowLabel.textContent,'Last · reference');assert.match(nodes.chartSpotTick.textContent,/90124/);
+ assert.equal(ctx.liveSpotState.points.length,2);assert.equal(nodes.liveSpotChart.style.opacity,'.55');
  assert.equal(ctx.manualQuoteAt,null);assert.equal(ctx.manualOrderBook,null);assert.equal(nodes.manualOpenTrade.disabled,true);
  assert.equal(nodes.simpleAction.textContent,'WAIT');assert.match(nodes.countdownCaption.textContent,/last verified/);
  assert.equal(nodes.countdown.textContent,'11:00');assert.equal(nodes.chartTargetGap.textContent,'—');
  ctx.markSnapshotUnavailable('Snapshot stale',{...fresh,snapshot_stale:true},now+1000);
- assert.equal(ctx.liveSpotState.points.length,1);
- ctx.snapshotDisplayStale=false;ctx.renderChartSpot({...fresh,kalshi_reference:{...fresh.kalshi_reference,price:90125,time_ms:now+1000}});
- assert.equal(nodes.chartNowLabel.textContent,'Now · reference');assert.equal(nodes.liveSpotChart.style.opacity,'1');
  assert.equal(ctx.liveSpotState.points.length,2);
+ ctx.latestChartReference={kalshi_reference:{...fresh.kalshi_reference,price:90125,time_ms:now+1000}};ctx.snapshotDisplayStale=false;ctx.renderChartSpot(fresh);
+ assert.equal(nodes.chartNowLabel.textContent,'Now · reference');assert.equal(nodes.liveSpotChart.style.opacity,'1');
+ assert.equal(ctx.liveSpotState.points.length,3);
+ ctx.latestChartReference=null;ctx.renderChartSpot({...fresh,coinbase:{ok:true,price:90100,observed_at:new Date(now+1000).toISOString()}});
+ assert.equal(ctx.liveSpotState.kind,'EXCHANGE_PROXY');assert.equal(ctx.liveSpotState.points.length,1);
+ ctx.latestChartReference={kalshi_reference:{...fresh.kalshi_reference,price:90126,time_ms:now+1500}};ctx.renderIndependentChart(now+1500);
+ assert.equal(ctx.liveSpotState.kind,'KALSHI_PERPS_REFERENCE');assert.equal(ctx.liveSpotState.points.length,4);
  ctx.markSnapshotUnavailable('Snapshot stale',null,Date.parse(fixtureMarket.close_time)+1);
  assert.equal(ctx.manualMarket,null);assert.match(nodes.countdownCaption.textContent,/Previous window/);
 });
@@ -329,4 +336,17 @@ test('forecast summary uses actual directional status, hides unset levels, and r
  ctx.renderCompactForecast({bias:'DOWN',trigger:null,invalidation:89900});assert.equal(nodes.forecastTriggerLevel.hidden,true);assert.equal(nodes.forecastInvalidationLevel.hidden,false);
  ctx.renderCompactForecast({bias:'UP',trigger:90100,invalidation:89900},'Snapshot stale');assert.equal(nodes.simpleForecastDirection.textContent,'Data temporarily unavailable');assert.equal(nodes.forecastLevels.hidden,true);
  assert.match(html,/forecastLevels" hidden/);assert.match(html,/@media\(max-width:850px\)\{#forecastWorkspace/);assert.match(html,/opacity:\.40!important;filter:brightness\(\.84\)/);
+});
+
+
+test('reference clock and core age use server time plus conservative latency, never browser wall time as proof of freshness',()=>{
+ const ctx=vm.createContext({Date,Number,Math,serverClockSample:null,performance:{now:()=>500}});
+ vm.runInContext(extract('function chartMonotonicNow(','function verifiedChartSpot('),ctx);
+ const payload={server_time_ms:now,snapshot_age_ms:500,timestamp:new Date(now-400).toISOString()};
+ const sample=ctx.updateServerClock(payload,0,500,now+90000);assert.equal(sample.unsafe,true);
+ assert.equal(ctx.chartServerNow(),now+500);
+ assert.equal(ctx.snapshotAgeAtReceipt(payload,sample),1000);
+ assert.equal(ctx.snapshotAgeAtReceipt({...payload,snapshot_age_ms:9900},sample),10400);
+ assert.equal(ctx.snapshotAgeAtReceipt({...payload,timestamp:'bad'},sample),Infinity);
+ assert.equal(ctx.updateServerClock(payload,0,500,now+200).unsafe,false);
 });
