@@ -35,3 +35,4 @@ jobs:
         run: node scripts/production-health-check.mjs
         env:
           DASHBOARD_URL: https://autumn-dawn-7169.psmth16.workers.dev
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

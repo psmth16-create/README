@@ -66,7 +66,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy Worker and static assets
-        run: wrangler deploy
+        run: |
+          set -e
+          umask 077
+          MONITOR_FILE=$(mktemp /tmp/btc-monitor-secret.XXXXXX.json)
+          trap 'rm -f "$MONITOR_FILE"' EXIT
+          node -e 'const c=require("node:crypto");const fs=require("node:fs");const t=process.env.CLOUDFLARE_API_TOKEN;if(!t)throw Error("Missing deployment credential");fs.writeFileSync(process.argv[1],JSON.stringify({MONITOR_TOKEN:c.createHmac("sha256",t).update("btc-dashboard-health-monitor-v1").digest("hex")}));' "$MONITOR_FILE"
+          wrangler deploy --secrets-file "$MONITOR_FILE"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

@@ -10,9 +10,15 @@ import { createDashboardReportReader, refreshDashboardReport, isReportRefreshSlo
 const BASE="https://external-api.kalshi.com/trade-api/v2";
 const TRACKING_START = "1970-01-01T00:00:00.000Z";
 const readLiveResearch=createLiveResearchReader({fetchJson:async url=>{
- const r=await fetch(url,{headers:{Accept:"application/json"},signal:AbortSignal.timeout(1800)});
- if(!r.ok)throw new Error("Research input unavailable.");
- return r.json();
+ const source=new URL(url);
+ const alternatives=source.hostname==="data-api.binance.vision"?[source,new URL(source.pathname+source.search,"https://api.binance.com"),new URL(source.pathname+source.search,"https://api1.binance.com")]:[source];
+ // All alternatives are global Binance markets; never silently substitute Binance.US for the calibrated model.
+ const attempts=alternatives.map(async u=>{
+  const r=await fetch(u,{headers:{Accept:"application/json","User-Agent":"BTC-Kalshi-PaperBot/1.1"},signal:AbortSignal.timeout(5000),cache:"no-store"});
+  if(!r.ok)throw Error(u.hostname+" HTTP "+r.status);
+  return r.json();
+ });
+ try{return await Promise.any(attempts);}catch(e){throw Error((e.errors||[]).map(x=>String(x.message||x)).join("; ")||"Research input unavailable.");}
 }});
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
 // Reuse the latest exchange snapshot between rapid browser polls.
@@ -51,7 +57,7 @@ async function passwordMatches(input,expected){if(!expected||!input)return false
 async function signSession(payload,secret){const key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);const body=b64u(JSON.stringify(payload));const sig=new Uint8Array(await crypto.subtle.sign("HMAC",key,enc.encode(body)));return body+"."+b64u(String.fromCharCode(...sig));}
 async function readSession(request,secret){try{if(!secret)return null;const cookie=request.headers.get("Cookie")||"",raw=cookie.split(";").map(x=>x.trim()).find(x=>x.startsWith("__Host-kalshi_session="))?.split("=").slice(1).join("=");if(!raw)return null;const [body,sig]=raw.split(".");if(!body||!sig)return null;const key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);const bytes=Uint8Array.from(unb64u(sig),c=>c.charCodeAt(0));if(!await crypto.subtle.verify("HMAC",key,bytes,enc.encode(body)))return null;const p=JSON.parse(unb64u(body));return p.exp>Date.now()?p:null;}catch{return null;}}
 const cookie=(token,maxAge)=>"__Host-kalshi_session="+token+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age="+maxAge;
-const loginPage=(admin=false)=>new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#080c14"><title>${admin?"Admin access":"Private dashboard"}</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;background:radial-gradient(ellipse at 20% 0,#1c3556,transparent 45%),#080c14;color:#f4f7fb;font:15px/1.5 system-ui}main{width:min(420px,100%);padding:30px;border:1px solid #34445c;border-radius:22px;background:linear-gradient(145deg,#172235,#0d1420);box-shadow:0 24px 80px #0008}small{color:#a9b7ca;letter-spacing:.14em;text-transform:uppercase}h1{font-size:25px;margin:8px 0}p{color:#a9b7ca}label{display:block;margin:22px 0 8px;color:#cbd6e5}input{width:100%;padding:14px;border-radius:11px;border:1px solid #42536b;background:#080f1b;color:white;font-size:16px}button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:11px;background:linear-gradient(110deg,#7db4ff,#9c8bff);color:#08111e;font-weight:800;font-size:15px;cursor:pointer}.error{color:#ff8293;min-height:22px;font-size:13px}</style><main><small>BTC / Kalshi Intelligence</small><h1>${admin?"Admin & developer access":"Private dashboard"}</h1><p>${admin?"Enter the separate administrator password. This area is restricted to the site owner.":"This dashboard is private. Enter the site password to continue."}</p><form method="post" action="${admin?"/auth/admin":"/auth/login"}"><label for="password">${admin?"Administrator password":"Site password"}</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus><button type="submit">Unlock ${admin?"admin area":"dashboard"}</button></form><div class="error">${admin?"Admin access is separate from the site login.":"Access is restricted to authorized users."}</div>${admin?'<p><a style="color:#9fc4ff" href="/">Return to dashboard</a></p>':""}</main></html>`,{status:200,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
+const loginPage=(admin=false)=>new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#080c14"><title>${admin?"Admin access":"Private dashboard"}</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;background:radial-gradient(ellipse at 20% 0,#1c3556,transparent 45%),#080c14;color:#f4f7fb;font:15px/1.5 system-ui}main{width:min(420px,100%);padding:30px;border:1px solid #34445c;border-radius:22px;background:linear-gradient(145deg,#172235,#0d1420);box-shadow:0 24px 80px #0008}small{color:#a9b7ca;letter-spacing:.14em;text-transform:uppercase}h1{font-size:25px;margin:8px 0}p{color:#a9b7ca}label{display:block;margin:22px 0 8px;color:#cbd6e5}input{width:100%;padding:14px;border-radius:11px;border:1px solid #42536b;background:#080f1b;color:white;font-size:16px}button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:11px;background:linear-gradient(110deg,#7db4ff,#9c8bff);color:#08111e;font-weight:800;font-size:15px;cursor:pointer}.error{color:#ff8293;min-height:22px;font-size:13px}</style><main><small>BTC / Kalshi Intelligence</small><h1>${admin?"Admin & developer access":"Private dashboard"}</h1><p>${admin?"Enter your owner password. This area is restricted to the site owner.":"This dashboard is private. Enter your owner password to continue."}</p><form method="post" action="${admin?"/auth/admin":"/auth/login"}"><label for="password">${admin?"Administrator password":"Site password"}</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus><button type="submit">Unlock ${admin?"admin area":"dashboard"}</button></form><div class="error">${admin?"The same owner password unlocks both areas.":"Access is restricted to the site owner."}</div>${admin?'<p><a style="color:#9fc4ff" href="/">Return to dashboard</a></p>':""}</main></html>`,{status:200,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
 
 async function getJson(url,init={}){
   let lastError=null;
@@ -527,11 +533,11 @@ export default {async fetch(request,env,ctx){
   const url=new URL(request.url);
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:{"Cache-Control":"no-store"}});
   if(url.pathname==="/auth/login"&&request.method==="POST"){
-    if(!env.SITE_PASSWORD||!env.AUTH_SECRET)return new Response("Private-site credentials are not configured.",{status:503});
+    if(!env.ADMIN_PASSWORD||!env.AUTH_SECRET)return new Response("Owner credentials are not configured. Contact the site administrator.",{status:503,headers:{"Cache-Control":"no-store"}});
     const form=await request.formData(),password=String(form.get("password")||"");
-    if(!await passwordMatches(password,env.SITE_PASSWORD))return loginPage(false);
-    const token=await signSession({role:"member",exp:Date.now()+8*60*60*1000},env.AUTH_SECRET);
-    return new Response(null,{status:303,headers:{Location:"/", "Set-Cookie":cookie(token,8*60*60),"Cache-Control":"no-store"}});
+    if(!await passwordMatches(password,env.ADMIN_PASSWORD))return loginPage(false);
+    const token=await signSession({role:"admin",exp:Date.now()+4*60*60*1000},env.AUTH_SECRET);
+    return new Response(null,{status:303,headers:{Location:"/", "Set-Cookie":cookie(token,4*60*60),"Cache-Control":"no-store"}});
   }
   if(url.pathname==="/auth/admin"&&request.method==="POST"){
     if(!env.ADMIN_PASSWORD||!env.AUTH_SECRET)return new Response("Administrator credentials are not configured.",{status:503});
@@ -541,14 +547,20 @@ export default {async fetch(request,env,ctx){
     return new Response(null,{status:303,headers:{Location:"/admin","Set-Cookie":cookie(token,4*60*60),"Cache-Control":"no-store"}});
   }
   if(url.pathname==="/auth/logout")return new Response(null,{status:303,headers:{Location:"/","Set-Cookie":cookie("",0),"Cache-Control":"no-store"}});
-  // Public read-only dashboard: no visitor password or login session required.
-  // Trading remains paper-only; owner-only analytics stay restricted.
+  // All assets and private APIs require the same verified owner session.
+  // Automated checks have a separately scoped read-only secret, never an owner cookie.
   const session=await readSession(request,env.AUTH_SECRET)||{role:"public"};
+  const monitorPaths=new Set(["/api/health","/api/snapshot","/api/performance"]);
+  const monitorAuth=monitorPaths.has(url.pathname)&&request.method==="GET"&&await passwordMatches(request.headers.get("Authorization")?.replace(/^Bearer /,""),env.MONITOR_TOKEN);
+  if(session.role!=="admin"&&!monitorAuth){
+    if(url.pathname.startsWith("/api/"))return json({ok:false,error:"Owner login required."},401);
+    return loginPage(url.pathname==="/admin");
+  }
   if(url.pathname==="/admin"){
     if(session.role!=="admin")return loginPage(true);
     return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b0e13"><title>Owner Console · BTC Dashboard</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;padding:24px 16px;background:radial-gradient(ellipse at top left,#1c2733,#0b0e13 60%);color:#f4f7fa;font:15px/1.55 system-ui,sans-serif}main{max-width:880px;margin:auto}.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#aab3be}h1{font-size:clamp(26px,5vw,38px);margin:.35em 0}.muted{color:#aab3be}.panel,.metric{background:linear-gradient(150deg,#151c25,#10151b);border:1px solid #303946;border-radius:18px;padding:18px}.panel{margin:20px 0}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}.metric small{display:block;color:#aab3be}.metric strong{display:block;font-size:clamp(24px,5vw,42px);line-height:1.25;margin-top:8px;font-variant-numeric:tabular-nums}.live{color:#68e3a4}button,a{color:#c8d7e8}button{border:1px solid #404c5d;border-radius:10px;background:#1e2834;padding:10px 14px;font:inherit;cursor:pointer}.toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.status{font-size:13px}.warn{color:#f6c477}.foot{font-size:12px}.links{display:flex;gap:16px;flex-wrap:wrap}@media(max-width:560px){.metrics{grid-template-columns:1fr}.metric{padding:14px}}
-</style></head><body><main><header><div class="eyebrow">Owner console · restricted</div><h1>Dashboard administration</h1><p class="muted">Owner-only audience analytics and system controls.</p></header><section class="panel" aria-labelledby="audience"><div class="toolbar"><h2 id="audience" style="margin:0;flex:1">Live audience</h2><button id="refreshAudience" type="button">Refresh</button></div><div class="metrics"><div class="metric"><small>Active browsers · last 2 minutes</small><strong id="activeVisitors" class="live">—</strong></div><div class="metric"><small>New browsers today · UTC</small><strong id="todayVisitors">—</strong></div><div class="metric"><small>Recorded browsers · total</small><strong id="totalVisitors">—</strong></div></div><div id="audienceStatus" class="status muted" aria-live="polite">Loading verified counts…</div><p class="muted foot">Approximate active browser count, not unique people or account activity. Only an anonymous random browser ID and first/last seen timestamps are stored. Hidden dashboard tabs do not send recurring heartbeats. No visitor identities, credentials or raw IDs are displayed.</p></section><section class="panel"><h2>Deployment & runtime</h2><p class="muted">Cloudflare Worker, static assets and D1 persistent storage. Trading remains paper-only. Public dashboard viewing is unchanged; audience counts and this page require an admin session.</p><div class="links"><a href="/">Open dashboard</a><a href="/api/health">View collector health</a><a href="/auth/logout">Sign out</a></div></section></main><script>
+</style></head><body><main><header><div class="eyebrow">Owner console · restricted</div><h1>Dashboard administration</h1><p class="muted">Owner-only audience analytics and system controls.</p></header><section class="panel" aria-labelledby="audience"><div class="toolbar"><h2 id="audience" style="margin:0;flex:1">Live audience</h2><button id="refreshAudience" type="button">Refresh</button></div><div class="metrics"><div class="metric"><small>Active browsers · last 2 minutes</small><strong id="activeVisitors" class="live">—</strong></div><div class="metric"><small>New browsers today · UTC</small><strong id="todayVisitors">—</strong></div><div class="metric"><small>Recorded browsers · total</small><strong id="totalVisitors">—</strong></div></div><div id="audienceStatus" class="status muted" aria-live="polite">Loading verified counts…</div><p class="muted foot">Approximate active browser count, not unique people or account activity. Only an anonymous random browser ID and first/last seen timestamps are stored. Hidden dashboard tabs do not send recurring heartbeats. No visitor identities, credentials or raw IDs are displayed.</p></section><section class="panel"><h2>Deployment & runtime</h2><p class="muted">Cloudflare Worker, static assets and D1 persistent storage. Trading remains paper-only. All dashboard viewing and audience counts require the owner login.</p><div class="links"><a href="/">Open dashboard</a><a href="/api/health">View collector health</a><a href="/auth/logout">Sign out</a></div></section></main><script>
 const el=id=>document.getElementById(id);let reading=false,hasCounts=false;const fmt=n=>Number.isFinite(n)?n.toLocaleString():"—";
 async function refreshAudience(){if(reading)return;reading=true;try{
 const response=await fetch("/api/visitors/stats",{cache:"no-store",credentials:"same-origin"}),d=await response.json();
@@ -648,7 +660,9 @@ el("refreshAudience").addEventListener("click",refreshAudience);refreshAudience(
     }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
-  return env.ASSETS.fetch(request);
+  const asset=await env.ASSETS.fetch(request);
+  const headers=new Headers(asset.headers);headers.set("Cache-Control","private, no-store");headers.set("Vary","Cookie");
+  return new Response(asset.body,{status:asset.status,headers});
 },async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{
  const startedAt=new Date().toISOString(),runId="cron-"+crypto.randomUUID();
  try{
