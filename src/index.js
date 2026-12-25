@@ -15,6 +15,7 @@ let trackingPersistAt=0,trackingPersistInFlight=null;
 // Avoid repeatedly scanning large D1 history tables when the dashboard polls.
 let performanceCache=null,performanceCacheAt=0,performanceInFlight=null;
 let healthCache=null,healthCacheAt=0;
+let lastRetentionPruneAt=0,usageSnapshotCheckAt=0;
 async function getCachedSnapshot(){
   if(snapshotCache && Date.now()-snapshotCacheAt<1800)return {data:snapshotCache,fresh:false};
   if(snapshotInFlight)return {data:await snapshotInFlight,fresh:false};
@@ -149,7 +150,7 @@ async function snapshot(includeHistory=false){
   return out;
 }
 
-async function persistObservation(env,d){
+async function persistObservation(env,d,{backfill=false}={}){
  if(!env.DB)return;
  const m=d?.kalshi?.market,s=d?.signal||{},ticker=m?.ticker;
  const now=new Date(),minute=new Date(Math.floor(now.getTime()/60000)*60000).toISOString(),metrics=s.metrics||{};
@@ -157,17 +158,21 @@ async function persistObservation(env,d){
   const key=ticker+"|"+minute;
   await env.DB.prepare("INSERT INTO market_observations(observation_key,ticker,observed_at,direction,setup,confidence,spot_price,strike,seconds_remaining,diagnostic_json) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(observation_key) DO UPDATE SET direction=excluded.direction,setup=excluded.setup,confidence=excluded.confidence,spot_price=excluded.spot_price,strike=excluded.strike,seconds_remaining=excluded.seconds_remaining,diagnostic_json=excluded.diagnostic_json")
    .bind(key,ticker,minute,["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(s.forecast?.bias)?s.forecast.bias:"WAIT"),s.setup||"15M_HOLD_BIAS",s.confidence??s.forecast?.score??null,metrics.price??null,m.floor_strike??m.cap_strike??null,s.seconds_remaining??null,JSON.stringify({reasons:s.reasons||[],metrics,forecast:s.forecast||null,paper_entry:s.paper_entry||null,paper_executable:!!s.paper_executable,kalshi:{yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null},orderbook:d.kalshi?.orderbook||null,spot:{coinbase:d.coinbase?.price??null,kraken:d.kraken?.price??null,binance:d.binance?.price??null},cf_benchmarks_reference:m.reference_price??null,candle_source:d.candles?.source||null})).run();
-  await env.DB.prepare("DELETE FROM market_observations WHERE observed_at < (SELECT observed_at FROM market_observations ORDER BY observed_at DESC LIMIT 1 OFFSET 49999)").run();
  }
- // Keep the most recent 10,000 completed candles while continuing to collect
- // the latest BTC candle even when Kalshi market discovery is temporarily down.
- const candleBatch=d?.candles?.series||[],stored=(await env.DB.prepare("SELECT COUNT(*) AS n FROM market_candles").first())?.n||0,candleRows=stored<1000&&candleBatch.length>200?candleBatch:candleBatch.slice(-1);
+ // Routine cron cycles write only the newest candle. The larger historical
+ // backfill runs only when the backtest endpoint requests it and the table
+ // does not yet contain 1,000 candles.
+ const candleBatch=d?.candles?.series||[];
+ let candleRows=candleBatch.slice(-1);
+ if(backfill&&candleBatch.length>200){
+  const historyReady=await env.DB.prepare("SELECT time FROM market_candles ORDER BY time DESC LIMIT 1 OFFSET 999").first();
+  if(!historyReady)candleRows=candleBatch;
+ }
  const statement="INSERT OR IGNORE INTO market_candles(time,open,high,low,close,volume,source) VALUES(?,?,?,?,?,?,?)";
  for(let i=0;i<candleRows.length;i+=100){
   const batch=candleRows.slice(i,i+100).filter(x=>[x.time,x.open,x.high,x.low,x.close,x.volume].every(Number.isFinite)).map(x=>env.DB.prepare(statement).bind(x.time,x.open,x.high,x.low,x.close,x.volume,d.candles?.source||"unknown"));
   if(batch.length)await env.DB.batch(batch);
  }
- await env.DB.prepare("DELETE FROM market_candles WHERE time < (SELECT time FROM market_candles ORDER BY time DESC LIMIT 1 OFFSET 9999)").run();
 }
 async function persistSignalLifecycle(env,d){
  if(!env.DB)return;
@@ -233,13 +238,15 @@ async function persistSignal(env,d){
  if(!env.DB)return;
  const m=d?.kalshi?.market,s=d?.signal||{},f=s.forecast||{};
  if(!m?.ticker)return;
- const learningRows=(await env.DB.prepare("SELECT direction,status,won,net_pnl_per_contract,diagnostic_json FROM trade_calls WHERE status='RESOLVED' ORDER BY settled_at DESC LIMIT 1000").all()).results||[];
- const gate=learningEntryGate(learningRows,{direction:s.paper_entry?.direction,metrics:s.metrics||{}});
- s.learning_gate=gate;
- if(gate.blocked){s.paper_entry={...s.paper_entry,status:"LEARNING_BLOCKED",eligible:false,reason:gate.reason,learning_gate:gate};s.paper_executable=false;return;}
  const decision=s.paper_entry;
  const direction=decision?.eligible?decision.direction:null;
  if(!direction)return;
+ // Learning is consulted only for an eligible entry, avoiding a 300-row read
+ // on every minute when the strategy is correctly waiting.
+ const learningRows=(await env.DB.prepare("SELECT direction,status,won,net_pnl_per_contract,diagnostic_json FROM trade_calls WHERE status='RESOLVED' ORDER BY settled_at DESC LIMIT 300").all()).results||[];
+ const gate=learningEntryGate(learningRows,{direction:decision.direction,metrics:s.metrics||{}});
+ s.learning_gate=gate;
+ if(gate.blocked){s.paper_entry={...decision,status:"LEARNING_BLOCKED",eligible:false,reason:gate.reason,learning_gate:gate};s.paper_executable=false;return;}
  const ask=Number(decision.ask);
  if(!Number.isFinite(ask)||ask<=0||ask>=1)return;
  const fee=Number(decision.fee),unitCost=ask+fee,createdAt=new Date().toISOString(),setup="15M_HOLD";
@@ -247,7 +254,9 @@ async function persistSignal(env,d){
  const history=(await env.DB.prepare("SELECT won FROM trade_calls WHERE status='RESOLVED' AND won IS NOT NULL AND created_at>=? ORDER BY settled_at DESC LIMIT 20").bind(TRACKING_START).all()).results||[];
  const wins=history.filter(x=>Number(x.won)===1).length,winRate=history.length?wins/history.length:null;
  const riskPct=history.length<20?.05:(winRate<.40?.025:winRate>=.60?.06:.04);
- const settled=(await env.DB.prepare("SELECT net_pnl_per_contract,diagnostic_json FROM trade_calls WHERE status IN ('RESOLVED','VOID') AND created_at>=?").bind(TRACKING_START).all()).results||[];
+ // Use a bounded rolling settlement window for paper sizing; the performance
+ // ledger still retains and reports the full settlement history.
+ const settled=(await env.DB.prepare("SELECT net_pnl_per_contract,diagnostic_json FROM trade_calls WHERE status IN ('RESOLVED','VOID') AND created_at>=? ORDER BY settled_at DESC LIMIT 1000").bind(TRACKING_START).all()).results||[];
  const realized=settled.reduce((sum,x)=>{let q=1;try{q=Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{}return sum+(Number(x.net_pnl_per_contract)||0)*q;},0);
  const equity=Math.max(0,2000+realized);
  const pending=(await env.DB.prepare("SELECT entry_ask,fee_per_contract,diagnostic_json FROM trade_calls WHERE status='PENDING' AND created_at>=?").bind(TRACKING_START).all()).results||[];
@@ -292,6 +301,27 @@ async function ensureSettlementFresh(env){
  })();
  return settlementCheckInFlight;
 }
+async function refreshDatabaseUsageSnapshot(env){
+ if(!env.DB||Date.now()-usageSnapshotCheckAt<3600000)return;
+ usageSnapshotCheckAt=Date.now();
+ try{
+  const latest=await env.DB.prepare("SELECT snapshot_at FROM database_usage_snapshots ORDER BY snapshot_at DESC LIMIT 1").first();
+  if(latest&&Date.now()-Date.parse(latest.snapshot_at)<86400000)return;
+  const counts=await env.DB.prepare("SELECT (SELECT COUNT(*) FROM trade_calls) AS trade_calls,(SELECT COUNT(*) FROM market_observations) AS market_observations,(SELECT COUNT(*) FROM market_candles) AS market_candles,(SELECT COUNT(*) FROM session_forecasts) AS session_forecasts,(SELECT COUNT(*) FROM signal_lifecycle) AS signal_lifecycle,(SELECT COUNT(*) FROM tracking_runs) AS tracking_runs,(SELECT COUNT(*) FROM source_health) AS source_health,(SELECT COUNT(*) FROM site_visitors) AS site_visitors").first();
+  const total=Object.values(counts||{}).reduce((sum,value)=>sum+(Number(value)||0),0),at=new Date().toISOString();
+  await env.DB.prepare("INSERT OR REPLACE INTO database_usage_snapshots(snapshot_at,trade_calls,market_observations,market_candles,session_forecasts,signal_lifecycle,tracking_runs,source_health,site_visitors,total_rows) VALUES(?,?,?,?,?,?,?,?,?,?)")
+   .bind(at,counts?.trade_calls||0,counts?.market_observations||0,counts?.market_candles||0,counts?.session_forecasts||0,counts?.signal_lifecycle||0,counts?.tracking_runs||0,counts?.source_health||0,counts?.site_visitors||0,total).run();
+ }catch(e){usageSnapshotCheckAt=0;console.error("daily D1 usage snapshot unavailable",String(e.message||e));}
+}
+async function pruneTrackingHistory(env){
+ if(!env.DB)return;
+ await env.DB.batch([
+  env.DB.prepare("DELETE FROM market_observations WHERE observed_at < (SELECT observed_at FROM market_observations ORDER BY observed_at DESC LIMIT 1 OFFSET 49999)"),
+  env.DB.prepare("DELETE FROM market_candles WHERE time < (SELECT time FROM market_candles ORDER BY time DESC LIMIT 1 OFFSET 9999)"),
+  env.DB.prepare("DELETE FROM tracking_runs WHERE run_id NOT IN (SELECT run_id FROM tracking_runs ORDER BY completed_at DESC LIMIT 10000)"),
+  env.DB.prepare("DELETE FROM signal_lifecycle WHERE status<>'ACTIVE' AND signal_id NOT IN (SELECT signal_id FROM signal_lifecycle ORDER BY started_at DESC LIMIT 20000)")
+ ]);
+}
 async function recordTrackingRun(env,d,{runId=crypto.randomUUID(),startedAt=new Date().toISOString(),trackingErrors=[],settlement={ok:false,error:"Settlement check not completed"},attempts=1}={}){
  if(!env.DB)return {ok:false,error:"D1 database binding DB is unavailable."};
  let databaseOk=false,databaseError=null;
@@ -308,8 +338,7 @@ async function recordTrackingRun(env,d,{runId=crypto.randomUUID(),startedAt=new 
  statements.push(env.DB.prepare("INSERT INTO tracking_runs(run_id,started_at,completed_at,status,ticker,attempt_count,source_health_json,error) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(run_id) DO UPDATE SET completed_at=excluded.completed_at,status=excluded.status,ticker=excluded.ticker,attempt_count=excluded.attempt_count,source_health_json=excluded.source_health_json,error=excluded.error")
   .bind(runId,startedAt,completedAt,status,ticker,attempts,JSON.stringify(checks),trackingErrors.length?trackingErrors.join("; "):null));
  await env.DB.batch(statements);
- await env.DB.prepare("DELETE FROM tracking_runs WHERE run_id NOT IN (SELECT run_id FROM tracking_runs ORDER BY completed_at DESC LIMIT 10000)").run();
- await env.DB.prepare("DELETE FROM signal_lifecycle WHERE status<>'ACTIVE' AND signal_id NOT IN (SELECT signal_id FROM signal_lifecycle ORDER BY started_at DESC LIMIT 20000)").run();
+ await refreshDatabaseUsageSnapshot(env);
  return {ok:true,status,run_id:runId,completed_at:completedAt,checks};
 }
 async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new Date().toISOString()}={}){
@@ -324,6 +353,11 @@ async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new D
  for(const [name,task] of tasks){
   const result=await retryTracking(task);attempts+=result.attempts-1;
   if(!result.ok){trackingErrors.push(name+": "+result.error);console.error("tracking task failed after retries",name,result.error);}
+ }
+ if(env.DB&&Date.now()-lastRetentionPruneAt>=86400000){
+  const pruneResult=await retryTracking(()=>pruneTrackingHistory(env));attempts+=pruneResult.attempts-1;
+  if(pruneResult.ok)lastRetentionPruneAt=Date.now();
+  else trackingErrors.push("history retention cleanup: "+pruneResult.error);
  }
  const settlementResult=await retryTracking(async()=>{const result=await ensureSettlementFresh(env);if(!result?.ok)throw new Error(result?.error||"Settlement verification is incomplete.");return result;});attempts+=settlementResult.attempts-1;
  const settlement=settlementResult.ok?settlementResult.value:{ok:false,error:settlementResult.error};
@@ -342,8 +376,9 @@ async function readExitAdvisor(env,d){
 async function performance(env){
  if(!env.DB)return {ok:false,error:"Persistent database is not configured.",calls:[],summary:{}};
  const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason,diagnostic_json FROM trade_calls WHERE created_at>=? ORDER BY created_at DESC LIMIT 300").bind(TRACKING_START).all();
- const observationCount=(await env.DB.prepare("SELECT COUNT(*) AS n FROM market_observations WHERE observed_at>=?").bind(TRACKING_START).first())?.n||0;
- const eligibleScans=(await env.DB.prepare("SELECT COUNT(*) AS n FROM market_observations WHERE observed_at>=? AND diagnostic_json LIKE '%\"paper_executable\":true%'").bind(TRACKING_START).first())?.n||0;
+ const usageSnapshot=await env.DB.prepare("SELECT market_observations FROM database_usage_snapshots ORDER BY snapshot_at DESC LIMIT 1").first();
+ const observationCount=Number(usageSnapshot?.market_observations||0);
+ const eligibleScans=(await env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT diagnostic_json FROM market_observations WHERE observed_at>=? ORDER BY observed_at DESC LIMIT 1000) WHERE diagnostic_json LIKE '%\"paper_executable\":true%'").bind(TRACKING_START).first())?.n||0;
  const {results:forecasts=[]}=await env.DB.prepare("SELECT ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,status,result,won,settled_at FROM session_forecasts WHERE locked_at>=? ORDER BY locked_at DESC LIMIT 300").bind(TRACKING_START).all();
  const done=results.filter(x=>x.status==="RESOLVED"),wins=done.filter(x=>Number(x.won)===1).length,losses=done.filter(x=>Number(x.won)===0).length;
  const forecastDone=forecasts.filter(x=>x.status==="RESOLVED"),forecastWins=forecastDone.filter(x=>Number(x.won)===1).length;
@@ -352,7 +387,7 @@ async function performance(env){
  const netValues=pnlRows.map(x=>x.pnl),grossProfit=netValues.filter(x=>x>0).reduce((a,x)=>a+x,0),grossLoss=Math.abs(netValues.filter(x=>x<0).reduce((a,x)=>a+x,0));
  let equity=2000,peak=2000,maxDrawdown=0;for(const value of netValues){equity+=value;peak=Math.max(peak,equity);maxDrawdown=Math.max(maxDrawdown,peak-equity);}
  const netPnl=netValues.reduce((a,x)=>a+x,0);
- const lifecycleCounts=(await env.DB.prepare("SELECT status,COUNT(*) AS n FROM signal_lifecycle GROUP BY status").all()).results||[];
+ const lifecycleCounts=(await env.DB.prepare("SELECT status,COUNT(*) AS n FROM (SELECT status FROM signal_lifecycle ORDER BY started_at DESC LIMIT 2000) GROUP BY status").all()).results||[];
  const lifecycleRows=(await env.DB.prepare("SELECT signal_id,ticker,direction,setup,started_at,last_seen_at,status,invalidated_at,invalidation_reason,settled_result,won,settled_at FROM signal_lifecycle ORDER BY started_at DESC LIMIT 100").all()).results||[];
  const lifecycleSummary={total:lifecycleCounts.reduce((sum,x)=>sum+Number(x.n||0),0),active:0,invalidated:0,expired:0,settled:0};
  for(const row of lifecycleCounts){const key=String(row.status||"").toLowerCase();if(key in lifecycleSummary)lifecycleSummary[key]=Number(row.n||0);}
@@ -419,15 +454,15 @@ export default {async fetch(request,env,ctx){
     try{
       if(!env.DB)throw new Error("D1 database binding DB is unavailable.");
       await env.DB.prepare("SELECT 1 AS ok").first();database=true;
-      const [sourceResult,run,counts]=await Promise.all([
+      const [sourceResult,run,usage]=await Promise.all([
         env.DB.prepare("SELECT source,last_success_at,last_failure_at,consecutive_failures,last_error,last_latency_ms,last_status,updated_at FROM source_health ORDER BY source").all(),
         env.DB.prepare("SELECT run_id,started_at,completed_at,status,ticker,attempt_count,error FROM tracking_runs ORDER BY completed_at DESC LIMIT 1").first(),
-        env.DB.prepare("SELECT (SELECT COUNT(*) FROM trade_calls) AS trade_calls,(SELECT COUNT(*) FROM market_observations) AS market_observations,(SELECT COUNT(*) FROM market_candles) AS market_candles,(SELECT COUNT(*) FROM session_forecasts) AS session_forecasts,(SELECT COUNT(*) FROM signal_lifecycle) AS signal_lifecycle,(SELECT COUNT(*) FROM tracking_runs) AS tracking_runs,(SELECT COUNT(*) FROM source_health) AS source_health,(SELECT COUNT(*) FROM site_visitors) AS site_visitors").first()
+        env.DB.prepare("SELECT snapshot_at,trade_calls,market_observations,market_candles,session_forecasts,signal_lifecycle,tracking_runs,source_health,site_visitors,total_rows FROM database_usage_snapshots ORDER BY snapshot_at DESC LIMIT 1").first()
       ]);
       latestRun=run||null;
       tracking=buildTrackingHealth(sourceResult.results||[],latestRun,Date.now());
-      const tables=Object.fromEntries(Object.entries(counts||{}).map(([key,value])=>[key,Number(value||0)]));
-      database_usage={tables,total_rows:Object.values(tables).reduce((sum,n)=>sum+n,0),storage_bytes:null,quota_usage:"Exact D1 storage and daily read/write quota consumption are Cloudflare account metrics, not exposed by D1 SQL."};
+      const tables=usage?{trade_calls:Number(usage.trade_calls||0),market_observations:Number(usage.market_observations||0),market_candles:Number(usage.market_candles||0),session_forecasts:Number(usage.session_forecasts||0),signal_lifecycle:Number(usage.signal_lifecycle||0),tracking_runs:Number(usage.tracking_runs||0),source_health:Number(usage.source_health||0),site_visitors:Number(usage.site_visitors||0)}:{};
+      database_usage={snapshot_at:usage?.snapshot_at||null,tables,total_rows:Number(usage?.total_rows||0),storage_bytes:null,quota_usage:"Row counts are sampled daily. Exact D1 storage and daily read/write quota consumption are Cloudflare account metrics, not exposed by D1 SQL."};
     }catch(e){database_error=String(e.message||e);database=false;}
     healthCache={ok:true,system_status:database&&tracking?.status==="HEALTHY"?"HEALTHY":"DEGRADED",service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database,database_error,tracking,database_usage,latest_run:latestRun};
     healthCacheAt=Date.now();
@@ -435,7 +470,7 @@ export default {async fetch(request,env,ctx){
   }
   if(url.pathname==="/api/performance"){
     try{
-      if(performanceCache&&Date.now()-performanceCacheAt<30000)return json({...performanceCache,cache_age_ms:Date.now()-performanceCacheAt});
+      if(performanceCache&&Date.now()-performanceCacheAt<60000)return json({...performanceCache,cache_age_ms:Date.now()-performanceCacheAt});
       if(performanceInFlight)return json(await performanceInFlight);
       performanceInFlight=(async()=>{await ensureSettlementFresh(env);return await performance(env);})();
       try{const data=await performanceInFlight;if(data?.ok){performanceCache=data;performanceCacheAt=Date.now();}return json(data);}
@@ -445,7 +480,7 @@ export default {async fetch(request,env,ctx){
       return json({ok:false,error:String(e.message||e)},502);
     }
   }
-  if(url.pathname==="/api/backtest"){try{const d=await snapshot(true);await persistObservation(env,d);let candles=d.candles?.series||[];if(env.DB){const rows=await env.DB.prepare("SELECT time,open,high,low,close,volume FROM market_candles ORDER BY time DESC LIMIT 10000").all();if((rows.results||[]).length>candles.length)candles=(rows.results||[]).reverse();}return json({ok:true,backtest:backtest15m(candles),candle_source:d.candles?.source||null,candle_count:candles.length,history_source:env.DB?"persistent minute-candle history":"live exchange history"});}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
+  if(url.pathname==="/api/backtest"){try{const d=await snapshot(true);await persistObservation(env,d,{backfill:true});let candles=d.candles?.series||[];if(env.DB){const rows=await env.DB.prepare("SELECT time,open,high,low,close,volume FROM market_candles ORDER BY time DESC LIMIT 10000").all();if((rows.results||[]).length>candles.length)candles=(rows.results||[]).reverse();}return json({ok:true,backtest:backtest15m(candles),candle_source:d.candles?.source||null,candle_count:candles.length,history_source:env.DB?"persistent minute-candle history":"live exchange history"});}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
   if(url.pathname==="/api/market-result"){
     const ticker=url.searchParams.get("ticker")||"";
     if(!/^KXBTC15M-[A-Z0-9-]+$/i.test(ticker))return json({ok:false,error:"Invalid BTC 15-minute market ticker."},400);
