@@ -18,6 +18,10 @@ test("500 candles provide completed 1m/5m/15m analysis and paper-only output",()
   assert.ok(["UP","DOWN","WAIT"].includes(result.direction));
   assert.equal(result.executable,false);
   assert.equal(result.mode,"PAPER_ONLY");
+  assert.ok(result.metrics?.ema21_3m);
+  assert.ok(result.metrics?.ema21_5m);
   assert.ok(result.metrics?.ema21_15m);
+  assert.equal(result.trade_ev,null);
+  assert.equal(result.contract_value_status,"UNVALIDATED_NO_CALIBRATED_PROBABILITY_OR_VERIFIED_FEE_MODEL");
   assert.ok(result.scalp);
 });
