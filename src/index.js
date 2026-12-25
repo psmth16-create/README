@@ -1,5 +1,5 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
-import { evaluatePaperEntry } from "./trade-decision.js";
+import { evaluatePaperEntry, paperDirectionFromStrategy } from "./trade-decision.js";
 
 const BASE="https://external-api.kalshi.com/trade-api/v2";
 const TRACKING_START = "1970-01-01T00:00:00.000Z";
@@ -112,8 +112,8 @@ async function snapshot(includeHistory=false){
   if(!out.kraken.ok&&candles.length&&String(out.candles.source||"").startsWith("Kraken")){out.kraken.ok=true;out.kraken.price=candles[candles.length-1].close;out.kraken.source="Kraken latest completed 1-minute candle (ticker fallback)";out.kraken.error=null;}
   out.candles.series=candles.slice(includeHistory?-1000:-180);
   out.signal=analyzeMarket({candles,market:out.kalshi.market,orderbook:out.kalshi.orderbook,spotFeeds:{coinbase:out.coinbase,kraken:out.kraken,binance:out.binance},now:Date.now()});
-  // Paper entries mirror the 15-minute forecast so the simulated direction matches the forecast being scored.
-  const liveEntryDirection=["UP","DOWN"].includes(out.signal.forecast?.bias)?out.signal.forecast.bias:(["UP","DOWN"].includes(out.signal.direction)?out.signal.direction:null);
+  // Paper entries must follow the actual strategy decision, never a watch-only forecast bias.
+  const liveEntryDirection=paperDirectionFromStrategy(out.signal);
   const riskBlock=(out.signal.reasons||[]).find(reason=>/spot feeds disagree|order-book pressure strongly conflicts|No verified active Kalshi contract window/i.test(reason))||null;
   out.signal.paper_entry=evaluatePaperEntry({direction:liveEntryDirection,market:out.kalshi.market,secondsRemaining:out.signal.seconds_remaining,blockedReason:riskBlock});
   out.signal.paper_executable=out.signal.paper_entry.eligible;
