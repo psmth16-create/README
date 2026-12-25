@@ -73,6 +73,26 @@ test("early forecast is independent from strict breakout confirmation",()=>{
   assert.equal(Date.parse(result.forecast.next_check_at)%60000,0);
   assert.match(result.forecast.entry_timing,/next completed 1-minute candle close/);
 });
+test("live spot pressure cannot flip a bearish full-window forecast to UP",()=>{
+ const now=Date.UTC(2026,0,1,12,0,0),start=now-500*60000,candles=[];
+ for(let i=0;i<500;i++){
+  const close=70000-i*1.2;
+  const open=close+.15;
+  candles.push({time:start+i*60000,open,high:Math.max(open,close)+.5,low:Math.min(open,close)-.5,close,volume:100});
+ }
+ // A few small green candles create a short bounce, not a confirmed trend reversal.
+ for(let i=496;i<500;i++){
+  const prev=candles[i-1].close,close=prev+.2;
+  candles[i]={time:start+i*60000,open:prev,high:close+.4,low:prev-.2,close,volume:100};
+ }
+ const last=candles.at(-1),livePrice=last.close*1.002;
+ const result=analyzeMarket({candles,now,market:{ticker:"KXBTC15M-NO-FLIP",open_time:new Date(now-600000).toISOString(),close_time:new Date(now+300000).toISOString(),floor_strike:last.close*1.001},spotFeeds:{binance:{ok:true,price:livePrice},coinbase:{ok:true,price:livePrice},kraken:{ok:true,price:livePrice}}});
+ assert.equal(result.forecast.live_bias,"UP");
+ assert.equal(result.forecast.bias,"DOWN");
+ assert.equal(result.forecast.watch_direction,"DOWN");
+ assert.equal(result.forecast.confidence_type,"evidence_score_not_probability");
+});
+
 test("15-minute proxy backtest reports explicit sample and limitations",()=>{
  const candles=[],start=Date.now()-1000*60000;
  for(let i=0;i<1000;i++){const close=65000+i*.12+Math.sin(i/7)*18;candles.push({time:start+i*60000,open:close-.2,high:close+1.2,low:close-1.2,close,volume:25+(i%6)});}
