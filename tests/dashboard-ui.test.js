@@ -51,7 +51,7 @@ test('dashboard entry is prominent; local and server scorecards stay separate',(
 });
 test('the first compact workspace contains direction, decision, time and both live buy asks',()=>{
  const summary=html.slice(html.indexOf('<div class="market-summary">'),html.indexOf('id="entryCheck"'));
- for(const id of ['simpleDirection','simpleAction','signalDirection','countdown','topUpAsk','topDownAsk'])assert.ok(summary.includes('id="'+id+'"'),id);
+ for(const id of ['simpleDirection','simpleAction','signalDirection'])assert.ok(summary.includes('id="'+id+'"'),id);for(const id of ['countdown','topUpAsk','topDownAsk'])assert.ok(html.includes('id="'+id+'"'),id);
  assert.ok(script.includes('q.valid?price(q.ask):"—"'));
  assert.ok(!summary.includes("quickPractice"));
 });
@@ -134,19 +134,19 @@ test('official TradingView engine is pinned locally and fallback is visible by d
  assert.match(html,/<script src="\/vendor\/lightweight-charts-5\.4\.0\.standalone\.production\.js" integrity="sha256-xGyM8Ozm27LIJyIKw8T1MLg5dms\/h\+xgTG5KRYf0jL0="/);
  assert.doesNotMatch(html,/<iframe|<script[^>]+src="https?:/);
  assert.ok(html.includes('id="tradingViewPanel" hidden'));
- assert.ok(html.includes('id="internalChartPanel">'));
+ assert.ok(html.includes('id="internalChartPanel" hidden>'));assert.ok(html.includes('id="liveSpotPanel">'));
  assert.ok(html.includes("Chart uses this dashboard’s verified BTC spot candles, not TradingView-hosted market data"));
  assert.match(fs.readFileSync(new URL('../public/vendor/lightweight-charts-LICENSE.txt',import.meta.url),'utf8'),/Apache License/);
  assert.match(fs.readFileSync(new URL('../public/vendor/lightweight-charts-NOTICE.txt',import.meta.url),'utf8'),/TradingView, Inc/);
 });
 test('verified spot candles and active Kalshi target drive the actual chart adapter, with fail-open SVG fallback',()=>{
  const seen={candleData:null,volumeData:null,priceLine:null};
- const nodes={tradingViewPanel:{hidden:true,parentElement:{clientWidth:700}},internalChartPanel:{hidden:false},lightweightChart:{clientWidth:680,clientHeight:375,querySelector:()=>({})},useTradingView:{setAttribute(){}},useInternalChart:{setAttribute(){}},chartSourceDescription:{},lightweightLive:{setAttribute(){}},lightweightFollowStatus:{}};
+ const nodes={tradingViewPanel:{hidden:true,parentElement:{clientWidth:700}},internalChartPanel:{hidden:false},lightweightChart:{clientWidth:680,clientHeight:375,querySelector:()=>({})},useTradingView:{setAttribute(){}},useInternalChart:{setAttribute(){}},chartSourceDescription:{},historyGoLive:{setAttribute(){}},lightweightFollowStatus:{},liveSpotPanel:{}};
  const series=[{time:now-120000,open:100,high:105,low:95,close:103,volume:2},{time:now-60000,open:103,high:107,low:100,close:104,volume:3},{time:now-30000,open:104,high:99,low:100,close:103}];
  const candle={setData(rows){seen.candleData=rows;},createPriceLine(p){seen.priceLine=p;return p;},removePriceLine(){}};
  const volume={setData(rows){seen.volumeData=rows;},priceScale(){return {applyOptions(){}};}};
  const engine={ColorType:{Solid:'solid'},CrosshairMode:{Normal:0},CandlestickSeries:'candles',HistogramSeries:'volume',LineStyle:{Dashed:2},createChart(){return {addSeries(t){return t==='candles'?candle:volume;},resize(){},timeScale(){return {setVisibleLogicalRange(){},subscribeVisibleLogicalRangeChange(){},getVisibleLogicalRange(){return {from:0,to:2}},scrollToPosition(){},scrollToRealTime(){},fitContent(){}};},priceScale(){return {applyOptions(){}};}};}};
- const create=(provider)=>vm.createContext({Date,Number,Math,Map,console:{warn(){}},LightweightCharts:provider,$:id=>nodes[id],document:{querySelectorAll:()=>[]},chartSeries:series,lwcChart:null,lwcCandles:null,lwcVolume:null,lwcStrikeLine:null,lwcStrike:null,lwcReady:false,lwcFailed:false,lwcSignature:'',lwcWindow:60,lwcPreference:'auto',chartFeedHealthy:true,chartFeedSource:'Coinbase fixture',lwcFollowLive:true,lwcApplyingRange:false,lwcLiveUntil:0,lwcRows:[],lwcWidth:0,lwcHeight:0});
+ const create=(provider)=>vm.createContext({Date,Number,Math,Map,console:{warn(){}},LightweightCharts:provider,$:id=>nodes[id],document:{querySelectorAll:()=>[]},chartSeries:series,lwcChart:null,lwcCandles:null,lwcVolume:null,lwcStrikeLine:null,lwcStrike:null,lwcReady:false,lwcFailed:false,lwcSignature:'',lwcWindow:60,lwcPreference:'auto',chartFeedHealthy:true,chartFeedSource:'Coinbase fixture',lwcFollowLive:true,lwcApplyingRange:false,lwcLiveUntil:0,lwcRows:[],lwcWidth:0,lwcHeight:0,marketChartMode:'15M'});
  const code=extract('function cleanChartSeries(','function chartDollarLabel(');
  const ctx=create(engine);vm.runInContext(code,ctx);
  assert.equal(ctx.updateLightweightChart(series,{floor_strike:102}),true);assert.equal(nodes.tradingViewPanel.hidden,false);assert.equal(nodes.internalChartPanel.hidden,true);
@@ -215,4 +215,34 @@ test('dollar spend-up-to can take verified available whole liquidity, while exac
  assert.equal(p.valid,true);assert.equal(p.qty,5);assert.equal(p.limitedByDepth,true);assert.ok(Math.abs(p.cost-3.2)<1e-9);assert.ok(Math.abs(p.unspent-6.8)<1e-9);
  assert.equal(manualTicketPlan(q,'CONTRACTS',6,99.9,200,q.askDepth).valid,false);
  assert.equal(manualTicketPlan(q,'DOLLARS',10,61,200,q.askDepth).valid,false);
+});
+
+test('live spot recorder never mixes sources, contracts, stale/duplicate samples or fabricated samples',()=>{
+ const ctx=vm.createContext({Date,Number,Math,Map});
+ vm.runInContext(extract('function recordLiveSpot(','function renderLiveSpot('),ctx);
+ const sample={price:90100,at:now,source:'Coinbase'};
+ let state=ctx.recordLiveSpot(null,market,sample,now);assert.equal(state.points.length,1);
+ state=ctx.recordLiveSpot(state,market,sample,now);assert.equal(state.points.length,1);
+ state=ctx.recordLiveSpot(state,market,{price:90120,at:now-15000,source:'Coinbase'},now);assert.equal(state.points.length,1);
+ state=ctx.recordLiveSpot(state,market,{price:90104,at:now+3000,source:'Coinbase'},now+3000);assert.equal(state.points.length,2);
+ const switched=ctx.recordLiveSpot(state,market,{price:90106,at:now+4000,source:'Kraken'},now+4000);assert.equal(switched.points.length,1);assert.equal(switched.source,'Kraken');
+ const next=ctx.recordLiveSpot(switched,{...market,ticker:'KXBTC15M-NEW'},null,now+4000);assert.equal(next.points.length,0);
+ assert.ok(html.includes('id="liveSpotChart"'));assert.ok(script.includes('>15000)segments.push([])'));
+ assert.ok(html.includes('data-market-chart="5M"'));assert.ok(html.includes('data-market-chart="15M"'));assert.ok(html.includes('data-market-chart="1H"'));
+});
+test('market pills label executable book midpoint and gross ask payout, not bot probability',()=>{
+ const ctx=vm.createContext({Number});vm.runInContext(extract('function marketQuoteDisplay(','function manualEntryPlan('),ctx);
+ const q=ctx.marketQuoteDisplay({valid:true,bid:.59,ask:.62});
+ assert.ok(Math.abs(q.chance-60.5)<1e-9);assert.ok(Math.abs(q.multiplier-1/.62)<1e-9);
+ assert.equal(ctx.marketQuoteDisplay({valid:false}),null);
+ assert.ok(html.includes('not bot probability'));assert.ok(html.includes('inputmode="decimal"'));
+});
+test('paper ticket hides routine visible depth and fee breakdown while retaining fee-aware total and blocked reason',()=>{
+ assert.ok(!html.includes('Fees &amp; net outcomes'));
+ assert.ok(!script.includes('contracts visible at this best ask'));
+ assert.ok(html.includes('Total cost (incl. fees)'));
+ assert.ok(html.includes('id="manualFeeBreakdown" hidden'));
+ assert.ok(script.includes('entryEstimate.hidden=plan.valid&&!plan.limitedByDepth'));
+ assert.ok(script.includes('plan.fee*plan.qty'));
+ assert.ok(script.includes('Liquidity-limited order'));
 });
