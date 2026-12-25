@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { analyzeMarket, backtest15m } from "../src/strategy.js";
-import { evaluatePaperEntry } from "../src/trade-decision.js";
+import { evaluatePaperEntry, paperDirectionFromStrategy } from "../src/trade-decision.js";
 
 test("insufficient candle history returns WAIT and cannot execute",()=>{
   const result=analyzeMarket({candles:[]});
