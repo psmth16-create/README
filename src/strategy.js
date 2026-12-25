@@ -9,12 +9,12 @@ function analyzeMarket({candles=[],market=null,now=Date.now()}={}){
  const clean=candles.filter(c=>[c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)&&c.time+60000<=now).sort((a,b)=>a.time-b.time);
  const wait=(reason)=>({direction:"WAIT",setup:"NONE",confidence:null,confidence_type:"not_available",reasons:[reason],data_points:clean.length,main:{direction:"WAIT"},scalp:{direction:"WAIT"},executable:false,mode:"PAPER_ONLY"});
  if(clean.length<35)return wait("Insufficient completed one-minute candles.");
- const one=frame(clean),five=frame(aggregate(clean,5,now)),fifteen=frame(aggregate(clean,15,now));
- if(!one.last||!five.last||!fifteen.last||!one.ema21||!five.ema21||!fifteen.ema21)return wait("Insufficient completed candles for 1m/5m/15m alignment.");
+ const one=frame(clean),three=frame(aggregate(clean,3,now)),five=frame(aggregate(clean,5,now)),fifteen=frame(aggregate(clean,15,now));
+ if(!one.last||!three.last||!five.last||!fifteen.last||!one.ema21||!three.ema21||!five.ema21||!fifteen.ema21)return wait("Insufficient completed candles for 1m/3m/5m/15m alignment.");
  const last=one.last,prev=one.candles.at(-2),prior=one.candles.slice(-11,-1),priorHigh=Math.max(...prior.map(x=>x.high)),priorLow=Math.min(...prior.map(x=>x.low));
  const volBase=mean(one.candles.slice(-21,-1).map(x=>x.volume)),volRatio=volBase>0?last.volume/volBase:null;
- const upTrend=one.ema9>one.ema21&&five.ema9>five.ema21&&fifteen.ema9>fifteen.ema21;
- const downTrend=one.ema9<one.ema21&&five.ema9<five.ema21&&fifteen.ema9<fifteen.ema21;
+ const upTrend=one.ema9>one.ema21&&three.ema9>three.ema21&&five.ema9>five.ema21&&fifteen.ema9>fifteen.ema21;
+ const downTrend=one.ema9<one.ema21&&three.ema9<three.ema21&&five.ema9<five.ema21&&fifteen.ema9<fifteen.ema21;
  const upBreak=last.close>priorHigh&&last.close>last.open&&volRatio!==null&&volRatio>=1.2;
  const downBreak=last.close<priorLow&&last.close<last.open&&volRatio!==null&&volRatio>=1.2;
  const upSweep=last.low<priorLow&&last.close>priorLow&&last.close>last.open;
@@ -22,8 +22,8 @@ function analyzeMarket({candles=[],market=null,now=Date.now()}={}){
  const r1=one.rsi,r5=five.rsi,closeTime=market?.close_time?Date.parse(market.close_time):null;
  const seconds=Number.isFinite(closeTime)?Math.max(0,Math.floor((closeTime-now)/1000)):null;
  const reasons=[];let direction="WAIT",setup="NONE",score=0;
- if(upTrend){score+=2;reasons.push("1m, 5m and 15m EMA 9/21 trends aligned upward.");}
- if(downTrend){score+=2;reasons.push("1m, 5m and 15m EMA 9/21 trends aligned downward.");}
+ if(upTrend){score+=2;reasons.push("1m, 3m, 5m and 15m EMA 9/21 trends aligned upward.");}
+ if(downTrend){score+=2;reasons.push("1m, 3m, 5m and 15m EMA 9/21 trends aligned downward.");}
  if(upBreak){score+=2;reasons.push("Completed 1m candle broke the prior 10-candle high with at least 1.2x average volume.");}
  if(downBreak){score+=2;reasons.push("Completed 1m candle broke the prior 10-candle low with at least 1.2x average volume.");}
  if(upSweep){score++;reasons.push("Downside sweep reclaimed above the prior range low.");}
@@ -40,6 +40,6 @@ function analyzeMarket({candles=[],market=null,now=Date.now()}={}){
  const scalp={direction:scalpDir,setup:upBreak||downBreak?"1m RANGE BREAK":upSweep||downSweep?"1m SWEEP/RECLAIM":"NONE",trigger:scalpDir==="UP"?priorHigh:scalpDir==="DOWN"?priorLow:null,invalidation:scalpDir==="UP"?last.low:scalpDir==="DOWN"?last.high:null,warning:"Separate fast setup; lower confirmation than the main 15m direction."};
  if(seconds!==null&&seconds<45){scalp.direction="WAIT";scalp.setup="NONE";scalp.warning="Scalp blocked: under 45 seconds remain.";}
  const invalidation=direction==="UP"?Math.min(last.low,prev.low):direction==="DOWN"?Math.max(last.high,prev.high):null;
- return {direction,setup,confidence:direction==="WAIT"?null:Math.min(85,55+score*5),confidence_type:"heuristic_score_not_probability",reasons,main:{direction,setup,invalidation,entry_reference:last.close,decision:"Directional analysis, not a guaranteed settlement outcome."},scalp,metrics:{price:last.close,ema9_1m:one.ema9,ema21_1m:one.ema21,ema9_5m:five.ema9,ema21_5m:five.ema21,ema9_15m:fifteen.ema9,ema21_15m:fifteen.ema21,rsi_1m:r1,rsi_5m:r5,volume_ratio:volRatio,atr_1m:one.atr,prior_10_high:priorHigh,prior_10_low:priorLow},invalidation,data_points:clean.length,candle_source_time:new Date(last.time).toISOString(),seconds_remaining:seconds,executable:false,mode:"PAPER_ONLY"};
+ return {direction,setup,confidence:direction==="WAIT"?null:Math.min(85,55+score*5),confidence_type:"heuristic_score_not_probability",reasons,main:{direction,setup,invalidation,entry_reference:last.close,decision:"Directional analysis, not a guaranteed settlement outcome."},scalp,metrics:{price:last.close,ema9_1m:one.ema9,ema21_1m:one.ema21,ema9_3m:three.ema9,ema21_3m:three.ema21,ema9_5m:five.ema9,ema21_5m:five.ema21,ema9_15m:fifteen.ema9,ema21_15m:fifteen.ema21,rsi_1m:r1,rsi_5m:r5,volume_ratio:volRatio,atr_1m:one.atr,prior_10_high:priorHigh,prior_10_low:priorLow},invalidation,data_points:clean.length,candle_source_time:new Date(last.time).toISOString(),seconds_remaining:seconds,contract_value_status:"UNVALIDATED_NO_CALIBRATED_PROBABILITY_OR_VERIFIED_FEE_MODEL",trade_ev:null,executable:false,mode:"PAPER_ONLY"};
 }
 export {analyzeMarket};
