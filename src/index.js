@@ -20,7 +20,7 @@ async function snapshot(includeHistory=false){
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
     getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot"),
     getJson("https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT"),
-    getJson("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=1000"),
+    getJson("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit="+(includeHistory?1000:180)),
     getJson("https://api.kraken.com/0/public/Ticker?pair=XBTUSD"),
     getJson("https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1")
   ]);
