@@ -1,6 +1,7 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
 import { evaluatePaperEntry, paperDirectionFromStrategy } from "./trade-decision.js";
 import { buildLearningReport, learningEntryGate } from "./learning.js";
+import { buildExitAdvisor } from "./exit-advisor.js";
 
 const BASE="https://external-api.kalshi.com/trade-api/v2";
 const TRACKING_START = "1970-01-01T00:00:00.000Z";
@@ -227,6 +228,11 @@ async function ensureSettlementFresh(env){
  })();
  return settlementCheckInFlight;
 }
+async function readExitAdvisor(env,d){
+ if(!env.DB)return {ok:false,reason:"Persistent paper-position database is unavailable.",positions:[],advisory_only:true,automatic_exit:false};
+ const {results=[]}=await env.DB.prepare("SELECT ticker,direction,status,entry_ask,fee_per_contract,diagnostic_json FROM trade_calls WHERE status='PENDING' AND created_at>=? ORDER BY created_at DESC LIMIT 100").bind(TRACKING_START).all();
+ return {ok:true,...buildExitAdvisor({positions:results,market:d?.kalshi?.market,signal:d?.signal})};
+}
 async function performance(env){
  if(!env.DB)return {ok:false,error:"Persistent database is not configured.",calls:[],summary:{}};
  const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason,diagnostic_json FROM trade_calls WHERE created_at>=? ORDER BY created_at DESC LIMIT 1000").bind(TRACKING_START).all();
@@ -308,7 +314,7 @@ export default {async fetch(request,env,ctx){
     catch(e){return json({ok:false,ticker,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
-    try{const cached=await getCachedSnapshot(),d=cached.data;if(cached.fresh){await persistSessionForecast(env,d);await persistSignal(env,d);await persistObservation(env,d);if(ctx?.waitUntil)ctx.waitUntil(ensureSettlementFresh(env).catch(e=>console.error("background settlement check failed",String(e))));}return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
+    try{const cached=await getCachedSnapshot(),d=cached.data;if(cached.fresh){await persistSessionForecast(env,d);await persistSignal(env,d);await persistObservation(env,d);if(ctx?.waitUntil)ctx.waitUntil(ensureSettlementFresh(env).catch(e=>console.error("background settlement check failed",String(e))));}d.exit_advisor=await readExitAdvisor(env,d);return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   return env.ASSETS.fetch(request);
