@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 test("dashboard script parses and silver trading layout is present",async()=>{
  const html=await readFile(new URL("../public/index.html",import.meta.url),"utf8");
- const match=html.match(/<script>([\\s\\S]*?)<\\/script>/);
+ const match=html.match(/<script>([\s\S]*?)<\/script>/);
  assert.ok(match,"dashboard script block exists");
  assert.doesNotThrow(()=>new Function(match[1]));
  assert.match(html,/--bg:#050607/);
