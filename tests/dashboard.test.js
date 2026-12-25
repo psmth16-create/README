@@ -16,7 +16,9 @@ test("dashboard script parses and silver trading layout is present",async()=>{
  assert.match(html,/id="chartZoomIn"/);
  assert.match(html,/id="chartZoomOut"/);
  assert.match(html,/id="chartReset"/);
- assert.match(html,/WATCH /);
+ assert.match(html,/NO PAPER ENTRY/);
+ assert.match(html,/15M BIAS/);
+ assert.match(html,/PAPER ENTRY ELIGIBLE/);
  assert.match(html,/btOosAccuracy/);
  assert.match(html,/id="paperTrader"/);
  assert.match(html,/id="simDirection"/);
