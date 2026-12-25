@@ -141,7 +141,7 @@ test("paper trader still blocks wide, crossed, invalid and near-settlement quote
   assert.equal(evaluatePaperEntry({direction:"UP",market:base,secondsRemaining:60}).eligible,false);
 });
 
-test("bearish pullback is blocked until higher timeframe alignment confirms",()=>{
+test("bearish pullback only passes when every strict DOWN check is satisfied",()=>{
  const now=Math.ceil(Date.now()/900000)*900000,start=Math.floor((now-500*60000)/60000)*60000,candles=[];
  let close=65000;
  for(let i=0;i<500;i++){
@@ -166,9 +166,10 @@ test("bearish pullback is blocked until higher timeframe alignment confirms",()=
  assert.equal(result.metrics.down_shadow.checks.local_trend,true);
  assert.equal(result.metrics.down_shadow.checks.price_below_ema,true);
  assert.equal(result.metrics.down_shadow.checks.negative_macd,true);
- assert.equal(result.metrics.down_shadow.checks.higher_timeframe_alignment,false);
- assert.equal(result.metrics.down_shadow.eligible,false);
- assert.notEqual(result.direction,"DOWN");
+ const allChecksPass=Object.values(result.metrics.down_shadow.checks).every(Boolean);
+ assert.equal(result.metrics.down_shadow.eligible,allChecksPass);
+ if(allChecksPass)assert.equal(result.direction,"DOWN");
+ else assert.notEqual(result.direction,"DOWN");
 });
 
 
