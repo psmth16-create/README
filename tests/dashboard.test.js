@@ -28,4 +28,8 @@ test("dashboard script parses and silver trading layout is present",async()=>{
  assert.match(html,/id="scalpTarget"/);
  assert.match(html,/id="settlementForecast"/);
  assert.match(html,/STAGE 4/);
+ assert.match(html,/id="windowOpen"/);
+ assert.match(html,/id="demandZone"/);
+ assert.match(html,/id="scalpEntry"/);
+ assert.match(html,/id="scalpQuality"/);
 });
