@@ -13,7 +13,7 @@ function coinbaseCandle(row){return {time:Number(row[0])*1000,low:Number(row[1])
 function krakenCandle(row){return {time:Number(row[0])*1000,open:Number(row[1]),high:Number(row[2]),low:Number(row[3]),close:Number(row[4]),volume:Number(row[6])};}
 function firstKrakenResult(result){return result?.result?Object.entries(result.result).find(([key])=>key!=="last")?.[1]:null;}
 function bestBid(levels){if(!Array.isArray(levels)||!levels.length)return null;return Number(levels.reduce((a,b)=>Number(b[0])>Number(a[0])?b:a,levels[0])[0]);}
-function topSize(levels){if(!Array.isArray(levels)||!levels.length)return null;return Number(levels.reduce((a,b)=>Number(b[0])>Number(a[0])?b:a,levels[0])[1]);}
+function topSize(levels){if(!Array.isArray(levels)||!levels.length)return null;return Number(levels.reduce((a,b)=>Number(b[0])>Number(a[0])?b:a,levels[0])[1]);}\nfunction depthSize(levels,n=5){if(!Array.isArray(levels))return 0;return levels.slice().sort((a,b)=>Number(b[0])-Number(a[0])).slice(0,n).reduce((sum,row)=>sum+Number(row[1]||0),0);}
 async function snapshot(){
   const results=await Promise.allSettled([
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
@@ -38,7 +38,7 @@ async function snapshot(){
         const book=bookData.orderbook_fp||bookData.orderbook||{};
         const yes=book.yes_dollars||book.yes||[],no=book.no_dollars||book.no||[];
         const yb=bestBid(yes),nb=bestBid(no);
-        const orderbook={yes_bids:yes,no_bids:no,yes_bid_size:topSize(yes),no_bid_size:topSize(no),yes_ask:nb===null?null:1-nb,no_ask:yb===null?null:1-yb};
+        const orderbook={yes_bids:yes,no_bids:no,yes_bid_size:depthSize(yes),no_bid_size:depthSize(no),yes_best_size:topSize(yes),no_best_size:topSize(no),yes_ask:nb===null?null:1-nb,no_ask:yb===null?null:1-yb};
         out.kalshi={ok:true,market:{
           ticker:market.ticker,title:market.title||market.subtitle||market.ticker,
           close_time:market.close_time||market.expiration_time||market.latest_expiration_time||null,open_time:market.open_time||null,
@@ -76,7 +76,7 @@ async function snapshot(){
   }
   if(!out.kraken.ok&&candles.length&&String(out.candles.source||"").startsWith("Kraken")){out.kraken.ok=true;out.kraken.price=candles[candles.length-1].close;out.kraken.source="Kraken latest completed 1-minute candle (ticker fallback)";out.kraken.error=null;}
   out.candles.series=candles.slice(-180);
-  out.signal=analyzeMarket({candles,market:out.kalshi.market,now:Date.now()});
+  out.signal=analyzeMarket({candles,market:out.kalshi.market,orderbook:out.kalshi.orderbook,spotFeeds:{coinbase:out.coinbase,kraken:out.kraken},now:Date.now()});
   return out;
 }
 export default {async fetch(request,env){
