@@ -1,4 +1,4 @@
-import { analyzeMarket } from "./strategy.js";
+import { analyzeMarket, backtest15m } from "./strategy.js";
 
 const BASE="https://external-api.kalshi.com/trade-api/v2";
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
@@ -20,7 +20,7 @@ async function snapshot(){
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
     getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot"),
     getJson("https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT"),
-    getJson("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=500"),
+    getJson("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=1000"),
     getJson("https://api.kraken.com/0/public/Ticker?pair=XBTUSD"),
     getJson("https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1")
   ]);
@@ -121,6 +121,7 @@ export default {async fetch(request,env,ctx){
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:CORS});
   if(url.pathname==="/api/health")return json({ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database:!!env.DB});
   if(url.pathname==="/api/performance"){try{return json(await performance(env));}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
+  if(url.pathname==="/api/backtest"){try{const d=await snapshot();return json({ok:true,backtest:backtest15m(d.candles?.series||[]),candle_source:d.candles?.source||null,candle_count:d.candles?.count||0});}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
   if(url.pathname==="/api/market-result"){
     const ticker=url.searchParams.get("ticker")||"";
     if(!/^KXBTC15M-[A-Z0-9-]+$/i.test(ticker))return json({ok:false,error:"Invalid BTC 15-minute market ticker."},400);
