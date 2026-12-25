@@ -1,3 +1,7 @@
+export function paperDirectionFromStrategy(signal={}) {
+  return signal && (signal.direction === "UP" || signal.direction === "DOWN") ? signal.direction : null;
+}
+
 export function evaluatePaperEntry({direction,market,secondsRemaining,maximumSpread=0.12,blockedReason=null}={}) {
   const side = direction === "UP" || direction === "DOWN" ? direction : null;
   const result = (status,reason,extra={}) => ({status,eligible:false,direction:side,reason,...extra});
