@@ -9,7 +9,7 @@ test("allows UP paper entry only with valid two-sided quote and sufficient time"
   assert.equal(r.eligible,true);
   assert.equal(r.direction,"UP");
   assert.equal(r.ask,0.52);
-  assert.equal(r.spread,0.04);
+  assert.ok(Math.abs(r.spread-0.04)<1e-10);
 });
 
 test("uses DOWN contract quotes for DOWN forecast",()=>{
