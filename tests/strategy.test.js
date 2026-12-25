@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { analyzeMarket, backtest15m } from "../src/strategy.js";
+import { readFile } from "node:fs/promises";
 import { evaluatePaperEntry, paperDirectionFromStrategy } from "../src/trade-decision.js";
 
 test("insufficient candle history returns WAIT and cannot execute",()=>{
@@ -116,6 +117,19 @@ test("15-minute proxy backtest reports explicit sample and limitations",()=>{
  assert.ok("profit_factor" in result.out_of_sample);
 });
 
+test("real Binance BTC 1m history produces an all-window chronological holdout report",async()=>{
+ const fixture=JSON.parse(await readFile(new URL("./fixtures/btcusdt-1m-history.json",import.meta.url),"utf8"));
+ assert.equal(fixture.source,"Binance public BTCUSDT 1m klines");
+ assert.ok(fixture.candles.length>=3000);
+ const r=backtest15m(fixture.candles);
+ assert.ok(r.total_windows>=200);
+ assert.equal(r.windows.length,r.total_windows);
+ assert.equal(r.coverage.total_windows,r.total_windows);
+ assert.equal(r.coverage.wait_windows+r.sample_size,r.total_windows);
+ assert.ok(r.coverage_out_of_sample.total_windows>0);
+ assert.ok(r.baseline_comparison.out_of_sample);
+ console.log("REAL_HISTORY_BACKTEST",JSON.stringify({range_start:fixture.range_start,range_end:fixture.range_end,candles:fixture.candles.length,total_windows:r.total_windows,coverage:r.coverage,out_of_sample:r.coverage_out_of_sample,signals:{sample_size:r.sample_size,accuracy:r.accuracy,up_accuracy:r.up_accuracy,down_accuracy:r.down_accuracy},baseline:r.baseline_comparison.out_of_sample.baseline}));
+});
 test("all-window backtest treats flat outcomes as neutral abstentions, not losses",()=>{
  const candles=Array.from({length:700},(_,i)=>{const close=65000;return {time:Date.UTC(2026,0,1)+i*60000,open:close,high:close+0.1,low:close-0.1,close,volume:100};});
  const r=backtest15m(candles);
