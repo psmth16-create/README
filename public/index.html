@@ -199,7 +199,7 @@ function tick(){let s=secondsLeft();if(s===null){$("countdown").textContent="—
 function emaSeries(values,period){if(!values.length)return[];const k=2/(period+1);let v=values[0];return values.map((x,i)=>{if(i)v=x*k+v*(1-k);return v;});}
 let chartSeries=[],chartWindow=60,chartOffset=0,chartDrag=null,chartMarket=null,chartMetrics=null;
 function drawCandles(series,market=null,metrics=null){
- if(market)chartMarket=market;if(metrics)chartMetrics=metrics;market=chartMarket;metrics=chartMetrics;
+ if(arguments.length>=2)chartMarket=market||{};if(arguments.length>=3)chartMetrics=metrics||{};market=chartMarket;metrics=chartMetrics;
  const svg=$("priceChart");if(!svg||!series||series.length<2){if(svg)svg.innerHTML="";return;}
  chartSeries=series.slice();const end=Math.max(2,chartSeries.length-chartOffset),start=Math.max(0,end-chartWindow),data=chartSeries.slice(start,end);if(data.length<2)return;
  const w=900,h=420,left=18,right=92,top=18,bottom=24,volumeH=66,gap=16,priceBottom=h-bottom-volumeH-gap,priceH=priceBottom-top,plotW=w-left-right;
