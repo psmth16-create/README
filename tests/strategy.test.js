@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { analyzeMarket, backtest15m } from "../src/strategy.js";
+import { evaluatePaperEntry } from "../src/trade-decision.js";
 
 test("insufficient candle history returns WAIT and cannot execute",()=>{
   const result=analyzeMarket({candles:[]});
@@ -113,4 +114,19 @@ test("restored prior strategy keeps DOWN forecast behind strict confirmation",()
  assert.equal(result.metrics.down_shadow.eligible,false);
  assert.equal(result.direction,"WAIT");
  assert.equal(result.mode,"PAPER_ONLY");
+});
+
+
+test("paper trader accepts a modestly wider but still two-sided quote",()=>{
+  const market={ticker:"KXBTC15M-TEST",yes_bid:0.44,yes_ask:0.56,no_bid:0.44,no_ask:0.56};
+  const result=evaluatePaperEntry({direction:"UP",market,secondsRemaining:120});
+  assert.equal(result.eligible,true);
+  assert.equal(result.spread,0.12);
+  assert.equal(result.direction,"UP");
+});
+test("paper trader still blocks wide, crossed, invalid and near-settlement quotes",()=>{
+  const base={ticker:"KXBTC15M-TEST",yes_bid:0.40,yes_ask:0.53,no_bid:0.40,no_ask:0.53};
+  assert.equal(evaluatePaperEntry({direction:"UP",market:base,secondsRemaining:120}).eligible,false);
+  assert.equal(evaluatePaperEntry({direction:"UP",market:{...base,yes_bid:0.45,yes_ask:0.40},secondsRemaining:120}).eligible,false);
+  assert.equal(evaluatePaperEntry({direction:"UP",market:base,secondsRemaining:60}).eligible,false);
 });
