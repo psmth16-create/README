@@ -28,7 +28,7 @@ function stats(rows, key) {
 function evaluateAt(index, minute) {
   const start = candles[index].time;
   const now = start + minute * 60_000;
-  const prefix = candles.slice(0, index + minute).filter(c => c.time + 60_000 <= now);
+  const prefix = candles.slice(Math.max(0, index + minute - 500), index + minute).filter(c => c.time + 60_000 <= now);
   const market = { ticker: "HISTORICAL-15M", open_time: new Date(start).toISOString(), close_time: new Date(start + WINDOW).toISOString() };
   return analyzeMarket({ candles: prefix, now, market });
 }
