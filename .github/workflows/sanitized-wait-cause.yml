@@ -1,0 +1,43 @@
+name: Sanitized WAIT cause (isolated)
+on:
+  push:
+    branches: ['cherry/sanitized-wait-cause-2108']
+    paths: ['.github/workflows/sanitized-wait-cause.yml']
+permissions:
+  contents: read
+jobs:
+  wait-cause:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: One authorized read; output categorical gates only
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import {createHmac} from 'node:crypto';
+          const key=process.env.CLOUDFLARE_API_TOKEN;
+          if(!key){console.log('MONITOR_CREDENTIAL_UNAVAILABLE');process.exit(0);}
+          const token=createHmac('sha256',key).update('btc-dashboard-health-monitor-v1').digest('hex');
+          const dir=x=>['UP','DOWN','WAIT','NEUTRAL','UNAVAILABLE'].includes(x)?x:null;
+          const compare=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)?a>b?'UP':a<b?'DOWN':'EQUAL':null;
+          const prefix=(t,arr)=>arr.find(([k])=>typeof t==='string'&&t.startsWith(k))?.[1]??'UNKNOWN_OR_MISSING';
+          const leanCodes=[['Confirmed technical forecast','CONFIRMED'],['No verified active','NO_ACTIVE_CONTRACT'],['Fresh completed candles','STALE_OR_FEEDS'],['Chart evidence is mixed','WEAK_CHART_SCORE'],['Short-term or live spot','CONFLICTING_LIVE_PRESSURE'],['Completed and current independent spot','STRIKE_SIDE_CONFLICT'],['A fresh two-sided Kalshi','BOOK_MISSING'],['The live Kalshi book is crossed','BOOK_CROSSED'],["Kalshi's quote does not","BOOK_SIDE_NOT_CONFIRMED"],['UP has stronger','UP_LEAN_SUPPORTED'],['DOWN has stronger','DOWN_LEAN_SUPPORTED'],['Insufficient clean candle','INSUFFICIENT_CANDLES'],['Latest completed candle is stale','STALE_CANDLES'],['Candle history contains','CANDLE_GAPS'],['Insufficient completed candles','INSUFFICIENT_FRAMES']];
+          const start=Date.now();
+          try{
+            const r=await fetch('https://autumn-dawn-7169.psmth16.workers.dev/api/snapshot',{headers:{authorization:'Bearer '+token,accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(25000)});
+            if(!r.ok){console.log(JSON.stringify({diagnostic:true,http:r.status,latency_ms:Date.now()-start,available:false}));process.exit(0);}
+            const d=await r.json(),now=Date.now(),s=d.signal||{},f=s.forecast||{},v=s.metrics||{},m=d.kalshi?.market,b=d.kalshi?.orderbook||{},e=s.paper_entry||{},l=f.directional_lean||{},at=Date.parse(d.snapshot_started_at||d.timestamp),op=Date.parse(m?.open_time),cl=Date.parse(m?.close_time);
+            const marketActive=!!m?.ticker&&Number.isFinite(op)&&op<=now&&Number.isFinite(cl)&&cl>now;
+            const age=Number.isFinite(at)&&now>=at?now-at:null,elapsed=marketActive?(now-op)/60000:null,status=['LIVE','STALE','UNAVAILABLE'].includes(d.snapshot_status)?d.snapshot_status:'UNKNOWN';
+            const live=status==='LIVE'&&d.snapshot_stale!==true&&age!==null&&age<12000&&marketActive;
+            const mac=v.macd_1m,z=Number.isFinite(mac?.line)&&Math.abs(mac.line)>1e-10?mac.line:mac?.histogram;
+            const score=Number.isFinite(f.score)?f.score:null;
+            const reason=prefix(f.reason,[['15-minute forecast is NEUTRAL','HIGHER_TIMEFRAME_OR_MOMENTUM_NOT_ALIGNED'],['15-minute UP','STRICT_UP_CONFIRMED'],['15-minute DOWN','STRICT_DOWN_CONFIRMED'],['Not enough completed history','INSUFFICIENT_COMPLETED_HISTORY'],['Insufficient clean candle','INSUFFICIENT_CANDLES'],['Latest completed candle is stale','STALE_CANDLES'],['Candle history contains','CANDLE_GAPS'],['Insufficient completed candles','INSUFFICIENT_FRAMES'],['Last verified snapshot','STALE_SNAPSHOT'],['No coherent live market','UNAVAILABLE_SNAPSHOT']]);
+            const er=prefix(e.reason,[['No live UP or DOWN entry setup','NO_LIVE_DIRECTIONAL_SETUP'],['No verified active Kalshi','MARKET_UNAVAILABLE'],['More than 60 seconds','LATE_WINDOW'],['A valid two-sided Kalshi','TWO_SIDED_QUOTE_REQUIRED'],['Kalshi bid/ask is crossed','CROSSED_BOOK'],['Kalshi spread is wider','WIDE_SPREAD'],['Entry price plus estimated','NO_POSITIVE_PAYOUT'],['Valid two-sided quote','QUOTE_CHECKS_PASSED_NOT_PROFIT_PROOF'],['Last verified snapshot','STALE_SNAPSHOT'],['No coherent live market','UNAVAILABLE_SNAPSHOT']]);
+            const sr=(s.reasons||[]).filter(x=>typeof x==='string'),gate=sr.some(x=>/Fewer than two|diverge by more|stale|missing intervals|Insufficient clean|Insufficient completed/i.test(x))?'DATA_INCOMPLETE_OR_DIVERGENT':sr.some(x=>/order-book pressure strongly conflicts/i.test(x))?'BOOK_PRESSURE_CONFLICT':sr.some(x=>/No verified active Kalshi/i.test(x))?'MARKET_UNAVAILABLE':sr.some(x=>/60 seconds or less/i.test(x))?'LATE_WINDOW':sr.some(x=>/reversal|expired/i.test(x))?'REVERSAL_OR_PRIOR_ENTRY_EXPIRED':sr.some(x=>/confirmation|setup|directional/i.test(x))?'STRICT_SETUP_NOT_CONFIRMED':null;
+            const spotReady=['coinbase','binance','kraken'].filter(k=>d[k]?.ok===true&&Number.isFinite(d[k]?.price)).length>=2,bookReady=(b.yes_bids_top?.length||0)>0&&(b.no_bids_top?.length||0)>0;
+            console.log(JSON.stringify({diagnostic:true,http:r.status,latency_ms:now-start,status,live,snapshot_stale:d.snapshot_stale===true,snapshot_age_ms:age,active_ticker_present:marketActive,elapsed_bucket:elapsed===null?null:elapsed<3?'0_TO_3':elapsed<7?'3_TO_7':elapsed<10?'7_TO_10':'10_TO_15',book_ready:bookReady,two_spot_feeds:spotReady,forecast_ready:d.candles?.forecast_ready===true,forecast_bias:dir(f.bias),forecast_reason_code:reason,score_direction:compare(score,0),score_threshold_met:Number.isFinite(score)&&Math.abs(score)>=1.45,five_minute_trend:compare(v.ema9_5m,v.ema21_5m),fifteen_minute_trend:compare(v.ema9_15m,v.ema21_15m),three_up:Number.isFinite(v.up_timeframes)&&v.up_timeframes>=3,three_down:Number.isFinite(v.down_timeframes)&&v.down_timeframes>=3,macd_direction:compare(z,0),close_vs_ema:compare(v.price,v.ema21_1m),short_term:dir(f.short_term_bias),live_pressure:dir(f.live_bias),strike_side:compare(v.strike_distance_pct,0),lean_direction:dir(l.direction),lean_reason_code:prefix(l.reason,leanCodes),entry_direction:dir(s.direction),paper_status:['BLOCKED','NO_DIRECTION','ELIGIBLE','LEARNING_BLOCKED'].includes(e.status)?e.status:null,entry_eligible:e.eligible===true,entry_reason_code:er,setup_gate:gate}));
+          }catch{console.log(JSON.stringify({diagnostic:true,available:false,status:'REQUEST_OR_PARSE_FAILED',latency_ms:Date.now()-start}));}
+          NODE
