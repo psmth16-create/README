@@ -1,5 +1,5 @@
 import {evaluatePaperEntry} from "./trade-decision.js";
-import {captureDecisionAttribution} from "./tape-attribution.js";
+import {captureDecisionAttribution,sanitizeAttribution} from "./tape-attribution.js";
 import {HORIZONS,HORIZON_RETENTION_DAYS,horizonStart,horizonDayKey,horizonRetentionKey,horizonCapture,newHorizonBucket,scoreHorizonContract,horizonSummary} from "./tape-horizons.js";
 
 // Independent, bounded, paper-only record of the scheduled dashboard decision.
@@ -29,6 +29,8 @@ export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(n
  const buy=Boolean(e.eligible===true&&entry&&entry===strategy);
  const verified=evaluatePaperEntry({direction:entry,market:m,secondsRemaining:(close-now)/1000});
  const quoteValid=buy&&verified.eligible===true&&[e.bid,e.ask,e.fee].every(Number.isFinite)&&e.bid===verified.bid&&e.ask===verified.ask&&e.fee===verified.fee;
+ const attribution=captureDecisionAttribution(snapshot,quoteValid,now);
+ const audit_codes=Object.fromEntries(["entry_gate","flip","source_validity"].map(k=>[k,attribution.codes[k]]));
  return {ticker:m.ticker,open,close,observed_at:now,snapshot_at:snapshotAt,scheduled_at:Number.isFinite(scheduledAt)?scheduledAt:null,minute:Math.floor(now/MIN)*MIN,
   forecast:forecast||"WAIT",strategy:strategy||"WAIT",decision:buy?"BUY "+entry:watch?"WATCH "+watch:"WAIT",
   eligible:buy,quote_eligible:quoteValid,quote:quoteValid?{bid:e.bid,ask:e.ask,estimated_fee:e.fee}:null,
@@ -36,7 +38,7 @@ export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(n
   reasons:(Array.isArray(s.reasons)?s.reasons:[]).slice(0,6).map(r=>bounded(r,140)).filter(Boolean),
   score:num(f.score),strike:num(m.floor_strike??m.cap_strike),spot:num(s.metrics?.price),
   candle_source:bounded(snapshot.candles?.source,100),flip:bounded(s.market_flip?.status,40),
-  ...(HORIZONS.includes(Math.floor((scheduledAt-open)/MIN))?{attribution:captureDecisionAttribution(snapshot,quoteValid,now)}:{})};
+  audit_codes,...(HORIZONS.includes(Math.floor((scheduledAt-open)/MIN))?{attribution}:{})};
 }
 
 function summarize(rows){
@@ -66,11 +68,49 @@ function summarize(rows){
   first_quote_eligible_buy_per_contract:{...score(buys),coverage:rows.length?buys.length/rows.length:null,settled:pricedSettled.length,hypothetical_net:net(pricedSettled),net_by_direction:Object.fromEntries(["UP","DOWN"].map(d=>[d,net(pricedSettled.filter(r=>r.direction===d))]))}};
 }
 
+// Bounded model-only audit, one latest finalized sampled window. No ticker,
+// quote, provider payload, user action, raw reason, account or visitor fields.
+// The same capture-time fixed reason codes are recorded at every minute going
+// forward; older observations without codes stay UNKNOWN, never backfilled.
+const auditDir=v=>["UP","DOWN","WAIT"].includes(v)?v:null;
+const auditDecision=v=>["WAIT","WATCH UP","WATCH DOWN","BUY UP","BUY DOWN"].includes(v)?v:null;
+const auditInt=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+function auditPoint(o){
+ if(!o)return null;
+ const a=sanitizeAttribution(o.audit_codes?{version:1,codes:o.audit_codes}:o.attribution);
+ return {at:auditInt(o.observed_at),forecast:auditDir(o.forecast),strategy:auditDir(o.strategy),decision:auditDecision(o.decision),
+  entry_gate:a?.codes.entry_gate||"UNKNOWN",flip:a?.codes.flip||"UNKNOWN",source_validity:a?.codes.source_validity||"UNKNOWN"};
+}
+function sanitizeAuditPoint(p,open,close){
+ if(!p||!Number.isSafeInteger(p.at)||p.at<open||p.at>=close)return null;
+ const a=sanitizeAttribution({version:1,codes:{entry_gate:p.entry_gate,flip:p.flip,source_validity:p.source_validity}});
+ return {at:p.at,forecast:auditDir(p.forecast),strategy:auditDir(p.strategy),decision:auditDecision(p.decision),entry_gate:a.codes.entry_gate,flip:a.codes.flip,source_validity:a.codes.source_validity};
+}
+export function sanitizeWindowAudit(p){
+ const open=auditInt(p?.open_at),close=auditInt(p?.close_at),verified=auditInt(p?.verified_at);
+ if(open===null||close===null||verified===null||close-open!==15*MIN||verified<close||!["UP","DOWN","VOID"].includes(p?.result)||!Number.isInteger(p.samples)||p.samples<1||p.samples>15)return null;
+ const point=k=>sanitizeAuditPoint(p[k],open,close);
+ const first=point("first"),last=point("last");
+ if(!first||!last||first.at>last.at)return null;
+ return {open_at:open,close_at:close,verified_at:verified,result:p.result,samples:p.samples,missing_minutes:15-p.samples,
+  first,last,first_directional_forecast:point("first_directional_forecast"),first_sampled_buy:point("first_sampled_buy"),first_forecast_opposite:point("first_forecast_opposite"),first_buy_invalidated:point("first_buy_invalidated"),
+  scope:"Scheduled pre-D1 model samples only; gaps or between-minute changes unknown; no browser/user trade or fill recorded; reason codes are associations, not proven causes."};
+}
+export function windowAudit(r){
+ if(!["UP","DOWN","VOID"].includes(r?.result)||r.official_status!=="finalized")return null;
+ const rows=(r.observations||[]).filter(o=>Number.isSafeInteger(o.observed_at)&&o.observed_at>=r.open&&o.observed_at<r.close).slice().sort((a,b)=>a.observed_at-b.observed_at);
+ const f=rows.find(o=>dir(o.forecast)),b=rows.find(o=>o.decision==="BUY UP"||o.decision==="BUY DOWN");
+ const opposite=f&&rows.find(o=>o.observed_at>f.observed_at&&dir(o.forecast)&&o.forecast!==f.forecast);
+ const invalid=b&&rows.find(o=>o.observed_at>b.observed_at&&o.decision!==b.decision);
+ return sanitizeWindowAudit({open_at:r.open,close_at:r.close,verified_at:r.settled_verified_at,result:r.result,samples:new Set(rows.map(o=>Math.floor((o.observed_at-r.open)/MIN))).size,
+  first:auditPoint(rows[0]),last:auditPoint(rows.at(-1)),first_directional_forecast:auditPoint(f),first_sampled_buy:auditPoint(b),first_forecast_opposite:auditPoint(opposite),first_buy_invalidated:auditPoint(invalid)});
+}
+
 // Only a single compact row is read; no report scans or raw decision fields.
 export function paperTapeHealth(meta,now=Date.now()){
  const first=num(meta?.first_attempt_at),attempt=num(meta?.latest_attempt_at),capture=num(meta?.latest_observation_at),gap=num(meta?.latest_gap_at);
  const status=capture===null?(first!==null&&now-first<HEALTH_GRACE?"COLLECTING":"EMPTY"):now-capture>=HEALTH_STALE?"STALE":gap!==null&&gap>capture?"GAP":"HEALTHY";
- return {ok:true,status,as_of:iso(now),first_attempt_at:first,latest_attempt_at:attempt,latest_observation_at:capture,latest_gap_at:gap,observations_recorded:Number.isSafeInteger(meta?.observations_recorded)?meta.observations_recorded:0,scope:"Since health tracking enabled",freshness_limit_ms:HEALTH_STALE,initial_grace_ms:HEALTH_GRACE};
+ return {ok:true,status,as_of:iso(now),first_attempt_at:first,latest_attempt_at:attempt,latest_observation_at:capture,latest_gap_at:gap,observations_recorded:Number.isSafeInteger(meta?.observations_recorded)?meta.observations_recorded:0,scope:"Since health tracking enabled",freshness_limit_ms:HEALTH_STALE,initial_grace_ms:HEALTH_GRACE,recent_finalized_model_window:(()=>{const p=sanitizeWindowAudit(meta?.recent_finalized_model_window);return p&&p.close_at>=now-RETENTION&&p.verified_at<=now?p:null;})()};
 }
 
 export class PaperDecisionTape{
@@ -139,6 +179,7 @@ export class PaperDecisionTape{
     if(!Array.isArray(body.results)||body.results.length>MAX_PENDING)return response({ok:false},400);
     await store.transaction(async tx=>{
      const meta=await tx.get("health"),start=meta?.horizons_start_at,attributionStart=meta?.attribution_start_at;
+     let auditChanged=false;
      for(const item of body.results){
       const k=await tx.get(item.pending_key);
       if(k!==item.key)continue;
@@ -146,6 +187,10 @@ export class PaperDecisionTape{
       await tx.delete(item.pending_key);
       if(item.status==="finalized"&&["UP","DOWN","VOID"].includes(item.result)){
        r.result=item.result;r.official_status=item.status;r.settled_verified_at=now;r.official_settlement_time=bounded(item.settlement_time,80);r.pending_key=null;
+       const digest=windowAudit(r);
+       if(meta&&digest&&(!meta.recent_finalized_model_window||digest.close_at>meta.recent_finalized_model_window.close_at)){
+        meta.recent_finalized_model_window=digest;auditChanged=true;
+       }
        if(Number.isFinite(start)&&r.open>=start&&horizonDayKey(r.close)>=horizonRetentionKey(now)){
         const day=horizonDayKey(r.close),seen="hs:"+r.ticker;
         if(!await tx.get(seen)){
@@ -160,6 +205,7 @@ export class PaperDecisionTape{
       }
       await tx.put(k,r);
      }
+     if(auditChanged)await tx.put("health",meta);
     });return response({ok:true});
    }
    return response({ok:false},404);

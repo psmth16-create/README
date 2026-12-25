@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {PaperDecisionTape,tapeObservation,collectPaperTape,readPaperTape,readPaperTapeHealth} from "../src/paper-tape.js";
+import {PaperDecisionTape,tapeObservation,collectPaperTape,readPaperTape,readPaperTapeHealth,windowAudit,sanitizeWindowAudit} from "../src/paper-tape.js";
 import {evaluatePaperEntry} from "../src/trade-decision.js";
 import worker from "../src/index.js";
 const MIN=60000,ticker="KXBTC15M-26DEC251345-45";
@@ -77,13 +77,13 @@ test("owner-only read route: no public/monitor access, owner can read with no D1
 
 // Privacy is a schema invariant, not a substring match against time digits.
 function assertCoarseTapeHealth(h){
- assert.deepEqual(Object.keys(h).sort(),["ok","status","as_of","first_attempt_at","latest_attempt_at","latest_observation_at","latest_gap_at","observations_recorded","scope","freshness_limit_ms","initial_grace_ms"].sort());
+ assert.deepEqual(Object.keys(h).sort(),["ok","status","as_of","first_attempt_at","latest_attempt_at","latest_observation_at","latest_gap_at","observations_recorded","scope","freshness_limit_ms","initial_grace_ms","recent_finalized_model_window"].sort());
  assert.equal(h.ok,true);assert.ok(["COLLECTING","EMPTY","GAP","STALE","HEALTHY"].includes(h.status));
  assert.equal(h.scope,"Since health tracking enabled");
  assert.equal(new Date(h.as_of).toISOString(),h.as_of);
  for(const k of ["first_attempt_at","latest_attempt_at","latest_observation_at","latest_gap_at"])assert.ok(h[k]===null||Number.isSafeInteger(h[k]));
  assert.ok(Number.isSafeInteger(h.observations_recorded)&&h.observations_recorded>=0);
- assert.equal(h.freshness_limit_ms,180000);assert.equal(h.initial_grace_ms,300000);
+ assert.equal(h.recent_finalized_model_window,null);assert.equal(h.freshness_limit_ms,180000);assert.equal(h.initial_grace_ms,300000);
 }
 
 test("tape health is one-row metadata only; empty/grace/gap/stale/failure and duplicate captures",async()=>{
@@ -122,7 +122,7 @@ test("authenticated monitor health contains coarse paper tape only and owner con
 
 test("forward exact horizons score captured, abstention, late and missing separately with terminal-only results and durable daily retention",async()=>{
  const {env,map}=envFor(),realNow=Date.now;
- let now=Math.floor(realNow()/(15*MIN))*15*MIN,open=now+15*MIN;Date.now=()=>now;
+ let now=Date.parse("2026-12-25T12:00:00Z"),open=now+15*MIN;Date.now=()=>now;
  const call=(s,lookup=async()=>({}),scheduled=now)=>collectPaperTape(env,s,lookup,now,scheduled);
  try{
   // An already-active contract at feature enable never enters the new cohort.
@@ -170,5 +170,36 @@ test("exact horizons retain one finalized score per ticker even if close metadat
   x=(await readPaperTape(env)).exact_horizon_summary;assert.equal(x.finalized_binary_contracts,1);assert.equal(x.void_contracts,1);assert.equal(x.horizons[0].hypothetical_entry.calls,1);
   assert.equal([...map.keys()].filter(k=>k.startsWith("hs:")).length,2);
   now+=31*86400000;await call(null);assert.equal([...map.keys()].filter(k=>k.startsWith("hs:")||k.startsWith("hx:")).length,0);
+ }finally{Date.now=realNow;}
+});
+
+test("latest finalized model audit records sampled reversal and first BUY invalidation without raw or user data",async()=>{
+ const {env,map}=envFor(),realNow=Date.now;let now=Math.floor(realNow()/(15*MIN))*15*MIN,open=now;Date.now=()=>now;
+ try{
+  await collectPaperTape(env,makeSnapshot(now,open,"UP","UP"),async()=>({}));
+  now+=MIN;
+  const w=makeSnapshot(now,open,"WAIT","DOWN");
+  w.signal.market_flip={status:"CONFIRMED",confirmed_direction:"DOWN",reason:"Confirmed downside reversal"};
+  w.signal.reasons=[w.signal.market_flip.reason];
+  await collectPaperTape(env,w,async()=>({}));
+  now+=MIN;
+  await collectPaperTape(env,makeSnapshot(now,open,"DOWN","DOWN"),async()=>({}));
+  now=open+15*MIN;
+  await collectPaperTape(env,null,async()=>({market:{ticker,status:"determined",result:"no"}}));
+  assert.equal((await readPaperTapeHealth(env)).recent_finalized_model_window,null);
+  now+=5*MIN;
+  await collectPaperTape(env,null,async()=>({market:{ticker,status:"finalized",result:"no"}}));
+  const a=(await readPaperTapeHealth(env)).recent_finalized_model_window;
+  assert.ok(a);assert.equal(a.result,"DOWN");assert.equal(a.samples,3);assert.equal(a.missing_minutes,12);
+  assert.equal(a.first.decision,"BUY UP");assert.equal(a.last.decision,"BUY DOWN");
+  assert.equal(a.first_directional_forecast.forecast,"UP");assert.equal(a.first_forecast_opposite.forecast,"DOWN");
+  assert.equal(a.first_buy_invalidated.decision,"WATCH DOWN");assert.equal(a.first_buy_invalidated.flip,"CONFIRMED_DOWN");assert.equal(a.first_buy_invalidated.entry_gate,"NO_DIRECTION_FLIP");
+  assert.equal(a.first_buy_invalidated.at,open+MIN);
+  assert.deepEqual(Object.keys(a.first).sort(),["at","forecast","strategy","decision","entry_gate","flip","source_validity"].sort());
+  const injected={...a,ticker,quote:"raw",visitor:"secret",first:{...a.first,entry_gate:"secret",reason:"secret",price:12345}};
+  const clean=sanitizeWindowAudit(injected);assert.equal(clean.first.entry_gate,"UNKNOWN");assert.equal(clean.first.reason,undefined);assert.equal(clean.ticker,undefined);assert.equal(clean.quote,undefined);assert.equal(clean.visitor,undefined);
+  const row=[...map.entries()].find(([k])=>k.startsWith("c:"))[1];for(const o of row.observations){delete o.attribution;delete o.audit_codes;}
+  const legacy=windowAudit(row);assert.equal(legacy.first_buy_invalidated.entry_gate,"UNKNOWN");assert.equal(legacy.first_buy_invalidated.flip,"UNKNOWN");assert.equal(legacy.first_buy_invalidated.at,open+MIN);
+  now+=4*86400000;assert.equal((await readPaperTapeHealth(env)).recent_finalized_model_window,null);
  }finally{Date.now=realNow;}
 });
