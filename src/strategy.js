@@ -255,7 +255,7 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  const spotFeedCount=spotValues.length;
  const spotFeedsInsufficient=!!spotFeeds&&spotFeedCount<2;
  const strike=Number(market?.floor_strike??market?.cap_strike),strikeDistancePct=Number.isFinite(strike)&&strike>0?(last.close-strike)/strike*100:null;
- const book=orderbook||{},bidSize=Number(book.yes_bid_size)||0,askSize=Number(book.no_bid_size)||0,bookImbalance=bidSize+askSize>0?(bidSize-askSize)/(bidSize+askSize):null;
+ const book=orderbook||{},bidSize=Number(book.yes_bid_size)||0,askSize=Number(book.no_bid_size)||0,bookImbalance=bidSize>0&&askSize>0?(bidSize-askSize)/(bidSize+askSize):null;
  if(spotFeedsInsufficient){direction="WAIT";setup="NONE";score=0;reasons.push("Fewer than two independent BTC spot feeds are healthy; new entries are suppressed.");}
  if(spotSpreadPct!==null&&spotSpreadPct>.35){direction="WAIT";setup="NONE";score=0;reasons.push("Independent Coinbase/Kraken/Binance spot feeds diverge by more than 0.35%; signals are suppressed.");}
  if(bookImbalance!==null&&direction==="UP"&&bookImbalance<-.45){direction="WAIT";setup="NONE";score=0;reasons.push("Kalshi order-book pressure strongly conflicts with UP.");}
