@@ -89,3 +89,10 @@ test('paper order ticket can fit dollar budget and refuses fills without matchin
  assert.equal(manualExitPlan(trade,quote,6).valid,false);
  assert.equal(manualExitPlan(trade,quote,7).valid,true);
 });
+test('real rain is silent, decorative and motion-sensitive without synthetic overlays',()=>{
+ assert.match(html,/<video id="rainGlass"[^>]*autoplay muted loop playsinline preload="metadata" src="\/rain-glass\.webm"/);
+ assert.match(html,/body::before,body::after\{content:none!important;display:none!important;animation:none!important/);
+ assert.match(html,/@media\(prefers-reduced-motion:reduce\)\{#rainGlass\{display:none!important\}\}/);
+ assert.ok(script.includes('video.pause()'));
+ assert.ok(script.includes('video.muted=true'));
+});
