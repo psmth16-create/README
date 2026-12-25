@@ -11,6 +11,7 @@ let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
 let settlementCheckAt=0,settlementCheckInFlight=null;
 // Avoid repeatedly scanning large D1 history tables when the dashboard polls.
 let performanceCache=null,performanceCacheAt=0,performanceInFlight=null;
+let healthCache=null,healthCacheAt=0;
 async function getCachedSnapshot(){
   if(snapshotCache && Date.now()-snapshotCacheAt<1800)return {data:snapshotCache,fresh:false};
   if(snapshotInFlight)return {data:await snapshotInFlight,fresh:false};
@@ -306,7 +307,14 @@ export default {async fetch(request,env,ctx){
       return json({ok:true,active:Number(active?.n||0),total:Number(total?.n||0),today:Number(today?.n||0),as_of:now.toISOString()});
     }catch(e){return json({ok:false,error:String(e.message||e)},502);}
   }
-  if(url.pathname==="/api/health")return json({ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database:!!env.DB});
+  if(url.pathname==="/api/health"){
+    if(healthCache&&Date.now()-healthCacheAt<60000)return json({...healthCache,cached:true});
+    let database=false,database_error=null;
+    if(env.DB){try{await env.DB.prepare("SELECT 1 AS ok").first();database=true;}catch(e){database_error=String(e.message||e);}}
+    healthCache={ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database,database_error};
+    healthCacheAt=Date.now();
+    return json(healthCache);
+  }
   if(url.pathname==="/api/performance"){
     try{
       if(performanceCache&&Date.now()-performanceCacheAt<300000)return json({...performanceCache,cache_age_ms:Date.now()-performanceCacheAt});
