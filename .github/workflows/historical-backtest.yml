@@ -1,8 +1,10 @@
 name: Historical 15-minute BTC entry backtest
 
 on:
-  push:
-    branches: [main]
+  # Strategy/source pushes already run the fresh historical gate in deploy.yml.
+  # Keep a separate fresh periodic research run without duplicating each push.
+  schedule:
+    - cron: "17 */6 * * *"
   workflow_dispatch:
 
 jobs:
@@ -18,7 +20,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Run chronological 13-minute and 12-minute backtest
-        run: npm run backtest:early
       - name: Verify strategy test suite
         run: npm test
+      - name: Run chronological 13-minute and 12-minute backtest
+        run: npm run backtest:early
