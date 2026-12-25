@@ -2,36 +2,123 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import worker from "../src/index.js";
-const env={ADMIN_PASSWORD:"test-admin-password",AUTH_SECRET:"test-auth-secret-with-enough-entropy-for-unit-testing",MONITOR_TOKEN:"test-monitor-secret",ASSETS:{fetch:async()=>new Response("PRIVATE_DASHBOARD")}};
-const request=(path,init={})=>new Request("https://dashboard.example"+path,init);
-const login=async(path,password)=>worker.fetch(request(path,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({password})}),env,{});
-test("same owner password unlocks dashboard, admin and API",async()=>{
- for(const path of ["/auth/login","/auth/admin"]){
-  const resp=await login(path,env.ADMIN_PASSWORD);assert.equal(resp.status,303);
-  const cookie=resp.headers.get("Set-Cookie").split(";")[0];const headers={Cookie:cookie};
-  const home=await worker.fetch(request("/",{headers}),env,{});assert.equal(await home.text(),"PRIVATE_DASHBOARD");assert.match(home.headers.get("Cache-Control"),/no-store/);
-  const admin=await worker.fetch(request("/admin",{headers}),env,{});assert.match(await admin.text(),/Live audience/);
-  const health=await worker.fetch(request("/api/health",{headers}),env,{});assert.equal(health.status,200);
- }
-});
-test("unauthenticated asset paths and APIs cannot reveal dashboard or market data",async()=>{
+import {VisitorAdmissions} from "../src/visitor-admission.js";
+
+const origin="https://dashboard.example",request=(path,init={})=>new Request(origin+path,init);
+function setup(){
+ const state=new Map();
+ const storage={async get(k){return structuredClone(state.get(k));},async put(k,v){state.set(k,structuredClone(v));},async transaction(fn){return fn(storage);}};
+ const env={ADMIN_PASSWORD:"test-admin-password",AUTH_SECRET:"test-auth-secret-with-enough-entropy-for-unit-testing",MONITOR_TOKEN:"test-monitor-secret",ASSETS:{fetch:async()=>new Response("<html><head></head><body>PRIVATE_DASHBOARD</body></html>",{headers:{"Content-Type":"text/html"}})}};
+ const gate=new VisitorAdmissions({storage},env);
+ env.VISITOR_ADMISSIONS={idFromName(name){assert.equal(name,"bucko-visitor-admissions-v1");return "mock";},get(){return {fetch:(url,init)=>gate.fetch(new Request(url,init))};}};
+ const fetch=(path,init)=>worker.fetch(request(path,init),env,{});
+ const form=(path,body,cookie,from=origin)=>fetch(path,{method:"POST",headers:{Origin:from,"Content-Type":"application/x-www-form-urlencoded",...(cookie?{Cookie:cookie}:{})},body:new URLSearchParams(body)});
+ const cookies=r=>r.headers.get("Set-Cookie")?.split(";")[0];
+ const login=async()=>{const r=await form("/auth/admin",{password:env.ADMIN_PASSWORD});assert.equal(r.status,303);return cookies(r);};
+ const ownerAction=async(cookie,body)=>form("/api/admission/owner",body,cookie);
+ const getOwner=async cookie=>(await fetch("/api/admission/owner",{headers:{Cookie:cookie}})).json();
+ return {env,fetch,form,login,cookies,ownerAction,getOwner,state};
+}
+test("unauthenticated assets and private routes never expose dashboard; owner password cannot grant visitor access",async()=>{
+ const {fetch,form,env}=setup();
  for(const path of ["/","/index.html","/admin","/login","/anything"]){
-  const res=await worker.fetch(request(path),env,{});assert.doesNotMatch(await res.text(),/PRIVATE_DASHBOARD|Live audience/);
+  const res=await fetch(path);assert.doesNotMatch(await res.text(),/PRIVATE_DASHBOARD|Live audience/);
  }
- for(const path of ["/api/health","/api/snapshot","/api/signal","/api/performance","/api/backtest","/api/visitors/stats","/api/market-result"]){
-  const res=await worker.fetch(request(path),env,{});assert.equal(res.status,401);
+ for(const path of ["/api/health","/api/snapshot","/api/signal","/api/performance","/api/backtest","/api/visitors/stats","/api/market-result","/api/admission/owner"]){
+  const res=await fetch(path);assert.equal(res.status,401);
  }
- const wrong=await login("/auth/login","wrong");assert.equal(wrong.headers.get("Set-Cookie"),null);
- const tampered=await worker.fetch(request("/api/health",{headers:{Cookie:"__Host-kalshi_session=invalid.token"}}),env,{});assert.equal(tampered.status,401);
+ const wrong=await form("/auth/login",{password:env.ADMIN_PASSWORD});assert.equal(wrong.status,403);assert.equal(wrong.headers.get("Set-Cookie"),null);
+ const tampered=await fetch("/api/health",{headers:{Cookie:"__Host-kalshi_session=invalid.token"}});assert.equal(tampered.status,401);
 });
-test("dedicated health monitor credential is API-scoped and not an owner login",async()=>{
- const headers={Authorization:"Bearer "+env.MONITOR_TOKEN};
- assert.equal((await worker.fetch(request("/api/health",{headers}),env,{})).status,200);
- assert.equal((await worker.fetch(request("/api/visitors/stats",{headers}),env,{})).status,401);
- assert.doesNotMatch(await (await worker.fetch(request("/",{headers}),env,{})).text(),/PRIVATE_DASHBOARD/);
- const bad=await worker.fetch(request("/api/health",{headers:{Authorization:"Bearer wrong"}}),env,{});assert.equal(bad.status,401);
+test("owner access works even if admission Durable Object unavailable",async()=>{
+ const s=setup();s.env.VISITOR_ADMISSIONS={idFromName(){throw Error("unavailable");}};
+ const cookie=await s.login(),headers={Cookie:cookie};
+ const home=await s.fetch("/",{headers});assert.match(await home.text(),/PRIVATE_DASHBOARD/);assert.match(home.headers.get("Cache-Control"),/no-store/);
+ const admin=await s.fetch("/admin",{headers});const html=await admin.text();assert.match(html,/Live audience/);assert.match(html,/Visitor admission/);
+ assert.equal((await s.fetch("/api/admission/owner",{headers})).status,503);
+ assert.equal((await s.fetch("/api/health",{headers})).status,200);
+ const denied=await s.form("/auth/login",{password:"separate visitor password"});
+ assert.equal(denied.status,503);assert.equal(denied.headers.get("Set-Cookie"),null);
 });
-test("asset runtime invokes auth first, preview versions disabled, owner secrets required",()=>{
+test("visitor password setup never implicitly enables; pending device, approval, revoke and owner isolation",async()=>{
+ const s=setup(),owner=await s.login(),p="separate visitor password";
+ const before=await s.getOwner(owner);assert.equal(before.enabled,false);assert.equal(before.configured,false);
+ const denied=await s.form("/auth/login",{password:p});assert.equal(denied.status,403);
+ const same=await s.ownerAction(owner,{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:s.env.ADMIN_PASSWORD});assert.equal(same.status,400);
+ const configured=await s.ownerAction(owner,{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:p});assert.equal(configured.status,200);
+ const stored=s.state.get("admissions");assert.equal(stored.enabled,false);assert.equal(JSON.stringify(stored).includes(p),false);assert.equal(stored.password.salt.length,32);assert.equal(stored.password.verifier.length,64);assert.equal(stored.password.iterations,100000);
+ assert.equal((await s.form("/auth/login",{password:p})).status,403);
+ assert.equal((await s.ownerAction(owner,{action:"enable"})).status,200);
+ assert.equal((await s.form("/auth/login",{password:"incorrect password"})).status,403);
+ const res=await s.form("/auth/login",{password:p,label:"Laptop"});assert.equal(res.status,303);
+ const visitor=s.cookies(res),headers={Cookie:visitor};
+ assert.match(res.headers.get("Set-Cookie"),/HttpOnly; Secure; SameSite=Strict/);
+ assert.match(await (await s.fetch("/",{headers})).text(),/Waiting for owner approval/);
+ assert.equal((await s.fetch("/api/snapshot",{headers})).status,401);
+ const pending=await s.getOwner(owner);assert.equal(pending.records.length,1);const rec=pending.records[0];assert.equal(rec.label,"Laptop");assert.equal(rec.status,"pending");
+ assert.deepEqual(Object.keys(rec).sort(),["expiresAt","id","label","requestedAt","status"].sort());
+ assert.equal((await s.ownerAction(visitor,{action:"approve",id:rec.id})).status,401);
+ assert.equal((await s.ownerAction(owner,{action:"approve",id:rec.id})).status,200);
+ const home=await s.fetch("/",{headers});assert.match(await home.text(),/PRIVATE_DASHBOARD/);assert.match(home.headers.get("Cache-Control"),/no-store/);
+ assert.equal((await s.fetch("/api/market-result",{headers})).status,400); // validly reaches the safe public-data handler
+ for(const path of ["/api/health","/api/visitors/stats","/api/admission/owner","/api/unknown"]){assert.ok([401,403].includes((await s.fetch(path,{headers})).status));}
+ assert.doesNotMatch(await (await s.fetch("/admin",{headers})).text(),/Live audience/);
+ assert.equal((await s.ownerAction(owner,{action:"revoke",id:rec.id})).status,200);
+ const ended=await s.fetch("/api/snapshot",{headers});assert.equal(ended.status,401);assert.equal(ended.headers.get("X-Visitor-Ended"),"1");
+ assert.doesNotMatch(await (await s.fetch("/",{headers})).text(),/PRIVATE_DASHBOARD/);
+ assert.match(await (await s.fetch("/",{headers:{Cookie:owner}})).text(),/PRIVATE_DASHBOARD/);
+});
+test("owner controls reject cross-origin mutation; bad login cannot set cookie; pending expiration and password rotation revoke",async()=>{
+ const s=setup(),owner=await s.login(),p="separate visitor password";
+ const cross=await s.form("/api/admission/owner",{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:p},owner,"https://evil.example");
+ assert.equal(cross.status,403);assert.equal((await s.getOwner(owner)).configured,false);
+ const bad=await s.form("/auth/admin",{password:s.env.ADMIN_PASSWORD},null,"https://evil.example");assert.equal(bad.status,403);assert.equal(bad.headers.get("Set-Cookie"),null);
+ const noOrigin=await s.fetch("/auth/admin",{method:"POST",body:new URLSearchParams({password:s.env.ADMIN_PASSWORD})});assert.equal(noOrigin.status,403);
+ assert.equal((await s.ownerAction(owner,{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:p})).status,200);
+ assert.equal((await s.ownerAction(owner,{action:"enable"})).status,200);
+ const v=s.cookies(await s.form("/auth/login",{password:p,label:"Early"})),pending=(await s.getOwner(owner)).records[0];
+ const stale=s.state.get("admissions");stale.records[0].expiresAt=Date.now()-1;s.state.set("admissions",stale);
+ assert.equal((await s.ownerAction(owner,{action:"approve",id:pending.id})).status,404);
+ assert.equal((await s.fetch("/api/snapshot",{headers:{Cookie:v}})).status,401);
+ const v2=s.cookies(await s.form("/auth/login",{password:p})),req=(await s.getOwner(owner)).records[0];
+ await s.ownerAction(owner,{action:"approve",id:req.id});
+ assert.equal((await s.ownerAction(owner,{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:"a different visitor password"})).status,200);
+ assert.equal((await s.getOwner(owner)).enabled,false);
+ assert.equal((await s.fetch("/api/snapshot",{headers:{Cookie:v2}})).status,401);
+});
+test("deny/revoke-all/disable persist, rate limit password attempts, owner credentials stay separate",async()=>{
+ const s=setup(),owner=await s.login(),p="separate visitor password";
+ await s.ownerAction(owner,{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:p});await s.ownerAction(owner,{action:"enable"});
+ const v1=s.cookies(await s.form("/auth/login",{password:p,label:"One"})),first=(await s.getOwner(owner)).records[0];
+ assert.equal((await s.ownerAction(owner,{action:"deny",id:first.id})).status,200);
+ assert.equal((await s.fetch("/api/snapshot",{headers:{Cookie:v1}})).status,401);
+ const v2=s.cookies(await s.form("/auth/login",{password:p,label:"Two"})),second=(await s.getOwner(owner)).records[0];
+ await s.ownerAction(owner,{action:"approve",id:second.id});await s.ownerAction(owner,{action:"revoke-all"});
+ assert.equal((await s.getOwner(owner)).enabled,true);
+ assert.equal((await s.fetch("/api/snapshot",{headers:{Cookie:v2}})).status,401);
+ for(let i=0;i<3;i++)assert.equal((await s.form("/auth/login",{password:"incorrect password"})).status,403);
+ assert.equal((await s.form("/auth/login",{password:p})).status,429);
+ await s.ownerAction(owner,{action:"disable"});
+ assert.equal((await s.getOwner(owner)).enabled,false);
+ assert.match(await (await s.fetch("/",{headers:{Cookie:owner}})).text(),/PRIVATE_DASHBOARD/);
+});
+test("owner sessions are invalidated after AUTH_SECRET rotation and legacy role tokens fail closed",async()=>{
+ const s=setup(),owner=await s.login();s.env.AUTH_SECRET="new-secret-with-enough-entropy";
+ assert.equal((await s.fetch("/api/health",{headers:{Cookie:owner}})).status,401);
+ const newer=await s.login();assert.notEqual(newer,owner);
+ assert.equal((await s.fetch("/api/health",{headers:{Cookie:newer}})).status,200);
+});
+test("dedicated monitor credential is API-scoped, not an owner or visitor admission credential",async()=>{
+ const s=setup(),headers={Authorization:"Bearer "+s.env.MONITOR_TOKEN};
+ assert.equal((await s.fetch("/api/health",{headers})).status,200);
+ assert.equal((await s.fetch("/api/visitors/stats",{headers})).status,401);
+ assert.equal((await s.fetch("/api/admission/owner",{headers})).status,401);
+ assert.doesNotMatch(await (await s.fetch("/",{headers})).text(),/PRIVATE_DASHBOARD/);
+ assert.equal((await s.fetch("/api/health",{headers:{Authorization:"Bearer wrong"}})).status,401);
+});
+test("asset runtime invokes auth first, preview URLs disabled, owner secrets required and visitor DO SQLite-backed",()=>{
  const toml=fs.readFileSync(new URL("../wrangler.toml",import.meta.url),"utf8");
- assert.match(toml,/run_worker_first = true/);assert.match(toml,/preview_urls = false/);assert.match(toml,/required = \["ADMIN_PASSWORD", "AUTH_SECRET", "MONITOR_TOKEN"\]/);
+ assert.match(toml,/run_worker_first = true/);assert.match(toml,/preview_urls = false/);
+ assert.match(toml,/required = \["ADMIN_PASSWORD", "AUTH_SECRET", "MONITOR_TOKEN"\]/);
+ assert.match(toml,/new_sqlite_classes = \["VisitorAdmissions"\]/);
 });

@@ -1,4 +1,6 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
+import { VisitorAdmissions, visitorTicket, digestVisitorTicket, stableVisitorId, visitorPasswordIsValid, visitorClientKey, admissionCall, visitorStatus, sameOriginPost, boundedForm, visitorAllowed, accessLogin, waitingPage, logoutPage, revokeRedirectScript, ownerAdmissionPanel, ownerAdmissionScript } from "./visitor-admission.js";
+export { VisitorAdmissions };
 import { detectMarketFlip, applyMarketFlipProtection } from "./market-flip.js";
 import { createUsLiveShadowReader,US_RESEARCH_ID,US_RESEARCH_SOURCE } from "./us-research.js";
 import { evaluatePaperEntry, paperDirectionFromStrategy } from "./trade-decision.js";
@@ -48,7 +50,18 @@ async function passwordMatches(input,expected){if(!expected||!input)return false
 async function signSession(payload,secret){const key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);const body=b64u(JSON.stringify(payload));const sig=new Uint8Array(await crypto.subtle.sign("HMAC",key,enc.encode(body)));return body+"."+b64u(String.fromCharCode(...sig));}
 async function readSession(request,secret){try{if(!secret)return null;const cookie=request.headers.get("Cookie")||"",raw=cookie.split(";").map(x=>x.trim()).find(x=>x.startsWith("__Host-kalshi_session="))?.split("=").slice(1).join("=");if(!raw)return null;const [body,sig]=raw.split(".");if(!body||!sig)return null;const key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);const bytes=Uint8Array.from(unb64u(sig),c=>c.charCodeAt(0));if(!await crypto.subtle.verify("HMAC",key,bytes,enc.encode(body)))return null;const p=JSON.parse(unb64u(body));return p.exp>Date.now()?p:null;}catch{return null;}}
 const cookie=(token,maxAge)=>"__Host-kalshi_session="+token+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age="+maxAge;
-const loginPage=(admin=false)=>new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#080c14"><title>${admin?"Admin access":"Private dashboard"}</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;background:radial-gradient(ellipse at 20% 0,#1c3556,transparent 45%),#080c14;color:#f4f7fb;font:15px/1.5 system-ui}main{width:min(420px,100%);padding:30px;border:1px solid #34445c;border-radius:22px;background:linear-gradient(145deg,#172235,#0d1420);box-shadow:0 24px 80px #0008}small{color:#a9b7ca;letter-spacing:.14em;text-transform:uppercase}h1{font-size:25px;margin:8px 0}p{color:#a9b7ca}label{display:block;margin:22px 0 8px;color:#cbd6e5}input{width:100%;padding:14px;border-radius:11px;border:1px solid #42536b;background:#080f1b;color:white;font-size:16px}button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:11px;background:linear-gradient(110deg,#7db4ff,#9c8bff);color:#08111e;font-weight:800;font-size:15px;cursor:pointer}.error{color:#ff8293;min-height:22px;font-size:13px}</style><main><small>BTC / Kalshi Intelligence</small><h1>${admin?"Admin & developer access":"Private dashboard"}</h1><p>${admin?"Enter your owner password. This area is restricted to the site owner.":"This dashboard is private. Enter your owner password to continue."}</p><form method="post" action="${admin?"/auth/admin":"/auth/login"}"><label for="password">${admin?"Administrator password":"Site password"}</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus><button type="submit">Unlock ${admin?"admin area":"dashboard"}</button></form><div class="error">${admin?"The same owner password unlocks both areas.":"Access is restricted to the site owner."}</div>${admin?'<p><a style="color:#9fc4ff" href="/">Return to dashboard</a></p>':""}</main></html>`,{status:200,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
+const ownerAttempts=new Map();
+const ownerSession=s=>s?.role==="admin"&&s?.owner_v===2;
+function ownerAttemptAllowed(k){
+ const now=Date.now(),old=ownerAttempts.get(k);
+ if(old&&old.until>now&&old.count>=8)return false;
+ if(ownerAttempts.size>=512){for(const [key,item] of ownerAttempts)if(item.until<=now)ownerAttempts.delete(key);if(ownerAttempts.size>=512&&!ownerAttempts.has(k))ownerAttempts.delete(ownerAttempts.keys().next().value);}
+ ownerAttempts.set(k,{count:old&&old.until>now?old.count+1:1,until:old&&old.until>now?old.until:now+60000});
+ return true;
+}
+const endVisitorResponse=()=>new Response(JSON.stringify({ok:false,error:"Visitor access ended."}),{status:401,headers:{"Content-Type":"application/json","Cache-Control":"no-store","X-Visitor-Ended":"1"}});
+const authRedirect=(path,token="",lifetime=0)=>new Response(null,{status:303,headers:{Location:path,"Set-Cookie":cookie(token,lifetime),"Cache-Control":"no-store","Referrer-Policy":"same-origin"}});
+
 
 async function getJson(url,init={}){
   let lastError=null;
@@ -524,35 +537,80 @@ async function performance(env){
 export default {async fetch(request,env,ctx){
   const url=new URL(request.url);
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:{"Cache-Control":"no-store"}});
-  if(url.pathname==="/auth/login"&&request.method==="POST"){
-    if(!env.ADMIN_PASSWORD||!env.AUTH_SECRET)return new Response("Owner credentials are not configured. Contact the site administrator.",{status:503,headers:{"Cache-Control":"no-store"}});
-    const form=await request.formData(),password=String(form.get("password")||"");
-    if(!await passwordMatches(password,env.ADMIN_PASSWORD))return loginPage(false);
-    const token=await signSession({role:"admin",exp:Date.now()+4*60*60*1000},env.AUTH_SECRET);
-    return new Response(null,{status:303,headers:{Location:"/", "Set-Cookie":cookie(token,4*60*60),"Cache-Control":"no-store"}});
-  }
-  if(url.pathname==="/auth/admin"&&request.method==="POST"){
-    if(!env.ADMIN_PASSWORD||!env.AUTH_SECRET)return new Response("Administrator credentials are not configured.",{status:503});
-    const form=await request.formData(),password=String(form.get("password")||"");
-    if(!await passwordMatches(password,env.ADMIN_PASSWORD))return loginPage(true);
-    const token=await signSession({role:"admin",exp:Date.now()+4*60*60*1000},env.AUTH_SECRET);
-    return new Response(null,{status:303,headers:{Location:"/admin","Set-Cookie":cookie(token,4*60*60),"Cache-Control":"no-store"}});
-  }
-  if(url.pathname==="/auth/logout")return new Response(null,{status:303,headers:{Location:"/","Set-Cookie":cookie("",0),"Cache-Control":"no-store"}});
-  // All assets and private APIs require the same verified owner session.
-  // Automated checks have a separately scoped read-only secret, never an owner cookie.
   const session=await readSession(request,env.AUTH_SECRET)||{role:"public"};
+  const isOwner=ownerSession(session),hasVisitor=session.role==="visitor"&&typeof session.ticket==="string";
+  if((url.pathname==="/auth/login"||url.pathname==="/auth/admin")&&request.method==="POST"){
+    if(!env.ADMIN_PASSWORD||!env.AUTH_SECRET)return new Response("Owner credentials are not configured. Contact the site administrator.",{status:503,headers:{"Cache-Control":"no-store"}});
+    const ownerRoute=url.pathname==="/auth/admin";
+    let form;try{form=await boundedForm(request);}catch{return accessLogin(ownerRoute,"Invalid or cross-origin sign-in request.",403);}
+    const password=String(form.get("password")||"");
+    if(ownerRoute){
+      const key=await visitorClientKey(request,env.AUTH_SECRET);
+      if(password.length>256||!ownerAttemptAllowed(key))return accessLogin(true,"Too many owner sign-in attempts. Try again in a minute.",429);
+      if(!await passwordMatches(password,env.ADMIN_PASSWORD))return accessLogin(true,"Incorrect owner password.",403);
+      ownerAttempts.delete(key);
+      const token=await signSession({role:"admin",owner_v:2,exp:Date.now()+4*60*60*1000},env.AUTH_SECRET);
+      return authRedirect("/admin",token,4*60*60);
+    }
+    if(isOwner)return new Response(null,{status:303,headers:{Location:"/admin","Cache-Control":"no-store"}});
+    if(!visitorPasswordIsValid(password))return accessLogin(false,"Incorrect visitor password.",403);
+    const ticket=visitorTicket(),label=String(form.get("label")||"").slice(0,48);
+    const result=await admissionCall(env,"/request",{ticketHash:await digestVisitorTicket(ticket),clientKey:await visitorClientKey(request,env.AUTH_SECRET),password,label});
+    if(!result.data.ok)return accessLogin(false,result.data.error||"Visitor requests unavailable.",result.status);
+    const token=await signSession({role:"visitor",ticket,exp:Date.now()+24*60*60*1000},env.AUTH_SECRET);
+    return authRedirect("/",token,24*60*60);
+  }
+  if(url.pathname==="/auth/logout"){
+    if(request.method==="GET")return logoutPage();
+    if(request.method!=="POST"||!sameOriginPost(request))return accessLogin(false,"Invalid sign-out request.",403);
+    if(hasVisitor)await admissionCall(env,"/end",{ticketHash:await digestVisitorTicket(session.ticket)});
+    return authRedirect("/login");
+  }
+  if(url.pathname==="/api/admission/owner"){
+    if(!isOwner)return json({ok:false,error:"Owner sign-in required."},401);
+    if(request.method==="GET"){
+      const result=await admissionCall(env,"/state");return json(result.data,result.status);
+    }
+    let form;try{form=await boundedForm(request);}catch{return json({ok:false,error:"Invalid or cross-origin access-control request."},403);}
+    const action=String(form.get("action")||"");
+    if(action==="configure"){
+      const password=String(form.get("visitorPassword")||""),ownerPassword=String(form.get("ownerPassword")||"");
+      if(!visitorPasswordIsValid(password))return json({ok:false,error:"Visitor password must be 12–128 characters."},400);
+      const key=await visitorClientKey(request,env.AUTH_SECRET);
+      if(ownerPassword.length>256||!ownerAttemptAllowed(key))return json({ok:false,error:"Too many owner password attempts. Try again in a minute."},429);
+      if(!await passwordMatches(ownerPassword,env.ADMIN_PASSWORD))return json({ok:false,error:"Current owner password is incorrect."},403);
+      ownerAttempts.delete(key);
+      if(await passwordMatches(password,env.ADMIN_PASSWORD))return json({ok:false,error:"Choose a visitor password different from the owner password."},400);
+      const result=await admissionCall(env,"/configure",{password});return json(result.data,result.status);
+    }
+    const result=await admissionCall(env,"/action",{action,id:String(form.get("id")||"")});return json(result.data,result.status);
+  }
+  // A visitor password alone only creates a pending device. Strongly consistent
+  // admission state is checked on EVERY protected visitor request; no approval cache.
+  // Owner access and scoped automation remain independent of the Durable Object.
   const monitorPaths=new Set(["/api/health","/api/snapshot","/api/performance"]);
   const monitorAuth=monitorPaths.has(url.pathname)&&request.method==="GET"&&await passwordMatches(request.headers.get("Authorization")?.replace(/^Bearer /,""),env.MONITOR_TOKEN);
-  if(session.role!=="admin"&&!monitorAuth){
-    if(url.pathname.startsWith("/api/"))return json({ok:false,error:"Owner login required."},401);
-    return loginPage(url.pathname==="/admin");
+  let approvedVisitor=false;
+  if(!isOwner&&!monitorAuth){
+    if(hasVisitor&&url.pathname!=="/admin"){
+      const state=await visitorStatus(env,session.ticket);
+      if(state==="approved"&&visitorAllowed(request))approvedVisitor=true;
+      else if(url.pathname==="/login"||url.pathname==="/"){
+        if(state==="pending")return waitingPage();
+        if(state==="approved"&&url.pathname==="/login")return new Response(null,{status:303,headers:{Location:"/","Cache-Control":"no-store"}});
+        return accessLogin(false,"Visitor access ended. Request entry again if the owner allows it.");
+      }else if(url.pathname.startsWith("/api/"))return state==="approved"?json({ok:false,error:"Owner-only route."},403):endVisitorResponse();
+      else return accessLogin(false,"Visitor access is not approved.");
+    }else{
+      if(url.pathname.startsWith("/api/"))return json({ok:false,error:"Owner login required."},401);
+      return accessLogin(url.pathname==="/admin");
+    }
   }
   if(url.pathname==="/admin"){
-    if(session.role!=="admin")return loginPage(true);
+    if(!isOwner)return accessLogin(true);
     return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b0e13"><title>Owner Console · BTC Dashboard</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;padding:24px 16px;background:radial-gradient(ellipse at top left,#1c2733,#0b0e13 60%);color:#f4f7fa;font:15px/1.55 system-ui,sans-serif}main{max-width:880px;margin:auto}.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#aab3be}h1{font-size:clamp(26px,5vw,38px);margin:.35em 0}.muted{color:#aab3be}.panel,.metric{background:linear-gradient(150deg,#151c25,#10151b);border:1px solid #303946;border-radius:18px;padding:18px}.panel{margin:20px 0}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}.metric small{display:block;color:#aab3be}.metric strong{display:block;font-size:clamp(24px,5vw,42px);line-height:1.25;margin-top:8px;font-variant-numeric:tabular-nums}.live{color:#68e3a4}button,a{color:#c8d7e8}button{border:1px solid #404c5d;border-radius:10px;background:#1e2834;padding:10px 14px;font:inherit;cursor:pointer}.toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.status{font-size:13px}.warn{color:#f6c477}.foot{font-size:12px}.links{display:flex;gap:16px;flex-wrap:wrap}@media(max-width:560px){.metrics{grid-template-columns:1fr}.metric{padding:14px}}
-</style></head><body><main><header><div class="eyebrow">Owner console · restricted</div><h1>Dashboard administration</h1><p class="muted">Owner-only audience analytics and system controls.</p></header><section class="panel" aria-labelledby="audience"><div class="toolbar"><h2 id="audience" style="margin:0;flex:1">Live audience</h2><button id="refreshAudience" type="button">Refresh</button></div><div class="metrics"><div class="metric"><small>Active browsers · last 2 minutes</small><strong id="activeVisitors" class="live">—</strong></div><div class="metric"><small>New browsers today · UTC</small><strong id="todayVisitors">—</strong></div><div class="metric"><small>Recorded browsers · total</small><strong id="totalVisitors">—</strong></div></div><div id="audienceStatus" class="status muted" aria-live="polite">Loading verified counts…</div><p class="muted foot">Approximate active browser count, not unique people or account activity. Only an anonymous random browser ID and first/last seen timestamps are stored. Hidden dashboard tabs do not send recurring heartbeats. No visitor identities, credentials or raw IDs are displayed.</p></section><section class="panel"><h2>Deployment & runtime</h2><p class="muted">Cloudflare Worker, static assets and D1 persistent storage. Trading remains paper-only. All dashboard viewing and audience counts require the owner login.</p><div class="links"><a href="/">Open dashboard</a><a href="/api/health">View collector health</a><a href="/auth/logout">Sign out</a></div></section></main><script>
+</style></head><body><main><header><div class="eyebrow">Owner console · restricted</div><h1>Dashboard administration</h1><p class="muted">Owner-only audience analytics and system controls.</p></header>${ownerAdmissionPanel}<section class="panel" aria-labelledby="audience"><div class="toolbar"><h2 id="audience" style="margin:0;flex:1">Live audience</h2><button id="refreshAudience" type="button">Refresh</button></div><div class="metrics"><div class="metric"><small>Active browsers · last 2 minutes</small><strong id="activeVisitors" class="live">—</strong></div><div class="metric"><small>New browsers today · UTC</small><strong id="todayVisitors">—</strong></div><div class="metric"><small>Recorded browsers · total</small><strong id="totalVisitors">—</strong></div></div><div id="audienceStatus" class="status muted" aria-live="polite">Loading verified counts…</div><p class="muted foot">Approximate active browser count, not unique people or account activity. Only an anonymous random browser ID and first/last seen timestamps are stored. Hidden dashboard tabs do not send recurring heartbeats. No visitor identities, credentials or raw IDs are displayed.</p></section><section class="panel"><h2>Deployment & runtime</h2><p class="muted">Cloudflare Worker, static assets and D1 persistent storage. Trading remains paper-only. Dashboard viewing requires either the owner login or the owner's explicit visitor approval. Audience counts and access controls are owner-only.</p><div class="links"><a href="/">Open dashboard</a><a href="/api/health">View collector health</a><a href="/auth/logout">Sign out</a></div></section></main><script>
 const el=id=>document.getElementById(id);let reading=false,hasCounts=false;const fmt=n=>Number.isFinite(n)?n.toLocaleString():"—";
 async function refreshAudience(){if(reading)return;reading=true;try{
 const response=await fetch("/api/visitors/stats",{cache:"no-store",credentials:"same-origin"}),d=await response.json();
@@ -561,13 +619,23 @@ el("activeVisitors").textContent=fmt(d.active);el("todayVisitors").textContent=f
 el("audienceStatus").className="status muted";el("audienceStatus").textContent="Active as of "+new Date(d.as_of).toLocaleTimeString()+" · totals as of "+new Date(d.totals_as_of||d.as_of).toLocaleTimeString()+".";
 }catch(e){el("audienceStatus").className="status warn";el("audienceStatus").textContent=(hasCounts?"Last verified counts retained; no fresh audience count. ":"Audience count unavailable. ")+e.message;}finally{reading=false;}}
 el("refreshAudience").addEventListener("click",refreshAudience);refreshAudience();setInterval(()=>{if(document.visibilityState!=="hidden")refreshAudience()},45000);document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="hidden")refreshAudience()});
+${ownerAdmissionScript}
 </script></body></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"same-origin"}});
   }
-  if(url.pathname==="/login")return loginPage(false);
+  if(url.pathname==="/login")return new Response(null,{status:303,headers:{Location:isOwner?"/admin":"/","Cache-Control":"no-store"}});
   if(url.pathname==="/api/visitors/heartbeat"&&request.method==="POST"){
     if(!env.DB)return json({ok:false,error:"Visitor database is not configured."},503);
     try{
-      const body=await request.json(),id=String(body?.visitor_id||"");
+      let id;
+      if(approvedVisitor){
+        if(!sameOriginPost(request))return json({ok:false,error:"Cross-origin request."},403);
+        const ticketHash=await digestVisitorTicket(session.ticket),result=await admissionCall(env,"/heartbeat",{ticketHash});
+        if(!result.data.ok)return endVisitorResponse();
+        if(result.data.skip)return json({ok:true});
+        id=stableVisitorId(ticketHash);
+      }else{
+        const body=await request.json();id=String(body?.visitor_id||"");
+      }
       if(!validVisitorId(id))return json({ok:false,error:"Invalid anonymous visitor ID."},400);
       const now=new Date().toISOString(),minUpdate=new Date(Date.now()-45000).toISOString();
       await env.DB.prepare("INSERT INTO site_visitors(visitor_id,first_seen,last_seen) VALUES(?,?,?) ON CONFLICT(visitor_id) DO UPDATE SET last_seen=excluded.last_seen WHERE site_visitors.last_seen<=?").bind(id.toLowerCase(),now,now,minUpdate).run();
@@ -575,7 +643,7 @@ el("refreshAudience").addEventListener("click",refreshAudience);refreshAudience(
     }catch(e){return json({ok:false,error:String(e.message||e)},400);}
   }
   if(url.pathname==="/api/visitors/stats"){
-    if(session.role!=="admin")return json({ok:false,error:"Administrator access required."},403);
+    if(!isOwner)return json({ok:false,error:"Administrator access required."},403);
     if(!env.DB)return json({ok:false,error:"Visitor database is not configured."},503);
     try{
       if(ownerStatsCache&&Date.now()-ownerStatsAt<45000)return json(ownerStatsCache);
@@ -654,6 +722,11 @@ el("refreshAudience").addEventListener("click",refreshAudience);refreshAudience(
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   const asset=await env.ASSETS.fetch(request);
   const headers=new Headers(asset.headers);headers.set("Cache-Control","private, no-store");headers.set("Vary","Cookie");
+  if(approvedVisitor&&headers.get("Content-Type")?.includes("text/html")){
+    const page=(await asset.text()).replace(/<head([^>]*)>/i,(_m,attrs)=>"<head"+attrs+">"+revokeRedirectScript);
+    headers.delete("Content-Length");
+    return new Response(page,{status:asset.status,headers});
+  }
   return new Response(asset.body,{status:asset.status,headers});
 },async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{
  const startedAt=new Date().toISOString(),runId="cron-"+crypto.randomUUID();
