@@ -500,3 +500,25 @@ test("owner volatility display preference persists, does not expose visitor cont
  ctx=vm.createContext({Date,Number,Math,$:k=>nodes[k],localStorage:{getItem(){throw Error("blocked")},setItem(){throw Error("blocked")}},chartServerNow:()=>now,snapshotDisplayStale:false});vm.runInContext(extract('let retainedOwnerVolatility=null;','function decisionPresentation('),ctx);
  ctx.renderOwnerVolatilityResearch(field,m,opts);ctx.toggleOwnerVolatilityDisplay();assert.equal(nodes.ownerVolatilityToggle["aria-checked"],"false");assert.match(nodes.ownerVolatilityState.textContent,/This session only/);
 });
+
+test("specific terminal reversal, feed and order-book blockers take precedence over generic early checks; strict neutral keeps separate midpoint",()=>{
+ const nodes=new Proxy({}, {get:(o,k)=>o[k]??={textContent:"",hidden:false}}),ctx=vm.createContext({Date,Number,Math,$:k=>nodes[k]});
+ vm.runInContext(extract('function directionalContextDisplay(','function compactForecastState('),ctx);
+ const entry={direction:"UP",paper_entry:{eligible:true,direction:"UP",ask:.62}},opts={fresh:true,remaining:400,now};
+ assert.equal(ctx.renderDecisionFields(entry,{bias:"UP"},opts).entryLabel,"ENTER NOW");
+ const reversal="Kalshi reversed from UP to DOWN on a completed minute; BTC movement and current quote agree. Opposite entries are invalidated. This is not an automatic BUY.";
+ const forecast={bias:"UP",live_bias:"DOWN",up_timeframes:3,down_timeframes:1,reason:"Full-window UP proxy remains separate."};
+ const early={eligible:false,reason:"Requires 5m/15m bullish alignment and volume."};
+ const flip={status:"CONFIRMED",confirmed_direction:"DOWN",reason:reversal};
+ const wait={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No live UP or DOWN entry setup is available."},metrics:{up_early:early},reasons:[reversal,"Provisional UP setup"],market_flip:flip};
+ const v=ctx.renderDecisionFields(wait,forecast,opts);assert.equal(v.entryLabel,"NO ENTRY");assert.equal(v.actionLabel,"WATCH DOWN");assert.match(v.entryHint,/Confirmed reversal invalidated/);assert.match(v.reason,/reversed from UP to DOWN/);assert.equal(v.forecastLabel,"UP");
+ for(const reason of ["Fewer than two independent BTC spot feeds are healthy; new entries are suppressed.","Kalshi order-book pressure strongly conflicts with UP.","Independent Coinbase/Kraken/Binance spot feeds diverge by more than 0.35%; signals are suppressed."]){
+  const w=ctx.renderDecisionFields({...wait,market_flip:null,reasons:["No setup passed directional and momentum checks.",reason]},forecast,opts);assert.equal(w.entryLabel,"NO ENTRY");assert.match(w.entryHint,new RegExp(reason.slice(0,20)));assert.doesNotMatch(w.entryHint,/Early UP/);
+ }
+ const quoteBlock=ctx.renderDecisionFields({...entry,paper_entry:{eligible:false,status:"BLOCKED",reason:"Kalshi spread is wider than the 12¢ paper-entry limit."}},forecast,opts);assert.match(quoteBlock.entryHint,/spread is wider/);
+ const inconsistent=ctx.renderDecisionFields({...entry,paper_entry:{eligible:true,direction:"DOWN",ask:.62}},forecast,opts);assert.equal(inconsistent.entryLabel,"NO ENTRY");assert.match(inconsistent.entryHint,/Entry data inconsistent/);
+ const mid=ctx.marketMidpointOutlook({valid:true,bid:.59,ask:.62,bidDepth:5,askDepth:5},{valid:true,bid:.38,ask:.41,bidDepth:5,askDepth:5});
+ const neutral={bias:"NEUTRAL",up_timeframes:2,down_timeframes:2,reason:"Mixed higher-timeframe evidence",directional_lean:{direction:"DOWN",basis:"UNCONFIRMED_CONTEXT_ONLY",reason:"Chart and quote support unconfirmed lean."}};
+ const n=ctx.renderDecisionFields(entry,neutral,{...opts,marketOutlook:mid});assert.equal(n.forecastLabel,"UNCLEAR");assert.equal(n.entryLabel,"ENTER NOW");assert.equal(n.marketOutlook.side,"UP");assert.match(n.forecastHint,/2\/4 UP, 2\/4 DOWN/);assert.match(nodes.marketOutlookLine.title,/not a calibrated probability/);
+ ctx.renderDecisionFields(entry,neutral,{...opts,fresh:false,marketOutlook:mid});assert.equal(nodes.marketOutlookLine.hidden,true);assert.equal(nodes.signalDirection.textContent,"NO ENTRY");assert.match(nodes.forecastHint.title,/stale/);
+});
