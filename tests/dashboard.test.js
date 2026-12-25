@@ -31,9 +31,9 @@ test("dashboard script parses and premium forecast-first layout with reduced pol
  assert.match(html,/const livePressureDirection=\["UP","DOWN"\]\.includes\(f\.live_bias\)\?f\.live_bias:null/);
  assert.ok(html.includes("\"LIVE PRESSURE \"+livePressureDirection+\" · WATCH · NO ENTRY\""));
  assert.match(html,/DOWN PRESSURE/);
- assert.ok(html.includes('"SETUP "+strategyDirection'));
+ assert.match(html,/const decisionEligible=presented\.eligible===true/);assert.match(html,/entryLabel:eligible\?"ENTER NOW":"NO ENTRY"/);
  assert.doesNotMatch(html,/PAPER BUY/);
- assert.match(html,/PAPER ENTRY ELIGIBLE/);
+ assert.match(html,/PAPER SETUP \/ QUOTE ELIGIBLE/);
  assert.match(html,/btOosAccuracy/);
  assert.match(html,/id="paperTrader"/);
  assert.match(html,/setInterval\(refresh,3000\)/);
