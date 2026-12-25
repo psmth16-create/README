@@ -36,13 +36,17 @@ function backtest15m(candles=[]){
   const prefix=clean.slice(Math.max(0,i-239),i+1),now=clean[i].time+60000,read=predictiveRead(prefix,now,now+900000),strictRead=analyzeMarket({candles:prefix,now,market:{ticker:"KXBTC15M-BACKTEST",close_time:new Date(now+900000).toISOString()}});
   const entry=clean[i].close,exit=clean[i+15].close,movePct=(exit/entry-1)*100;
   if(strictRead.direction==="DOWN"&&Math.abs(movePct)>=1e-9)strictDownTrades.push({direction:"DOWN",entry_time:new Date(clean[i].time).toISOString(),entry_price:entry,exit_price:exit,move_pct:Number(movePct.toFixed(5)),won:movePct<0});
-  if(!["UP","DOWN"].includes(read.bias))continue;
-  const won=read.bias==="UP"?movePct>0:movePct<0;
+  // Backtest the same decision engine used for live paper signals. The earlier
+  // implementation tested predictiveRead().bias instead, which is not the live
+  // entry rule and materially misrepresented strategy performance.
+  const liveDirection=strictRead.direction;
+  if(!["UP","DOWN"].includes(liveDirection))continue;
+  const won=liveDirection==="UP"?movePct>0:movePct<0;
   if(Math.abs(movePct)<1e-9)continue;
   const momentumMove=clean[i].close/clean[i-5].close-1;
   const baselineDirection=momentumMove>0?"UP":momentumMove<0?"DOWN":null;
   const baselineWon=baselineDirection?(baselineDirection==="UP"?movePct>0:movePct<0):null;
-  trades.push({direction:read.bias,entry_time:new Date(clean[i].time).toISOString(),entry_price:entry,exit_price:exit,move_pct:Number(movePct.toFixed(5)),won,baseline_direction:baselineDirection,baseline_won:baselineWon});
+  trades.push({direction:liveDirection,forecast_bias:read.bias,entry_time:new Date(clean[i].time).toISOString(),entry_price:entry,exit_price:exit,move_pct:Number(movePct.toFixed(5)),won,baseline_direction:baselineDirection,baseline_won:baselineWon});
  }
  const summarize=rows=>{const wins=rows.filter(t=>t.won).length,up=rows.filter(t=>t.direction==="UP"),down=rows.filter(t=>t.direction==="DOWN"),returns=rows.map(t=>t.direction==="UP"?t.move_pct:-t.move_pct),positive=returns.filter(v=>v>0).reduce((a,v)=>a+v,0),negative=Math.abs(returns.filter(v=>v<0).reduce((a,v)=>a+v,0));let equity=0,peak=0,maxDrawdown=0;for(const v of returns){equity+=v;peak=Math.max(peak,equity);maxDrawdown=Math.max(maxDrawdown,peak-equity);}return {sample_size:rows.length,wins,losses:rows.length-wins,accuracy:rows.length?wins/rows.length:null,up_calls:up.length,down_calls:down.length,up_accuracy:up.length?up.filter(t=>t.won).length/up.length:null,down_accuracy:down.length?down.filter(t=>t.won).length/down.length:null,average_signed_move_pct:returns.length?mean(returns):null,profit_factor:negative>0?positive/negative:null,max_drawdown_pct:maxDrawdown};};
  const split=Math.floor(trades.length*.7),inSample=trades.slice(0,split),outOfSample=trades.slice(split),all=summarize(trades);
