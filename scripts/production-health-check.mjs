@@ -1,6 +1,7 @@
 import {createHmac} from "node:crypto";
 import {classifyResearchHealth,safeHistoryIssue,classifyTapeHealth} from "./health-status.mjs";
 import {sanitizeWindowAudit} from "../src/paper-tape.js";
+import {sealModelAudit,PREFIX} from "./model-audit-envelope.mjs";
 const base = process.env.DASHBOARD_URL || "https://autumn-dawn-7169.psmth16.workers.dev";
 const timeoutMs = 45000;
 const monitorToken=process.env.CLOUDFLARE_API_TOKEN?createHmac("sha256",process.env.CLOUDFLARE_API_TOKEN).update("btc-dashboard-health-monitor-v1").digest("hex"):null;
@@ -44,6 +45,11 @@ try {
   // Repository workflow logs may be public; never publish the private audit.
   // A privately authenticated health consumer can read the validated digest.
   report.recent_model_audit_available=Boolean(recentModel&&recentModel.verified_at<=Date.now()&&Date.now()-recentModel.close_at<=3*86400000);
+
+  // Only ciphertext in public logs; no plaintext files, artifacts, errors or fallback.
+  if(report.recent_model_audit_available&&monitorToken&&process.env.GITHUB_ACTIONS==="true"){
+    try{const envelope=sealModelAudit(recentModel,{runId:process.env.GITHUB_RUN_ID});console.log(PREFIX+JSON.stringify(envelope));report.private_model_audit_envelope_available=true;}catch{report.private_model_audit_envelope_available=false;}
+  }
 
   const snapshot = await read("/api/snapshot");
   check("Snapshot response", !!snapshot.timestamp && !!snapshot.signal && !!snapshot.kalshi, "Snapshot structure returned");
