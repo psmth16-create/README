@@ -60,12 +60,15 @@ async function scenario(owner, viewport) {
       if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return route.abort();
       if(url.pathname==="/"){
         let body=fs.readFileSync(file,"utf8");
-        if(owner)body=body.replace("<head>",'<head><meta name="btc-owner-chart-reference" content="enabled">');
+        if(owner)body=body.replace("<head>",'<head><meta name="btc-owner-chart-reference" content="enabled">').replace('id="ownerAdminLink" hidden','id="ownerAdminLink"');
         return route.fulfill({contentType:"text/html",body});
       }
       return route.fulfill({path:file});
     });
     await page.goto(origin+"/",{waitUntil:"domcontentloaded"});
+    const lock=page.locator("#ownerAdminLink");
+    if(owner){assert.equal(await page.getByRole("link",{name:"Owner admin",exact:true}).count(),1);assert.equal(await lock.getAttribute("href"),"/admin");assert.equal(await lock.getAttribute("title"),"Owner admin");const box=await lock.boundingBox();assert.ok(box&&box.width>=40&&box.height>=40);await lock.focus();assert.equal(await lock.evaluate(el=>el.matches(":focus-visible")&&getComputedStyle(el).outlineStyle==="solid"),true);}
+    else{assert.equal(await page.getByRole("link",{name:"Owner admin",exact:true}).count(),0);assert.equal(await lock.isHidden(),true);}
     const expected=owner?"Now · reference":"Now · proxy";
     await page.waitForFunction(expected=>document.querySelector("#chartNowLabel").textContent===expected,expected);
     await page.waitForFunction(()=>!document.querySelector("#chartBuyUp").disabled);

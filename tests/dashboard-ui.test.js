@@ -415,3 +415,10 @@ test('market midpoint outlook only supplements neutral model on fresh coherent t
  ctx.renderDecisionFields(base,neutral,{fresh:false,marketOutlook:up});assert.equal(nodes.marketOutlookLine.hidden,true);assert.equal(nodes.marketOutlookLine.textContent,"");
  assert.match(html,/marketOutlookLine" hidden/);assert.match(html,/<span>Forecast Outlook<\/span><strong id="simpleDirection"/);
 });
+
+test("owner admin shortcut uses accessible local lock SVG, hidden default and a 40-pixel hit target",()=>{
+ assert.match(html,/<a id="ownerAdminLink" hidden class="button admin-link" href="\/admin" aria-label="Owner admin" title="Owner admin"><svg aria-hidden="true" focusable="false"/);
+ assert.match(html,/#ownerAdminLink\{[^}]*width:40px!important;[^}]*height:40px!important/);
+ assert.match(html,/#ownerAdminLink\[hidden\]\{display:none!important\}/);
+ assert.match(html,/#ownerAdminLink:focus-visible\{outline:2px solid/);
+});
