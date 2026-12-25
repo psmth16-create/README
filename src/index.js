@@ -1,5 +1,5 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
-import { VisitorAdmissions, visitorTicket, digestVisitorTicket, stableVisitorId, visitorPasswordIsValid, visitorClientKey, admissionCall, visitorStatus, sameOriginPost, boundedForm, visitorAllowed, accessLogin, waitingPage, logoutPage, revokeRedirectScript, ownerAdmissionPanel, ownerAdmissionScript } from "./visitor-admission.js";
+import { VisitorAdmissions, visitorTicket, digestVisitorTicket, stableVisitorId, visitorPasswordIsValid, visitorClientKey, admissionCall, visitorStatus, sameOriginPost, boundedForm, visitorAllowed, accessLogin, visitorLogin, waitingPage, logoutPage, revokeRedirectScript, ownerAdmissionPanel, ownerAdmissionScript } from "./visitor-admission.js";
 import { PaperDecisionTape, collectPaperTape, readPaperTape } from "./paper-tape.js";
 export { VisitorAdmissions, PaperDecisionTape };
 import { detectMarketFlip, applyMarketFlipProtection } from "./market-flip.js";
@@ -557,7 +557,7 @@ export default {async fetch(request,env,ctx){
     if(!visitorPasswordIsValid(password))return accessLogin(false,"Incorrect visitor password.",403);
     const ticket=visitorTicket(),label=String(form.get("label")||"").slice(0,48);
     const result=await admissionCall(env,"/request",{ticketHash:await digestVisitorTicket(ticket),clientKey:await visitorClientKey(request,env.AUTH_SECRET),password,label});
-    if(!result.data.ok)return accessLogin(false,result.data.error||"Visitor requests unavailable.",result.status);
+    if(!result.data.ok)return await visitorLogin(env,result.data.error||"Visitor requests unavailable.",result.status);
     const token=await signSession({role:"visitor",ticket,exp:Date.now()+24*60*60*1000},env.AUTH_SECRET);
     return authRedirect("/",token,24*60*60);
   }
@@ -604,12 +604,12 @@ export default {async fetch(request,env,ctx){
       else if(url.pathname==="/login"||url.pathname==="/"){
         if(state==="pending")return waitingPage();
         if(state==="approved"&&url.pathname==="/login")return new Response(null,{status:303,headers:{Location:"/","Cache-Control":"no-store"}});
-        return accessLogin(false,"Visitor access ended. Request entry again if the owner allows it.");
+        return await visitorLogin(env,"Visitor access ended. Request entry again if the owner allows it.");
       }else if(url.pathname.startsWith("/api/"))return state==="approved"?json({ok:false,error:"Owner-only route."},403):endVisitorResponse();
       else return accessLogin(false,"Visitor access is not approved.");
     }else{
       if(url.pathname.startsWith("/api/"))return json({ok:false,error:"Owner login required."},401);
-      return accessLogin(url.pathname==="/admin");
+      return url.pathname==="/admin"?accessLogin(true):await visitorLogin(env);
     }
   }
   if(url.pathname==="/admin"){
@@ -694,7 +694,8 @@ ${ownerAdmissionScript}
         database_usage={snapshot_at:usage?.snapshot_at||null,tables,total_rows:Number(usage?.total_rows||0),storage_bytes:null,quota_usage:"Row counts are sampled daily. Exact D1 storage and daily read/write quota consumption are Cloudflare account metrics, not exposed by D1 SQL."};
       }else database_error="Tracking-health schema migration is pending; core paper tracking remains available.";
     }catch(e){database_error=String(e.message||e);database=false;}
-    healthCache={ok:true,system_status:database&&tracking?.status==="HEALTHY"?"HEALTHY":"DEGRADED",service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database,tracking_schema_ready,database_error,tracking,database_usage,latest_run:latestRun};
+    const admissions=await admissionCall(env,"/availability");
+    healthCache={ok:true,visitor_admission_available:admissions.data.ok===true,system_status:database&&tracking?.status==="HEALTHY"?"HEALTHY":"DEGRADED",service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database,tracking_schema_ready,database_error,tracking,database_usage,latest_run:latestRun};
     healthCacheAt=Date.now();
     return json(healthCache);
   }
