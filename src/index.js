@@ -194,6 +194,7 @@ async function snapshot(includeHistory=false){
     const flip=detectMarketFlip({market:out.kalshi.market,candles,quoteCandles,now:evaluatedAt,healthySpotFeeds});
     out.signal=applyMarketFlipProtection(out.signal,flip);
     out.signal.research_candidate=await (researchPromise||Promise.resolve({model:US_RESEARCH_ID,source:US_RESEARCH_SOURCE,exploratory:true,status:"UNAVAILABLE",mode:"SHADOW_ONLY",direction:"WAIT",eligible:false,reason:"Verified live contract unavailable."}));
+    if(out.kalshi.market?.close_time&&Date.now()>=Date.parse(out.kalshi.market.close_time))out.signal.research_candidate={model:US_RESEARCH_ID,source:US_RESEARCH_SOURCE,exploratory:true,status:"EXPIRED",mode:"SHADOW_ONLY",direction:"WAIT",eligible:false,available:false,reason:"Research decision window expired."};
   }
   // Paper entries must follow the actual strategy decision, never a watch-only forecast bias.
   const liveEntryDirection=paperDirectionFromStrategy(out.signal);
