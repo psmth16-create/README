@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeMarket } from "../src/strategy.js";
+import { analyzeMarket, backtest15m } from "../src/strategy.js";
 
 test("insufficient candle history returns WAIT and cannot execute",()=>{
   const result=analyzeMarket({candles:[]});
@@ -62,7 +62,6 @@ test("early forecast is independent from strict breakout confirmation",()=>{
  assert.ok("score" in result.forecast);
 });
 test("15-minute proxy backtest reports explicit sample and limitations",()=>{
- const {backtest15m}=await import("../src/strategy.js");
  const candles=[],start=Date.now()-1000*60000;
  for(let i=0;i<1000;i++){const close=65000+i*.8+Math.sin(i/4)*2;candles.push({time:start+i*60000,open:close-.2,high:close+.8,low:close-.8,close,volume:25+(i%6)});}
  const result=backtest15m(candles);
