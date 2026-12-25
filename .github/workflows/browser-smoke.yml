@@ -1,0 +1,51 @@
+name: Offline dashboard browser watchdog
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "public/**"
+      - "src/**"
+      - "scripts/browser-smoke.cjs"
+      - "tests/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/browser-smoke.yml"
+  push:
+    branches: [main]
+    paths:
+      - "public/**"
+      - "src/**"
+      - "scripts/browser-smoke.cjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/browser-smoke.yml"
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: offline-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install exact test runtime
+        run: npm ci --ignore-scripts
+      - name: Install pinned Playwright Chromium
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Test rendered owner and approved visitor with isolated synthetic snapshots
+        run: npm run test:browser

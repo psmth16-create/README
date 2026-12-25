@@ -4,6 +4,10 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "backtest:early": "node scripts/early-entry-backtest.mjs"
+    "backtest:early": "node scripts/early-entry-backtest.mjs",
+    "test:browser": "node scripts/browser-smoke.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
   }
 }

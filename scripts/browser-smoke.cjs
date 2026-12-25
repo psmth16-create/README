@@ -1,0 +1,136 @@
+// Deterministic, offline browser-render watchdog. NEVER reaches real providers or private data.
+const { chromium } = require("playwright");
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const root = path.resolve(__dirname, "../public");
+const origin = "http://fixture.test";
+
+function fixtureMarket(now) {
+  return { ticker:"KXBTC15M-FIXTURE-01", open_time:new Date(now-60_000).toISOString(),
+    close_time:new Date(now+700_000).toISOString(), floor_strike:90_000, title:"Synthetic test contract",
+    yes_bid_dollars:.59,yes_ask_dollars:.62,no_bid_dollars:.38,no_ask_dollars:.41 };
+}
+const book = {yes_bids_top:[[.59,100]],yes_asks_top:[[.62,100]],no_bids_top:[[.38,100]],no_asks_top:[[.41,100]]};
+function coreSnapshot(market) {
+  const now=Date.now();
+  return {timestamp:new Date(now).toISOString(),request_received_ms:now,server_time_ms:now,snapshot_age_ms:0,snapshot_stale:false,
+    kalshi:{ok:true,market,orderbook:book},coinbase:{ok:true,price:90123,observed_at:new Date(now).toISOString()},
+    kraken:{ok:true,price:90120,observed_at:new Date(now).toISOString()},binance:{ok:true,price:90121,observed_at:new Date(now).toISOString()},
+    candles:{ok:true,series:Array.from({length:40},(_,i)=>({time:now-(41-i)*60_000,open:90100+i,high:90105+i,low:90095+i,close:90101+i,volume:2})),source:"Synthetic offline fixture"},
+    signal:{direction:"UP",paper_entry:{eligible:true,direction:"UP",ask:.62},forecast:{bias:"UP",reason:"Synthetic aligned test setup"},metrics:{}}};
+}
+async function launch() {
+  // CI uses the exact browser installed by pinned Playwright. A local executable override
+  // permits equivalent smoke on a constrained developer computer, not used in CI.
+  const executablePath=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
+  return chromium.launch({headless:true,timeout:20_000,...(executablePath?{executablePath,args:["--no-sandbox","--disable-dev-shm-usage","--single-process","--no-zygote"]}:{})});
+}
+async function scenario(owner, viewport) {
+  const browser=await launch();
+  try{
+    const context=await browser.newContext({viewport,serviceWorkers:"block"});
+    const page=await context.newPage();page.setDefaultTimeout(15_000);
+    const market=fixtureMarket(Date.now());
+    let coreMode="good",coreReads=0,refReads=0;
+    const pageErrors=[],coreQueries=[],outboundProviders=[];
+    page.on("pageerror",error=>pageErrors.push(String(error.message||error)));
+    await context.route("**/*",async route=>{
+      const url=new URL(route.request().url());
+      if(url.origin!==origin){
+        // Block every nonfixture request, including external fonts. Any market endpoint attempt is a regression.
+        if(!["fonts.googleapis.com","fonts.gstatic.com"].includes(url.hostname))outboundProviders.push(url.hostname);
+        return route.abort();
+      }
+      if(url.pathname==="/api/snapshot"){
+        coreReads++;coreQueries.push(url.search);
+        if(coreMode==="processed-delay"){const d=coreSnapshot(market),started=d.request_received_ms;await new Promise(resolve=>setTimeout(resolve,5200));d.server_time_ms=Date.now();d.snapshot_age_ms=d.server_time_ms-started;return route.fulfill({json:d});}
+        if(coreMode==="stall"){await new Promise(resolve=>setTimeout(resolve,6500));return route.fulfill({status:502,body:"{}"}).catch(()=>{});}
+        if(coreMode==="explicit-stale"){const d=coreSnapshot(market);d.snapshot_stale=true;d.kalshi.ok=false;d.kalshi.orderbook=null;return route.fulfill({json:d});}
+        return route.fulfill({json:coreSnapshot(market)});
+      }
+      if(url.pathname==="/api/chart-reference"){
+        refReads++;if(!owner)return route.fulfill({status:403,json:{ok:false}});
+        const now=Date.now();
+        return route.fulfill({json:{ok:true,request_received_ms:now,server_time_ms:now,kalshi_reference:{ok:true,kind:"KALSHI_PERPS_REFERENCE",symbol:"BRTI",price:90124+refReads,time_ms:now,resolution_usd:1}}});
+      }
+      if(url.pathname.startsWith("/api/"))return route.fulfill({json:{ok:false}});
+      const file=path.resolve(root,url.pathname==="/"? "index.html":url.pathname.slice(1));
+      if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return route.abort();
+      if(url.pathname==="/"){
+        let body=fs.readFileSync(file,"utf8");
+        if(owner)body=body.replace("<head>",'<head><meta name="btc-owner-chart-reference" content="enabled">');
+        return route.fulfill({contentType:"text/html",body});
+      }
+      return route.fulfill({path:file});
+    });
+    await page.goto(origin+"/",{waitUntil:"domcontentloaded"});
+    const expected=owner?"Now · reference":"Now · proxy";
+    await page.waitForFunction(expected=>document.querySelector("#chartNowLabel").textContent===expected,expected);
+    await page.waitForFunction(()=>!document.querySelector("#chartBuyUp").disabled);
+    // The historic renderer exception was caught by refresh(), so pageerror alone would miss it.
+    assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
+    assert.match(await page.locator("#entryHint").textContent(),/UP · paper at 62¢/);
+    assert.equal(await page.locator("#simpleDirection").textContent(),"UP");
+    assert.equal(await page.locator("#feederrors").textContent(),"All requested feeds responded.");
+    assert.ok(await page.locator("#priceChart").evaluate(node=>node.innerHTML.includes("pricePlotClip")));
+    const dimensions=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,viewport:innerWidth}));
+    assert.ok(dimensions.scroll<=dimensions.viewport+2,"horizontal overflow");
+    await page.click("#chartBuyUp");
+    await page.waitForFunction(()=>!document.querySelector("#manualOpenTrade").disabled);
+    if(owner){
+      // A 5.2-second coherent server computation must not be charged as transport again.
+      coreMode="processed-delay";await page.evaluate(()=>{refresh();});
+      await page.waitForFunction(()=>!document.querySelector("#refresh").disabled,{}, {timeout:12000});
+      assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
+    assert.match(await page.locator("#entryHint").textContent(),/UP · paper at 62¢/);
+    assert.equal(await page.locator("#simpleDirection").textContent(),"UP");
+      assert.equal(await page.locator("#manualOpenTrade").isDisabled(),false);
+      assert.match(await page.locator("#updated").textContent(),/verified age [56]\\d{3}ms/);
+      coreMode="good";
+      // Exercise actual paper fill and sell button, with synthetic quotes only.
+      await page.click("#manualOpenTrade");
+      await page.waitForFunction(()=>!document.querySelector("#manualFocusSell").disabled);
+      const before=await page.locator("#chartSpotTick").textContent(),beforeRef=refReads;
+      coreMode="stall";await page.evaluate(()=>{refresh();});
+      await page.waitForTimeout(3800);
+      assert.notEqual(await page.locator("#chartSpotTick").textContent(),before);
+      assert.ok(refReads>beforeRef,"reference polling blocked by core stall");
+      await page.waitForFunction(()=>document.querySelector("#simpleAction").textContent==="WAIT");
+      assert.equal(await page.locator("#manualOpenTrade").isDisabled(),true);
+      assert.equal(await page.locator("#manualFocusSell").isDisabled(),true);
+      assert.equal(await page.locator("#chartBuyUp").isDisabled(),true);
+      assert.equal(await page.locator("#chartNowLabel").textContent(),"Now · reference");
+      assert.match(await page.locator("#chartSpotSource").textContent(),/contract last verified/);
+      assert.equal(await page.locator("#liveSpotChart").evaluate(node=>node.style.opacity),"1");
+      const stalePrice=await page.locator("#chartSpotTick").textContent();
+      await page.waitForTimeout(3500);assert.notEqual(await page.locator("#chartSpotTick").textContent(),stalePrice);
+      coreMode="good";
+      await page.waitForFunction(()=>!document.querySelector("#chartBuyUp").disabled,{}, {timeout:20_000});
+      assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
+    assert.match(await page.locator("#entryHint").textContent(),/UP · paper at 62¢/);
+    assert.equal(await page.locator("#simpleDirection").textContent(),"UP");
+      assert.equal(await page.locator("#manualFocusSell").isDisabled(),false);
+      assert.equal(await page.locator("#chartNowLabel").textContent(),"Now · reference");
+      await page.click("#manualFocusSell");
+      await page.waitForFunction(()=>document.querySelector("#manualOpenTrade").disabled===false||document.querySelector("#manualNewTrade").hidden===false);
+    }else{
+      // An approved visitor is never sent to the owner-only price endpoint.
+      await page.waitForTimeout(3300);assert.equal(refReads,0);
+      coreMode="explicit-stale";await page.evaluate(()=>{refresh();});
+      await page.waitForFunction(()=>document.querySelector("#simpleAction").textContent==="WAIT");
+      assert.equal(await page.locator("#chartBuyUp").isDisabled(),true);
+      assert.equal(await page.locator("#manualOpenTrade").isDisabled(),true);
+      assert.equal(await page.locator("#chartNowLabel").textContent(),"Last · proxy");
+      assert.equal(refReads,0);
+    }
+    assert.ok(coreQueries.every(q=>q===""),"core API must not fetch index");
+    assert.deepEqual(pageErrors,[],"uncaught browser errors");
+    assert.deepEqual(outboundProviders,[],"external provider access attempted");
+    console.log(JSON.stringify({fixture:owner?"owner desktop":"approved visitor mobile",status:"PASS",coreReads,refReads,zeroPageErrors:true,zeroProviderRequests:true}));
+  }finally{await browser.close();}
+}
+(async()=>{
+  await scenario(true,{width:1366,height:768});
+  await scenario(false,{width:390,height:844});
+})().catch(error=>{console.error("OFFLINE BROWSER SMOKE FAILED:",error.message);process.exitCode=1;});

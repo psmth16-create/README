@@ -294,7 +294,7 @@ test('intermittent HTTP and explicit stale snapshots preserve last verified char
  const nodes=new Proxy({}, {get:(o,k)=>o[k]??=({textContent:"",style:{},setAttribute(){},getBoundingClientRect(){return{width:700};}})});
  const fixtureMarket={...market,floor_strike:90000};
  const ctx=vm.createContext({Date,Math,Number,Map,JSON,money:String,chartDollarLabel:String,$:k=>nodes[k],window:{},liveSpotState:null,liveSpotMarket:null,latestChartReference:null,latestCoreChart:null,latestDisplayedTick:null,chartSourceHistories:new Map(),serverClockSample:null,snapshotDisplayStale:false,chartDisplayStale:false,manualMarket:null,manualOrderBook:null,manualQuoteAt:null,closeMs:null,openMs:null,localStorage:{setItem(){throw Error("Private source must never persist");}},renderManualSimulator(){nodes.manualOpenTrade.disabled=true;nodes.chartBuyUp.disabled=true;},renderResearchCandidate(){},tick(){nodes.countdown.textContent="11:00";}});
- vm.runInContext(extract('function compactForecastState(','function renderSimpleOverview(')+extract('function chartMonotonicNow(','function lightweightFeedDescription('),ctx);
+ vm.runInContext(extract('function decisionPresentation(','function renderSimpleOverview(')+extract('function chartMonotonicNow(','function lightweightFeedDescription('),ctx);
  const fresh={timestamp:new Date(now).toISOString(),kalshi:{ok:true,market:fixtureMarket},kalshi_reference:{ok:true,kind:'KALSHI_PERPS_REFERENCE',symbol:'BRTI',price:90123,time_ms:now,resolution_usd:1}};
  assert.equal(ctx.snapshotFresh(fresh,now),true);
  assert.equal(ctx.snapshotFresh({...fresh,snapshot_stale:true},now),false);
@@ -376,4 +376,25 @@ test('history candle renderer never reads live spot opacity variables',()=>{
  assert.doesNotThrow(()=>ctx.drawCandles(candles,{floor_strike:90100},{}));
  assert.equal(ctx.chartFrame.data.length,2);assert.match(nodes.priceChart.innerHTML,/pricePlotClip/);assert.match(nodes.chartLastPrice.textContent,/90,105/);
 
+});
+
+test('decision fields separate proxy settlement lean, live pressure and paper-only eligible entry; cutoff and stale cannot signal entry',()=>{
+ const nodes=new Proxy({}, {get:(o,k)=>o[k]??={textContent:"",hidden:false}});
+ const ctx=vm.createContext({Date,Number,Math,$:k=>nodes[k]});
+ vm.runInContext(extract('function directionalContextDisplay(','function compactForecastState('),ctx);
+ const eligible={direction:"UP",paper_entry:{eligible:true,direction:"UP",ask:.62,reason:"Valid quote; profitability unestablished"},settlement_forecast:{source:"UNVERIFIED",direction:"UNAVAILABLE",probability:null}};
+ const f={bias:"UP",strength:"MODERATE",live_bias:"DOWN",live_pressure:"Live selling pressure",next_check_at:new Date(now+60000).toISOString()};
+ const v=ctx.renderDecisionFields(eligible,f,{fresh:true,remaining:400,now});
+ assert.equal(v.forecastLabel,"UP");assert.match(v.forecastHint,/Spot proxy/);assert.equal(v.pressureLabel,"DOWN PRESSURE");assert.equal(v.entryLabel,"ENTER NOW");assert.match(v.entryHint,/UP · paper at 62¢/);
+ assert.equal(ctx.decisionPresentation(eligible,f,{fresh:true,remaining:60,now}).entryLabel,"NO ENTRY");
+ assert.equal(ctx.decisionPresentation(eligible,f,{fresh:true,remaining:60,now}).nextCheck,"Next contract");
+ assert.equal(ctx.decisionPresentation(eligible,f,{fresh:false,remaining:400,now}).entryLabel,"NO ENTRY");
+ assert.equal(ctx.decisionPresentation({...eligible,direction:"WAIT"},f,{remaining:400,now}).entryLabel,"NO ENTRY");
+ assert.equal(ctx.decisionPresentation({...eligible,paper_entry:{eligible:true,direction:"DOWN",ask:.62}},f,{remaining:400,now}).entryLabel,"NO ENTRY");
+ const wait={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No live entry setup."},reasons:["No setup passed directional and momentum checks."],metrics:{down_shadow:{eligible:false,checks:{macd_histogram:false,volume_ratio:false,trend:true}}}};
+ const w=ctx.decisionPresentation(wait,{bias:"DOWN",strength:"LOW",next_check_at:new Date(now+60000).toISOString()},{remaining:200,now});
+ assert.equal(w.entryLabel,"NO ENTRY");assert.match(w.entryHint,/Strict DOWN: macd histogram, volume ratio/);assert.match(w.nextCheck,/Recheck.*CT/);
+ const neutral=ctx.decisionPresentation(wait,{bias:"NEUTRAL",reason:"Mixed evidence"},{remaining:200,now});assert.equal(neutral.forecastLabel,"UNCLEAR");assert.equal(neutral.pressureLabel,"MIXED");
+ assert.equal(ctx.decisionPresentation({...eligible,settlement_forecast:{direction:"UP",source:"VERIFIED",probability:.81}},f,{remaining:400,now}).forecastHint,"Official forecast · uncalibrated");
+ assert.match(html,/Paper trade entry/);assert.match(script,/recordLocalDecision\(manualMarket,s,\$\("signalDirection"\)\.textContent==="ENTER NOW"/);
 });
