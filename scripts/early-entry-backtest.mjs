@@ -43,32 +43,40 @@ for (let i = 0; i + 15 < candles.length; ) {
   const atrProxy = Math.max(...candles.slice(Math.max(0, i - 14), i).map(c => c.high - c.low));
   const deadband = Math.max(0.02, startPrice > 0 ? atrProxy / startPrice * 100 * 0.15 : 0.02);
   const outcome = classify(pct, deadband);
-  const at13 = evaluateAt(i, 13);
-  const at12 = evaluateAt(i, 12);
-  const momentum = (candles[i + 12].close / candles[i + 7].close - 1) * 100;
-  const momentumDirection = Math.abs(momentum) < 0.005 ? "WAIT" : momentum > 0 ? "UP" : "DOWN";
+  // The contract countdown starts at 15:00. Elapsed 2m = 13m remaining;
+  // elapsed 3m = 12m remaining. Only completed candles are included.
+  const at13 = evaluateAt(i, 2);
+  const at12 = evaluateAt(i, 3);
+  const momentum13 = (candles[i + 1].close / candles[i - 4].close - 1) * 100;
+  const momentum12 = (candles[i + 2].close / candles[i - 3].close - 1) * 100;
+  const momentum13Direction = Math.abs(momentum13) < 0.005 ? "WAIT" : momentum13 > 0 ? "UP" : "DOWN";
+  const momentum12Direction = Math.abs(momentum12) < 0.005 ? "WAIT" : momentum12 > 0 ? "UP" : "DOWN";
   const hybrid = at13.forecast?.bias === "UP" || at13.forecast?.bias === "DOWN"
     ? at13.forecast.bias
     : at13.forecast?.short_term_bias === "UP" || at13.forecast?.short_term_bias === "DOWN"
-      ? at13.forecast.short_term_bias : momentumDirection;
+      ? at13.forecast.short_term_bias : momentum13Direction;
   results.push({
     time: new Date(start).toISOString(), outcome, move_pct: Number(pct.toFixed(5)),
     at13: at13.direction, forecast13: at13.forecast?.bias || "NEUTRAL", short13: at13.forecast?.short_term_bias || "NEUTRAL",
-    hybrid13: hybrid, forced13: hybrid === "WAIT" ? (at13.forecast?.score >= 0 ? "UP" : "DOWN") : hybrid, momentum13: momentumDirection, at12: at12.direction,
+    hybrid13: hybrid, forced13: hybrid === "WAIT" ? (at13.forecast?.score >= 0 ? "UP" : "DOWN") : hybrid, momentum13: momentum13Direction, at12: at12.direction,
     forecast12: at12.forecast?.bias || "NEUTRAL", short12: at12.forecast?.short_term_bias || "NEUTRAL",
     hybrid12: at12.forecast?.bias === "UP" || at12.forecast?.bias === "DOWN" ? at12.forecast.bias :
       at12.forecast?.short_term_bias === "UP" || at12.forecast?.short_term_bias === "DOWN" ? at12.forecast.short_term_bias :
-      ((candles[i + 11].close / candles[i + 6].close - 1) * 100 >= 0 ? "UP" : "DOWN"),
+      momentum12Direction,
+    forced12: at12.forecast?.bias === "UP" || at12.forecast?.bias === "DOWN" ? at12.forecast.bias :
+      at12.forecast?.short_term_bias === "UP" || at12.forecast?.short_term_bias === "DOWN" ? at12.forecast.short_term_bias :
+      (at12.forecast?.score >= 0 ? "UP" : "DOWN"),
+    momentum12: momentum12Direction,
   });
   i += 15;
 }
 const split = Math.floor(results.length * 0.7);
 const train = results.slice(0, split), holdout = results.slice(split);
-const candidates = ["at13","forecast13","short13","hybrid13","forced13","momentum13","at12","forecast12","short12","hybrid12"];
+const candidates = ["at13","forecast13","short13","hybrid13","forced13","momentum13","at12","forecast12","short12","hybrid12","forced12","momentum12"];
 const report = {
   source: fixture.source, retrieved_at: fixture.retrieved_at, range_start: fixture.range_start,
   range_end: fixture.range_end, candle_count: candles.length, total_windows: results.length,
-  split: { training_windows: train.length, untouched_holdout_windows: holdout.length, method: "chronological 70/30; no random shuffle" },
+  split: { training_windows: train.length, untouched_holdout_windows: holdout.length, method: "chronological 70/30; no random shuffle; decision points are 13m remaining (2m elapsed) and 12m remaining (3m elapsed)" },
   outcomes: { UP: results.filter(r=>r.outcome==="UP").length, DOWN: results.filter(r=>r.outcome==="DOWN").length, FLAT: results.filter(r=>r.outcome==="FLAT").length },
   candidates: Object.fromEntries(candidates.map(key => [key, {
     all: stats(results,key), training: stats(train,key), untouched_holdout: stats(holdout,key)
