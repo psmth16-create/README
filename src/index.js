@@ -15,7 +15,7 @@ function firstKrakenResult(result){return result?.result?Object.entries(result.r
 function bestBid(levels){if(!Array.isArray(levels)||!levels.length)return null;return Number(levels.reduce((a,b)=>Number(b[0])>Number(a[0])?b:a,levels[0])[0]);}
 function topSize(levels){if(!Array.isArray(levels)||!levels.length)return null;return Number(levels.reduce((a,b)=>Number(b[0])>Number(a[0])?b:a,levels[0])[1]);}
 function depthSize(levels,n=5){if(!Array.isArray(levels))return 0;return levels.slice().sort((a,b)=>Number(b[0])-Number(a[0])).slice(0,n).reduce((sum,row)=>sum+Number(row[1]||0),0);}
-async function snapshot(){
+async function snapshot(includeHistory=false){
   const results=await Promise.allSettled([
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
     getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot"),
@@ -76,7 +76,7 @@ async function snapshot(){
     }
   }
   if(!out.kraken.ok&&candles.length&&String(out.candles.source||"").startsWith("Kraken")){out.kraken.ok=true;out.kraken.price=candles[candles.length-1].close;out.kraken.source="Kraken latest completed 1-minute candle (ticker fallback)";out.kraken.error=null;}
-  out.candles.series=candles.slice(-1000);
+  out.candles.series=candles.slice(includeHistory?-1000:-180);
   out.signal=analyzeMarket({candles,market:out.kalshi.market,orderbook:out.kalshi.orderbook,spotFeeds:{coinbase:out.coinbase,kraken:out.kraken},now:Date.now()});
   return out;
 }
@@ -121,7 +121,7 @@ export default {async fetch(request,env,ctx){
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:CORS});
   if(url.pathname==="/api/health")return json({ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database:!!env.DB});
   if(url.pathname==="/api/performance"){try{return json(await performance(env));}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
-  if(url.pathname==="/api/backtest"){try{const d=await snapshot();return json({ok:true,backtest:backtest15m(d.candles?.series||[]),candle_source:d.candles?.source||null,candle_count:d.candles?.count||0});}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
+  if(url.pathname==="/api/backtest"){try{const d=await snapshot(true);return json({ok:true,backtest:backtest15m(d.candles?.series||[]),candle_source:d.candles?.source||null,candle_count:d.candles?.count||0});}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
   if(url.pathname==="/api/market-result"){
     const ticker=url.searchParams.get("ticker")||"";
     if(!/^KXBTC15M-[A-Z0-9-]+$/i.test(ticker))return json({ok:false,error:"Invalid BTC 15-minute market ticker."},400);
