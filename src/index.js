@@ -2,7 +2,7 @@ import { analyzeMarket, backtest15m } from "./strategy.js";
 import { evaluatePaperEntry } from "./trade-decision.js";
 
 const BASE="https://external-api.kalshi.com/trade-api/v2";
-const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
+const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...CORS,"Content-Type":"application/json"}});
 async function getJson(url,init={}){
   const r=await fetch(url,{...init,signal:init.signal||AbortSignal.timeout(8000),headers:{"Accept":"application/json",...(init.headers||{})}});
@@ -147,6 +147,29 @@ async function performance(env){
 export default {async fetch(request,env,ctx){
   const url=new URL(request.url);
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:CORS});
+  if(url.pathname==="/api/visitors/heartbeat"&&request.method==="POST"){
+    if(!env.DB)return json({ok:false,error:"Visitor database is not configured."},503);
+    try{
+      const body=await request.json(),id=String(body?.visitor_id||"");
+      if(!/^[a-f0-9-]{36}$/i.test(id))return json({ok:false,error:"Invalid anonymous visitor ID."},400);
+      const now=new Date().toISOString();
+      await env.DB.prepare("INSERT INTO site_visitors(visitor_id,first_seen,last_seen) VALUES(?,?,?) ON CONFLICT(visitor_id) DO UPDATE SET last_seen=excluded.last_seen").bind(id,now,now).run();
+      return json({ok:true});
+    }catch(e){return json({ok:false,error:String(e.message||e)},400);}
+  }
+  if(url.pathname==="/api/visitors/stats"){
+    if(!env.DB)return json({ok:false,error:"Visitor database is not configured."},503);
+    try{
+      const now=new Date(),activeSince=new Date(now.getTime()-90000).toISOString();
+      const dayStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate())).toISOString();
+      const [active,total,today]=await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) AS n FROM site_visitors WHERE last_seen>=?").bind(activeSince).first(),
+        env.DB.prepare("SELECT COUNT(*) AS n FROM site_visitors").first(),
+        env.DB.prepare("SELECT COUNT(*) AS n FROM site_visitors WHERE first_seen>=?").bind(dayStart).first()
+      ]);
+      return json({ok:true,active:Number(active?.n||0),total:Number(total?.n||0),today:Number(today?.n||0),as_of:now.toISOString()});
+    }catch(e){return json({ok:false,error:String(e.message||e)},502);}
+  }
   if(url.pathname==="/api/health")return json({ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database:!!env.DB});
   if(url.pathname==="/api/performance"){try{return json(await performance(env));}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
   if(url.pathname==="/api/backtest"){try{const d=await snapshot(true);await persistObservation(env,d);let candles=d.candles?.series||[];if(env.DB){const rows=await env.DB.prepare("SELECT time,open,high,low,close,volume FROM market_candles ORDER BY time DESC LIMIT 10000").all();if((rows.results||[]).length>candles.length)candles=(rows.results||[]).reverse();}return json({ok:true,backtest:backtest15m(candles),candle_source:d.candles?.source||null,candle_count:candles.length,history_source:env.DB?"persistent minute-candle history":"live exchange history"});}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
