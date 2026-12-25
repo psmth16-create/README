@@ -54,7 +54,7 @@ test("stale candles suppress directional output",()=>{
   assert.match(result.reasons[0],/stale/i);
 });
 test("malformed OHLC candles are excluded from analysis",()=>{
-  const now=Date.now(),start=Math.floor((now-500*60000)/60000)*60000,candles=[];
+  const now=Math.ceil(Date.now()/900000)*900000,start=Math.floor((now-500*60000)/60000)*60000,candles=[];
   for(let i=0;i<500;i++){const close=65000+i*.1;candles.push({time:start+i*60000,open:close,high:close+1,low:close-1,close,volume:20});}
   candles[499]={...candles[499],low:candles[499].high+10};
   const result=analyzeMarket({candles,now});
