@@ -24,6 +24,12 @@ test("500 candles provide completed 1m/5m/15m analysis and paper-only output",()
   assert.equal(result.trade_ev,null);
   assert.equal(result.contract_value_status,"UNVALIDATED_NO_CALIBRATED_PROBABILITY_OR_VERIFIED_FEE_MODEL");
   assert.ok(result.scalp);
+  assert.ok("target" in result.scalp);
+  assert.ok("quality_score" in result.scalp);
+  assert.ok("contract_entry_ask" in result.scalp);
+  assert.ok(["L?","S?","LONG","SHORT","REV L","REV S","WAIT"].includes(result.bucko_signal));
+  assert.equal(result.settlement_forecast.direction,"UNAVAILABLE");
+  assert.equal(result.maximum_contract_entry,null);
 });
 
 test("analysis exposes MACD, divergence, supply-demand and contract-stage context",()=>{
