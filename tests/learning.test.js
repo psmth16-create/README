@@ -25,7 +25,7 @@ test("learning gate does not overreact to a small sample", () => {
   const gate = learningEntryGate(rows, { direction: "DOWN", metrics: { rsi_1m: 50 } });
   assert.equal(gate.blocked, false);
   assert.equal(gate.sample, 9);
-  assert.equal(gate.minimum, 25);
+  assert.equal(gate.minimum_for_review, 25);
 });
 
 test("learning gate never alters entries even when a mature cohort is losing", () => {
