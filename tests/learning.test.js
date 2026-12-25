@@ -16,7 +16,7 @@ test("learning report separates directional outcomes and losing cohorts", () => 
   assert.equal(report.settled_sample, 20);
   assert.equal(report.directions.UP.trades, 10);
   assert.equal(report.directions.DOWN.wins, 7);
-  assert.ok(report.recommendations.some(x => x.value === "RSI_HIGH"));
+  assert.equal(report.adaptive_policy.automatic_strategy_changes, false);
   assert.equal(report.adaptive_policy.live_orders, false);
 });
 
@@ -28,15 +28,17 @@ test("learning gate does not overreact to a small sample", () => {
   assert.equal(gate.minimum, 25);
 });
 
-test("learning gate pauses a repeatedly unprofitable direction and RSI cohort", () => {
+test("learning gate never alters entries even when a mature cohort is losing", () => {
   const rows = Array.from({length: 25}, () => trade("DOWN", false, 50, -.6));
   const gate = learningEntryGate(rows, { direction: "DOWN", metrics: { rsi_1m: 52 } });
-  assert.equal(gate.blocked, true);
-  assert.match(gate.reason, /paused this cohort/i);
+  assert.equal(gate.blocked, false);
+  assert.equal(gate.mode, "ADVISORY_ONLY");
+  assert.equal(gate.sample, 25);
 });
 
 test("learning gate keeps a profitable mature cohort enabled", () => {
   const rows = Array.from({length: 25}, (_, i) => trade("UP", i < 20, 55, i < 20 ? .2 : -.1));
   const gate = learningEntryGate(rows, { direction: "UP", metrics: { rsi_1m: 55 } });
   assert.equal(gate.blocked, false);
+  assert.equal(gate.mode, "ADVISORY_ONLY");
 });
