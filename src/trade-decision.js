@@ -17,7 +17,7 @@ export function evaluatePaperEntry({direction,market,secondsRemaining,maximumSpr
   if (ask === null || bid === null || ask <= 0 || ask >= 1 || bid <= 0 || bid >= 1)
     return result("BLOCKED","A valid two-sided Kalshi quote is required.",{bid,ask});
   if (bid >= ask) return result("BLOCKED","Kalshi bid/ask is crossed or locked; no simulated fill.",{bid,ask});
-  const spread = ask - bid;
+  const spread = Number((ask - bid).toFixed(4));
   if (spread > maximumSpread)
     return result("BLOCKED","Kalshi spread is wider than the 12¢ paper-entry limit.",{bid,ask,spread,maximum_spread:maximumSpread});
   const fee = Math.ceil((0.07 * ask * (1 - ask) - 1e-10) * 100) / 100;
