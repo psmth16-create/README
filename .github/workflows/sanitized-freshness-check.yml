@@ -1,0 +1,62 @@
+name: Sanitized snapshot freshness check (isolated)
+on:
+  push:
+    branches: ['cherry/sanitized-freshness-2044-check']
+    paths: ['.github/workflows/sanitized-freshness-check.yml']
+permissions:
+  contents: read
+jobs:
+  sanitized-freshness-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Scoped snapshot freshness readings (stop on stale or failed)
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import {createHmac} from 'node:crypto';
+          const key=process.env.CLOUDFLARE_API_TOKEN;
+          if(!key){console.log('MONITOR_CREDENTIAL_UNAVAILABLE');process.exit(0);}
+          const token=createHmac('sha256',key).update('btc-dashboard-health-monitor-v1').digest('hex');
+          const allowed=x=>['UP','DOWN','WAIT','NEUTRAL','UNAVAILABLE'].includes(x)?x:null;
+          const statuses=x=>['LIVE','STALE','UNAVAILABLE'].includes(x)?x:'MISSING_OR_UNKNOWN';
+          const entry=x=>['ELIGIBLE','BLOCKED','NO_DIRECTION','LEARNING_BLOCKED'].includes(x)?x:'MISSING_OR_UNKNOWN';
+          const reasonCode=(reason,snapshotStatus,paperStatus)=>{
+            if(snapshotStatus==='STALE')return 'LAST_VERIFIED_DISPLAY_ONLY_REFRESH_PENDING_OR_INCOMPLETE';
+            if(snapshotStatus==='UNAVAILABLE')return 'NO_COHERENT_LIVE_SNAPSHOT';
+            if(paperStatus==='ELIGIBLE')return 'QUOTE_SPREAD_CHECKS_PASSED_NOT_PROFIT_PROOF';
+            if(paperStatus==='NO_DIRECTION')return 'NO_LIVE_DIRECTIONAL_SETUP';
+            if(paperStatus==='LEARNING_BLOCKED')return 'LEARNING_GATE';
+            if(typeof reason!=='string')return 'UNKNOWN';
+            if(/active Kalshi contract/i.test(reason))return 'NO_ACTIVE_CONTRACT';
+            if(/60 seconds/i.test(reason))return 'LATE_WINDOW';
+            if(/two-sided|crossed|locked|spread/i.test(reason))return 'QUOTE_OR_SPREAD';
+            if(/fee|payout/i.test(reason))return 'PRICE_FEE_PAYOUT';
+            if(/spot feeds|order-book pressure/i.test(reason))return 'DATA_OR_PRESSURE_CONFLICT';
+            return 'OTHER_BLOCK';
+          };
+          const staleCode=(status,warning)=>status==='STALE'?(typeof warning==='string'&&warning.startsWith('Last verified snapshot')?'LAST_VERIFIED_REFRESH_PENDING_OR_INCOMPLETE':'OTHER_STALE'):status==='UNAVAILABLE'?(typeof warning==='string'&&warning.startsWith('No coherent live market snapshot')?'NO_COHERENT_SNAPSHOT':'OTHER_UNAVAILABLE'):null;
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          for(let attempt=1;attempt<=3;attempt++){
+            const start=Date.now();
+            try{
+              const r=await fetch('https://autumn-dawn-7169.psmth16.workers.dev/api/snapshot',{headers:{authorization:'Bearer '+token,accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(25000)});
+              if(!r.ok){console.log(JSON.stringify({diagnostic:true,attempt,http_status:r.status,latency_ms:Date.now()-start,snapshot_present:false}));break;}
+              const d=await r.json(),now=Date.now(),s=d.signal||{},f=s.forecast||{},m=d.kalshi?.market,b=d.kalshi?.orderbook,p=s.paper_entry||{},status=statuses(d.snapshot_status);
+              const at=Date.parse(d.snapshot_started_at||d.timestamp),calculatedAge=Number.isFinite(at)&&at<=now?now-at:null;
+              const spots=['coinbase','kraken','binance'].filter(k=>d[k]?.ok===true&&Number.isFinite(d[k]?.price)&&d[k].price>0).length;
+              const book=!!b&&(Array.isArray(b.yes_bids_top)&&b.yes_bids_top.length>0||Array.isArray(b.no_bids_top)&&b.no_bids_top.length>0);
+              const marketActive=!!m?.ticker&&Number.isFinite(Date.parse(m.open_time))&&Date.parse(m.open_time)<=now&&Date.parse(m.close_time)>now;
+              const candles=d.candles?.ok===true&&Array.isArray(d.candles?.series)&&d.candles.series.length>=35;
+              const releaseVersionValid=typeof d.release_version==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(d.release_version);
+              const sr=(s.reasons||[]).filter(x=>typeof x==='string');
+              const setupGate=sr.some(x=>/Insufficient clean|Latest completed candle is stale|missing intervals|Insufficient completed|Fewer than two|diverge by more/i.test(x))?'CANDLE_OR_FEED_DATA':sr.some(x=>/No verified active Kalshi/i.test(x))?'MARKET_UNAVAILABLE':sr.some(x=>/order-book pressure strongly conflicts/i.test(x))?'BOOK_PRESSURE_CONFLICT':sr.some(x=>/60 seconds or less/i.test(x))?'LATE_WINDOW':sr.some(x=>/setup|confirmation|directional/i.test(x))?'STRICT_SETUP_NOT_CONFIRMED':null;
+              const out={diagnostic:true,attempt,http_status:r.status,latency_ms:now-start,snapshot_present:true,snapshot_status:status,snapshot_stale:d.snapshot_stale===true,reported_age_ms:Number.isFinite(d.snapshot_age_ms)?d.snapshot_age_ms:null,calculated_age_ms:calculatedAge,stale_reason_code:staleCode(status,d.snapshot_warning),market_present:!!m?.ticker,market_active:marketActive,kalshi_ok:d.kalshi?.ok===true,book_present:book,candles_ok:candles,forecast_ready:d.candles?.forecast_ready===true,two_spot_feeds:spots>=2,release_version_valid:releaseVersionValid,forecast_bias:allowed(f.bias),lean_direction:allowed(f.directional_lean?.direction),entry_direction:allowed(s.direction),paper_status:entry(p.status),entry_eligible:p.eligible===true,entry_reason_code:reasonCode(p.reason,status,p.status),setup_gate:setupGate};
+              console.log(JSON.stringify(out));
+              if(status!=='LIVE'||d.snapshot_stale===true||!marketActive||!book||!candles||spots<2||!d.kalshi?.ok||calculatedAge===null||calculatedAge>=12000)break;
+              if(attempt<3)await sleep(4000);
+            }catch{console.log(JSON.stringify({diagnostic:true,attempt,latency_ms:Date.now()-start,snapshot_present:false,status:'REQUEST_OR_PARSE_FAILED'}));break;}
+          }
+          NODE
