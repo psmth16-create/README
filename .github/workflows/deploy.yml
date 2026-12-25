@@ -46,7 +46,11 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Apply database migrations
+        id: apply_migrations
         # Always reconcile schema before deploying code that depends on it.
+        # If the free-tier read quota is exhausted, deploy the schema-aware fallback
+        # and let the scheduled run retry after the UTC daily reset.
+        continue-on-error: true
         run: wrangler d1 migrations apply btc-kalshi-trades --remote
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
