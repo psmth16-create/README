@@ -2,16 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-test("dashboard script parses and silver trading layout is present",async()=>{
+test("dashboard script parses and premium forecast-first trading layout is present",async()=>{
  const html=await readFile(new URL("../public/index.html",import.meta.url),"utf8");
  const match=html.match(/<script>([\s\S]*?)<\/script>/);
  assert.ok(match,"dashboard script block exists");
  assert.doesNotThrow(()=>new Function(match[1]));
- assert.match(html,/--bg:#070b14/);
- assert.match(html,/--green:#40e0a0/);
- assert.match(html,/--red:#ff7188/);
+ assert.match(html,/--bg:#100b14!important/);
+ assert.match(html,/--green:#45e0a2!important/);
+ assert.match(html,/--red:#ff718e!important/);
  assert.match(html,/id="priceChart"/);
  assert.match(html,/id="biasDirection"/);
+ assert.match(html,/id="simpleForecastDirection"/);
+ assert.match(html,/id="simpleTrigger"/);
+ assert.match(html,/id="simpleInvalidation"/);
+ assert.match(html,/id="simpleTriggerRule"/);
+ assert.match(html,/15-MINUTE FORECAST/);
+ assert.doesNotMatch(html,/id="edgeCard"/);
+ assert.doesNotMatch(html,/updateEdge\(d\)/);
  assert.match(html,/id="btAccuracy"/);
  assert.match(html,/id="btCandidatePaired"/);
  assert.match(html,/id="btBaselinePaired"/);
