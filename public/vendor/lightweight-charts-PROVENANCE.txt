@@ -1,0 +1,9 @@
+TradingView Lightweight Charts™ 5.4.0 official standalone production distribution.
+Upstream: https://github.com/tradingview/lightweight-charts
+Release: https://github.com/tradingview/lightweight-charts/tree/v5.4.0
+NPM tarball: https://registry.npmjs.org/lightweight-charts/-/lightweight-charts-5.4.0.tgz
+NPM tarball SHA-512 (base64): DElrN5H4pUYve0///f+BlhfIZpR9jrBuFp/ti+sawcJZld/0Jy3ydlBg2iDExfYUKP7qyeAkrQtlDuhlMd8LKw==
+Standalone JS SHA-256: c46c8cf0ece6dbb2c827220ac3c4f530b839766b3f87ec604c6e4a4587f48cbd
+Exact unmodified npm package/dist/lightweight-charts.standalone.production.js.
+Apache 2.0 LICENSE from the same npm archive; NOTICE from upstream v5.4.0 release.
+Runtime library is served locally; its chart uses dashboard-provided spot candles.
