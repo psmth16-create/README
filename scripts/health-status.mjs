@@ -7,7 +7,7 @@ export function classifyResearchHealth(candidate){
   case "SHADOW_ENTRY":case "SHADOW_WAIT":case "SHADOW_CONFLICT":
    return {status:"PASS",detail:"Research decision available (shadow only)."};
   case "COLLECTING":
-   return {status:"WARN",detail:candidate.source_error?"Research provider unavailable; waiting to retry.":"Research decision inputs not yet complete."};
+   return {status:"WARN",detail:candidate.source_error==="Research storage unavailable"?"Independent research storage unavailable; waiting to retry.":candidate.source_error?"Research provider unavailable; waiting to retry.":"Research decision inputs not yet complete."};
   case "EXPIRED":return {status:"WARN",detail:"Research window expired; waiting for next active contract."};
   case "UNAVAILABLE":return {status:"WARN",detail:"Research contract, strike or timing unavailable."};
   default:return {status:"FAIL",detail:"Research status not recognized."};

@@ -1,6 +1,7 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
 import { detectMarketFlip, applyMarketFlipProtection } from "./market-flip.js";
 import { createLiveResearchReader } from "./live-research.js";
+import {createPublishedResearchStore,validResearchCandidate,verifyResearchSignature,boundedResearchBody,candidateMatchesMarket} from "./published-research.js";
 import { evaluatePaperEntry, paperDirectionFromStrategy } from "./trade-decision.js";
 import { buildLearningReport, learningEntryGate } from "./learning.js";
 import { buildExitAdvisor } from "./exit-advisor.js";
@@ -20,6 +21,7 @@ const readLiveResearch=createLiveResearchReader({fetchJson:async url=>{
  });
  try{return await Promise.any(attempts);}catch(e){throw Error((e.errors||[]).map(x=>String(x.message||x)).join("; ")||"Research input unavailable.");}
 }});
+const publishedResearch=createPublishedResearchStore();
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
 // Reuse the latest exchange snapshot between rapid browser polls.
 let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
@@ -32,10 +34,10 @@ let exitAdvisorCache=null,exitAdvisorCacheAt=0,exitAdvisorInFlight=null,exitAdvi
 let healthCache=null,healthCacheAt=0;
 let flipQuoteKey=null,flipQuoteData=null,flipQuoteAt=0,flipQuoteInFlight=null;
 let trackingSchemaCheckAt=0,trackingSchemaReady=false;
-async function getCachedSnapshot(){
+async function getCachedSnapshot(env){
   if(snapshotCache && Date.now()-snapshotCacheAt<1800)return {data:snapshotCache,fresh:false};
   if(snapshotInFlight)return {data:await snapshotInFlight,fresh:false};
-  snapshotInFlight=(async()=>{const data=await snapshot();snapshotCache=data;snapshotCacheAt=Date.now();return data;})();
+  snapshotInFlight=(async()=>{const data=await snapshot(false,env);snapshotCache=data;snapshotCacheAt=Date.now();return data;})();
   try{return {data:await snapshotInFlight,fresh:true};}finally{snapshotInFlight=null;}
 }
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...CORS,"Content-Type":"application/json"}});
@@ -129,7 +131,7 @@ async function readFlipQuotes(market,now){
  }catch{return [];}finally{if(flipQuoteKey===key){flipQuoteAt=Date.now();flipQuoteInFlight=null;}}})();
  flipQuoteInFlight=request;return request;
 }
-async function snapshot(includeHistory=false){
+async function snapshot(includeHistory=false,env=null){
   let flipQuotesPromise=null,researchPromise=null;
   const results=await Promise.allSettled([
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
@@ -152,7 +154,8 @@ async function snapshot(includeHistory=false){
       else{
         if(!includeHistory){
           flipQuotesPromise=readFlipQuotes({ticker:market.ticker,open_time:market.open_time},Date.now());
-          researchPromise=readLiveResearch({ticker:market.ticker,open_time:market.open_time,close_time:market.close_time||market.expiration_time,floor_strike:market.floor_strike,cap_strike:market.cap_strike});
+          const researchMarket={ticker:market.ticker,open_time:market.open_time,close_time:market.close_time||market.expiration_time,floor_strike:market.floor_strike,cap_strike:market.cap_strike};
+          researchPromise=env?.RESEARCH_WRITER_SECRET?publishedResearch.read(env,researchMarket):readLiveResearch(researchMarket);
         }
         const bookData=await getJson(BASE+"/markets/"+encodeURIComponent(market.ticker)+"/orderbook");
         const book=bookData.orderbook_fp||bookData.orderbook||{};
@@ -547,6 +550,22 @@ export default {async fetch(request,env,ctx){
     return new Response(null,{status:303,headers:{Location:"/admin","Set-Cookie":cookie(token,4*60*60),"Cache-Control":"no-store"}});
   }
   if(url.pathname==="/auth/logout")return new Response(null,{status:303,headers:{Location:"/","Set-Cookie":cookie("",0),"Cache-Control":"no-store"}});
+  // Exact route and method; no owner/monitor token broadening.
+  if(url.pathname==="/api/research/publish"){
+    if(request.method!=="POST")return json({ok:false,error:"Method not allowed."},405);
+    if(!env.RESEARCH_WRITER_SECRET)return json({ok:false,error:"Publisher unavailable."},503);
+    const raw=await boundedResearchBody(request);
+    if(raw===null||!await verifyResearchSignature(raw,request.headers.get("X-Research-Signature"),env.RESEARCH_WRITER_SECRET))return json({ok:false,error:"Invalid publisher signature."},401);
+    let candidate;try{candidate=JSON.parse(raw);}catch{return json({ok:false,error:"Invalid candidate."},400);}
+    if(!validResearchCandidate(candidate,Math.floor(Date.now()/1000)))return json({ok:false,error:"Invalid or expired candidate."},400);
+    try{
+      const result=await getJson(BASE+"/markets/"+encodeURIComponent(candidate.ticker));
+      if(!candidateMatchesMarket(candidate,result.market,Math.floor(Date.now()/1000)))return json({ok:false,error:"Contract no longer active."},409);
+      if(!await publishedResearch.write(env,candidate,result.market))return json({ok:false,error:"Candidate no longer current or storage unavailable."},503);
+      snapshotCache=null;snapshotCacheAt=0;
+      return json({ok:true});
+    }catch{return json({ok:false,error:"Publisher storage or contract verification unavailable."},503);}
+  }
   // All assets and private APIs require the same verified owner session.
   // Automated checks have a separately scoped read-only secret, never an owner cookie.
   const session=await readSession(request,env.AUTH_SECRET)||{role:"public"};
@@ -652,7 +671,7 @@ el("refreshAudience").addEventListener("click",refreshAudience);refreshAudience(
   }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
     try{
-      const cached=await getCachedSnapshot(),d=cached.data;
+      const cached=await getCachedSnapshot(env),d=cached.data;
       try{d.exit_advisor=await readExitAdvisor(env,d);}
       catch(e){d.exit_advisor={ok:false,reason:"Exit history temporarily unavailable because the database is restricted.",positions:[],advisory_only:true,automatic_exit:false};d.database_warning=String(e.message||e);}
       if(d.database_warning)d.database_status="DEGRADED";
@@ -666,7 +685,7 @@ el("refreshAudience").addEventListener("click",refreshAudience);refreshAudience(
 },async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{
  const startedAt=new Date().toISOString(),runId="cron-"+crypto.randomUUID();
  try{
-  const d=await snapshot(),scheduledAt=controller?.scheduledTime??Date.now();
+  const d=await snapshot(false,env),scheduledAt=controller?.scheduledTime??Date.now();
   await runTrackingCycle(env,d,{runId,startedAt,scheduledAt});
   // Complete the core paper/settlement/health ledger before maintenance or
   // report generation. Only scheduled invocations may compute large reports.
