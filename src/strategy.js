@@ -26,14 +26,14 @@ function predictiveRead(input,now=Date.now(),closeTime=null){
  const bias=score>=.55?"UP":score<=-.55?"DOWN":"NEUTRAL";
  const remaining=Number.isFinite(closeTime)?Math.floor((closeTime-now)/1000):null;
  const aligned=score>0?alignedUp:alignedDown;
- const direction=Math.abs(score)>=1.65&&aligned>=2&&r!==null&&r>25&&r<78&&vol>=.55&&(remaining===null||remaining>120)?(score>0?"UP":"DOWN"):null;
+ const direction=Math.abs(score)>=1.65&&aligned>=2&&r!==null&&r>25&&r<78&&vol>=.55&&(remaining!==null&&remaining>120)?(score>0?"UP":"DOWN"):null;
  return {bias,score:Number(score.toFixed(2)),entry:direction,setup:direction?"EARLY MOMENTUM FORECAST":"NO EARLY ENTRY TRIGGER",trigger:direction?last.close:null,invalidation:direction?(direction==="UP"?Math.min(last.low,one.candles.at(-2)?.low??last.low):Math.max(last.high,one.candles.at(-2)?.high??last.high)):null,remaining_seconds:remaining,roc_3m_pct:r3,roc_5m_pct:r5,aligned_timeframes:aligned,up_timeframes:alignedUp,down_timeframes:alignedDown,rsi:r,volume_ratio:vol,reason:direction?(direction+" forecast: multi-timeframe structure and short-term momentum agree before requiring a completed range breakout."):bias==="NEUTRAL"?"Directional evidence is mixed; no early entry trigger.":bias+" bias exists, but entry filters are not yet aligned."};
 }
 function backtest15m(candles=[]){
  const clean=candles.filter(c=>[c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)&&c.high>=Math.max(c.open,c.close)&&c.low<=Math.min(c.open,c.close)).sort((a,b)=>a.time-b.time);
  const trades=[];const start=Math.max(160,clean.length-960);
  for(let i=start;i<clean.length-15;i+=15){
-  const prefix=clean.slice(Math.max(0,i-239),i+1),now=clean[i].time+60000,read=predictiveRead(prefix,now,null);
+  const prefix=clean.slice(Math.max(0,i-239),i+1),now=clean[i].time+60000,read=predictiveRead(prefix,now,now+900000);
   if(!read.entry)continue;
   const entry=clean[i].close,exit=clean[i+15].close,movePct=(exit/entry-1)*100,won=read.entry==="UP"?movePct>0:movePct<0;
   if(Math.abs(movePct)<1e-9)continue;
