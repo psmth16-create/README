@@ -53,3 +53,20 @@ test("malformed OHLC candles are excluded from analysis",()=>{
   const result=analyzeMarket({candles,now});
   assert.equal(result.data_points,499);
 });
+
+test("early forecast is independent from strict breakout confirmation",()=>{
+ const candles=[],start=Math.floor((Date.now()-500*60000)/60000)*60000;
+ for(let i=0;i<500;i++){const close=65000+i*1.8+Math.sin(i/5)*2;candles.push({time:start+i*60000,open:close-.5,high:close+.9,low:close-1,close,volume:30+(i%5)});}
+ const result=analyzeMarket({candles,market:{close_time:new Date(Date.now()+600000).toISOString()}});
+ assert.ok(result.forecast&&["UP","DOWN","NEUTRAL"].includes(result.forecast.bias));
+ assert.ok("score" in result.forecast);
+});
+test("15-minute proxy backtest reports explicit sample and limitations",()=>{
+ const {backtest15m}=await import("../src/strategy.js");
+ const candles=[],start=Date.now()-1000*60000;
+ for(let i=0;i<1000;i++){const close=65000+i*.8+Math.sin(i/4)*2;candles.push({time:start+i*60000,open:close-.2,high:close+.8,low:close-.8,close,volume:25+(i%6)});}
+ const result=backtest15m(candles);
+ assert.equal(result.lookahead_minutes,15);
+ assert.ok(Array.isArray(result.trades));
+ assert.ok(result.limitations.some(x=>x.includes("Kalshi")));
+});
