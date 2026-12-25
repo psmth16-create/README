@@ -56,14 +56,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Ensure tracking-health tables exist
-        # Reconcile the schema explicitly as well as through migration history.
-        # CREATE TABLE/INDEX IF NOT EXISTS makes this safe to repeat.
-        run: |
-          set -e
-          wrangler d1 execute btc-kalshi-trades --remote --file migrations/0006_tracking_health.sql
-          wrangler d1 execute btc-kalshi-trades --remote --command "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('tracking_runs','source_health','signal_lifecycle','database_usage_snapshots')" > /tmp/tracking-schema-check.txt
-          cat /tmp/tracking-schema-check.txt
-          grep -Eq '4' /tmp/tracking-schema-check.txt
+        # Idempotent DDL is safe to rerun. Avoid a sqlite_master read here:
+        # Cloudflare's exhausted free-tier read quota can block verification
+        # even after the CREATE TABLE statements have succeeded.
+        run: wrangler d1 execute btc-kalshi-trades --remote --file migrations/0006_tracking_health.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
