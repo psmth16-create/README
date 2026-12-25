@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  deploy:
+  test-and-deploy:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -17,6 +17,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Test signal engine
+        run: npm test
       - name: Install Wrangler
         run: npm install --global wrangler
       - name: Deploy Worker and static assets
