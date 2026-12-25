@@ -19,7 +19,9 @@ async function snapshot(){
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
     getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot"),
     getJson("https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT"),
-    getJson("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=500")
+    getJson("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=500"),
+    getJson("https://api.kraken.com/0/public/Ticker?pair=XBTUSD"),
+    getJson("https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1")
   ]);
   const out={timestamp:new Date().toISOString(),kalshi:{ok:false,error:null,market:null,orderbook:null},coinbase:{ok:false,price:null,error:null},binance:{ok:false,price:null,error:null},kraken:{ok:false,price:null,error:null},candles:{ok:false,count:0,source:null,error:null},signal:{direction:"WAIT",setup:"NONE",confidence:null,reasons:["Signal not evaluated."],executable:false,mode:"PAPER_ONLY"}};
   if(results[0].status==="fulfilled"){
