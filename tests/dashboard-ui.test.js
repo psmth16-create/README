@@ -464,3 +464,22 @@ test("owner-only existing experimental entry research shows fixed hypothetical q
  ctx.renderResearchCandidate(candidate,opts);assert.equal(nodes.researchCandidate.hidden,false);assert.equal(nodes.researchCandidateDisclosureHint.hidden,false);
  ctx.renderResearchCandidate(candidate,{...opts,owner:false});assert.equal(nodes.researchCandidate.hidden,true);assert.equal(nodes.researchCandidateDisclosureHint.hidden,true);assert.equal(nodes.researchCandidateText.textContent,"");
 });
+
+test("fixed owner volatility result retained only for same fresh verified contract with moved source window",()=>{
+ const nodes=new Proxy({}, {get:(o,k)=>o[k]??={hidden:false,textContent:""}});
+ const ctx=vm.createContext({Date,Number,Math,$:k=>nodes[k]});
+ vm.runInContext(extract('let retainedOwnerVolatility=null;','function decisionPresentation('),ctx);
+ const open=Math.floor(now/1000)*1000-240000,end=open+900000,m={ticker:"KXBTC15M-FIXTURE",open_time:new Date(open).toISOString(),close_time:new Date(end).toISOString()},opts={owner:true,fresh:true,now};
+ const field={model:"BINANCE_US_TECHNICAL_VOLATILITY_DIAGNOSTICS_V1",mode:"DESCRIPTIVE_RESEARCH_ONLY",source:"Binance.US BTCUSDT",status:"AVAILABLE",available:true,ticker:m.ticker,decision_ts:(end-720000)/1000,normal_down:true,regime:"NORMAL",technical_direction:"DOWN",executable:false};
+ const moved={...field,status:"HISTORY_WINDOW_MOVED",available:false,normal_down:null,regime:null,technical_direction:null};
+ ctx.renderOwnerVolatilityResearch(field,m,opts);assert.match(nodes.ownerVolatilityLine.textContent,/MATCH.*81.8%/);assert.match(nodes.ownerVolatilityLine.title,/Not live proof/);
+ ctx.renderOwnerVolatilityResearch(moved,m,opts);assert.match(nodes.ownerVolatilityLine.title,/retained as-of/);assert.match(nodes.ownerVolatilityLine.textContent,/MATCH/);
+ ctx.renderOwnerVolatilityResearch({...moved,status:"UNAVAILABLE",reason:"Exact source unavailable"},m,opts);assert.match(nodes.ownerVolatilityLine.textContent,/not evaluated/);
+ ctx.renderOwnerVolatilityResearch(moved,m,opts);assert.match(nodes.ownerVolatilityLine.textContent,/not evaluated/);
+ ctx.renderOwnerVolatilityResearch(field,m,opts);
+ ctx.renderOwnerVolatilityResearch(moved,m,{...opts,fresh:false});assert.equal(nodes.ownerVolatilityLine.hidden,true);
+ ctx.renderOwnerVolatilityResearch(moved,m,opts);assert.match(nodes.ownerVolatilityLine.textContent,/not evaluated/);
+ for(const invalid of [{...field,ticker:"OTHER"},{...field,source:"OTHER"},{...field,normal_down:false},{...field,executable:true}])assert.equal(ctx.ownerVolatilityPresentation(invalid,m,opts),null);
+ assert.equal(ctx.ownerVolatilityPresentation(field,m,{...opts,owner:false}),null);assert.equal(ctx.ownerVolatilityPresentation(field,m,{...opts,now:end}),null);
+ assert.match(ctx.ownerVolatilityPresentation({...field,normal_down:false,technical_direction:"WAIT"},m,opts).line,/NO MATCH/);
+});
