@@ -72,7 +72,7 @@ test("early forecast is independent from strict breakout confirmation",()=>{
 });
 test("15-minute proxy backtest reports explicit sample and limitations",()=>{
  const candles=[],start=Date.now()-1000*60000;
- for(let i=0;i<1000;i++){const close=65000+i*.8+Math.sin(i/4)*2;candles.push({time:start+i*60000,open:close-.2,high:close+.8,low:close-.8,close,volume:25+(i%6)});}
+ for(let i=0;i<1000;i++){const close=65000+i*.12+Math.sin(i/7)*18;candles.push({time:start+i*60000,open:close-.2,high:close+1.2,low:close-1.2,close,volume:25+(i%6)});}
  const result=backtest15m(candles);
  assert.equal(result.lookahead_minutes,15);
  assert.ok(Array.isArray(result.trades));
