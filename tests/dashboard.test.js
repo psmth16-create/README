@@ -7,9 +7,9 @@ test("dashboard script parses and silver trading layout is present",async()=>{
  const match=html.match(/<script>([\s\S]*?)<\/script>/);
  assert.ok(match,"dashboard script block exists");
  assert.doesNotThrow(()=>new Function(match[1]));
- assert.match(html,/--bg:#050607/);
- assert.match(html,/--green:#20df91/);
- assert.match(html,/--red:#ff5267/);
+ assert.match(html,/--bg:#070b14/);
+ assert.match(html,/--green:#40e0a0/);
+ assert.match(html,/--red:#ff7188/);
  assert.match(html,/id="priceChart"/);
  assert.match(html,/id="biasDirection"/);
  assert.match(html,/id="btAccuracy"/);
@@ -19,7 +19,8 @@ test("dashboard script parses and silver trading layout is present",async()=>{
  assert.match(html,/id="chartZoomOut"/);
  assert.match(html,/id="chartReset"/);
  assert.match(html,/NO PAPER ENTRY/);
- assert.match(html,/NO CONFIRMED ENTRY/);
+ assert.match(html,/WAIT · NO ENTRY/);
+ assert.doesNotMatch(html,/PAPER BUY/);
  assert.match(html,/PAPER ENTRY ELIGIBLE/);
  assert.match(html,/btOosAccuracy/);
  assert.match(html,/id="paperTrader"/);
