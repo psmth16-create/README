@@ -1,5 +1,6 @@
 import {evaluatePaperEntry} from "./trade-decision.js";
-import {HORIZON_RETENTION_DAYS,horizonStart,horizonDayKey,horizonRetentionKey,horizonCapture,newHorizonBucket,scoreHorizonContract,horizonSummary} from "./tape-horizons.js";
+import {captureDecisionAttribution} from "./tape-attribution.js";
+import {HORIZONS,HORIZON_RETENTION_DAYS,horizonStart,horizonDayKey,horizonRetentionKey,horizonCapture,newHorizonBucket,scoreHorizonContract,horizonSummary} from "./tape-horizons.js";
 
 // Independent, bounded, paper-only record of the scheduled dashboard decision.
 // This is NOT a position ledger; it observes the pre-D1 strategy/quote gate.
@@ -34,7 +35,8 @@ export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(n
   reason:bounded(e.reason),forecast_reason:bounded(f.reason),setup:bounded(s.setup,80),entry_status:bounded(e.status,60),
   reasons:(Array.isArray(s.reasons)?s.reasons:[]).slice(0,6).map(r=>bounded(r,140)).filter(Boolean),
   score:num(f.score),strike:num(m.floor_strike??m.cap_strike),spot:num(s.metrics?.price),
-  candle_source:bounded(snapshot.candles?.source,100),flip:bounded(s.market_flip?.status,40)};
+  candle_source:bounded(snapshot.candles?.source,100),flip:bounded(s.market_flip?.status,40),
+  ...(HORIZONS.includes(Math.floor((scheduledAt-open)/MIN))?{attribution:captureDecisionAttribution(snapshot,quoteValid,now)}:{})};
 }
 
 function summarize(rows){
@@ -83,7 +85,7 @@ export class PaperDecisionTape{
     const meta=await store.get("health");
     const buckets=[...(await store.list({prefix:"h:",start:horizonRetentionKey(now),limit:HORIZON_RETENTION_DAYS})).values()];
     return response({ok:true,as_of:iso(now),mode:"PAPER_OBSERVATION_ONLY",retention_days:3,scope:"Scheduled dashboard snapshot, pre-D1 learning/risk gate. No orders or fills. Estimated one-unit entry at verified ask, held to official settlement; excludes unverified quotes and voids. Minute observations are correlated; first-forecast-per-contract is the independent window view.",
-      gap_minutes:gaps.filter(t=>t>=now-RETENTION).length,latest_observation_at:rows[0]?.observations.at(-1)?.observed_at??null,summary:summarize(rows),exact_horizon_summary:horizonSummary(buckets,meta?.horizons_start_at,now),
+      gap_minutes:gaps.filter(t=>t>=now-RETENTION).length,latest_observation_at:rows[0]?.observations.at(-1)?.observed_at??null,summary:summarize(rows),exact_horizon_summary:horizonSummary(buckets,meta?.horizons_start_at,now,meta?.attribution_start_at),
       recent_contracts:rows.slice(0,16).map(({pending_key,...r})=>({...r,observations:r.observations.map(o=>({...o,forecast_correct:dir(o.forecast)&&dir(r.result)?o.forecast===r.result:null})),first_quote_eligible_buy:r.observations.find(o=>o.quote_eligible)?(()=>{const o=r.observations.find(o=>o.quote_eligible),correct=dir(r.result)?o.strategy===r.result:null;return {observed_at:o.observed_at,direction:o.strategy,correct,hypothetical_net:correct===null?null:Number(((correct?1:0)-o.quote.ask-o.quote.estimated_fee).toFixed(4))};})():null}))});
    }
    if(request.method!=="POST")return response({ok:false},404);
@@ -93,6 +95,7 @@ export class PaperDecisionTape{
     return await store.transaction(async tx=>{
      const meta=await tx.get("health")||{first_attempt_at:now,latest_attempt_at:now,latest_observation_at:null,latest_gap_at:null,observations_recorded:0};
      if(!Number.isFinite(meta.horizons_start_at))meta.horizons_start_at=horizonStart(now);
+     if(!Number.isFinite(meta.attribution_start_at))meta.attribution_start_at=horizonStart(now);
      const oldBuckets=await tx.list({prefix:"h:",end:horizonRetentionKey(now),limit:4});
      for(const [k] of oldBuckets)await tx.delete(k);
      // A small expiry index prevents a ticker with revised close metadata from
@@ -135,7 +138,7 @@ export class PaperDecisionTape{
    if(path==="/resolve"){
     if(!Array.isArray(body.results)||body.results.length>MAX_PENDING)return response({ok:false},400);
     await store.transaction(async tx=>{
-     const start=(await tx.get("health"))?.horizons_start_at;
+     const meta=await tx.get("health"),start=meta?.horizons_start_at,attributionStart=meta?.attribution_start_at;
      for(const item of body.results){
       const k=await tx.get(item.pending_key);
       if(k!==item.key)continue;
@@ -146,7 +149,7 @@ export class PaperDecisionTape{
        if(Number.isFinite(start)&&r.open>=start&&horizonDayKey(r.close)>=horizonRetentionKey(now)){
         const day=horizonDayKey(r.close),seen="hs:"+r.ticker;
         if(!await tx.get(seen)){
-         const bucket=await tx.get(day)||newHorizonBucket();scoreHorizonContract(bucket,r);await tx.put(day,bucket);
+         const bucket=await tx.get(day)||newHorizonBucket();scoreHorizonContract(bucket,r,{attribute:Number.isFinite(attributionStart)&&r.open>=attributionStart});await tx.put(day,bucket);
          await tx.put(seen,day);await tx.put("hx:"+day.slice(2)+":"+r.ticker,seen);
         }
        }

@@ -1,3 +1,4 @@
+import {sanitizeAttribution,scoreReasonAttribution,reasonAttributionSummary} from "./tape-attribution.js";
 // Forward-only exact scheduled minute cohorts. No interpolation, hindsight,
 // model changes, or inferred fills. One hypothetical contract per qualifying
 // horizon is a separate policy experiment, never added across horizons as P&L.
@@ -17,7 +18,7 @@ export function horizonCapture(o){
   return {h,status:"LATE"};
  const forecast=direction(o.forecast),entry=direction(o.strategy);
  const q=o.quote,valid=o.quote_eligible===true&&o.eligible===true&&entry&&q&&Number.isFinite(q.ask)&&q.ask>0&&q.ask<1&&Number.isFinite(q.estimated_fee)&&q.estimated_fee>=0&&q.ask+q.estimated_fee<1;
- return {h,status:"CAPTURED",forecast:forecast||"WAIT",eligible_entry:valid?entry:null,cost_ticks:valid?Math.round((q.ask+q.estimated_fee)*10000):null};
+ return {h,status:"CAPTURED",forecast:forecast||"WAIT",eligible_entry:valid?entry:null,cost_ticks:valid?Math.round((q.ask+q.estimated_fee)*10000):null,strategy_direction:entry||((o.strategy==="WAIT")?"WAIT":null),attribution:sanitizeAttribution(o.attribution)};
 }
 
 const side=()=>({correct:0,incorrect:0});
@@ -28,10 +29,11 @@ function emptyHorizon(){
 }
 export function newHorizonBucket(){return {settled:0,void:0,expired_unsettled:0,horizons:Object.fromEntries(HORIZONS.map(h=>[h,emptyHorizon()]))};}
 // Called only in the transaction that changes an unscored contract to final.
-export function scoreHorizonContract(bucket,contract){
+export function scoreHorizonContract(bucket,contract,{attribute=false}={}){
  if(contract.result==="VOID"){bucket.void++;return;}
  if(!direction(contract.result))return;
  bucket.settled++;
+ if(attribute)scoreReasonAttribution(bucket,contract);
  for(const h of HORIZONS){
   const row=bucket.horizons[h],o=contract.horizon_observations?.[h],result=contract.result;
   row.outcomes[result]++;
@@ -58,11 +60,11 @@ function mergeCounters(target,source){
 const fraction=(a,b)=>b?a/b:null;
 const resultCount=s=>s.correct+s.incorrect;
 const summarizeSide=s=>({correct:s.correct,incorrect:s.incorrect,calls:resultCount(s),accuracy:fraction(s.correct,resultCount(s))});
-export function horizonSummary(buckets,start,now){
+export function horizonSummary(buckets,start,now,attributionStart){
  const totals=newHorizonBucket();for(const b of buckets)mergeCounters(totals,b);
  return {status:Number.isFinite(start)?"FORWARD_ONLY":"NOT_STARTED",start_at:Number.isFinite(start)?new Date(start).toISOString():null,retention_days:HORIZON_RETENTION_DAYS,as_of:new Date(now).toISOString(),
   scope:"Finalized contracts with at least one verified scheduled observation, opened at or after forward start, within rolling 30 UTC close dates. Missing/late minutes are not interpolated. Entirely unseen contracts and unresolved contracts are not in the scored denominator. Quote-only hypothetical one-unit entries after estimated fee; each horizon is a separate experiment, no real fills.",
-  finalized_binary_contracts:totals.settled,void_contracts:totals.void,expired_unsettled_contracts:totals.expired_unsettled,
+  finalized_binary_contracts:totals.settled,void_contracts:totals.void,expired_unsettled_contracts:totals.expired_unsettled,reason_attribution:reasonAttributionSummary(buckets,attributionStart,now,totals.settled),
   horizons:HORIZONS.map(h=>{
    const r=totals.horizons[h],forecast={UP:summarizeSide(r.forecast.UP),DOWN:summarizeSide(r.forecast.DOWN)},entries={UP:summarizeSide(r.entry.UP),DOWN:summarizeSide(r.entry.DOWN)};
    const correct=forecast.UP.correct+forecast.DOWN.correct,incorrect=forecast.UP.incorrect+forecast.DOWN.incorrect,n=correct+incorrect,entryCount=entries.UP.calls+entries.DOWN.calls;
