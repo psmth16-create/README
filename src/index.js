@@ -1,5 +1,6 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
 import { evaluatePaperEntry, paperDirectionFromStrategy } from "./trade-decision.js";
+import { buildLearningReport, learningEntryGate } from "./learning.js";
 
 const BASE="https://external-api.kalshi.com/trade-api/v2";
 const TRACKING_START = "1970-01-01T00:00:00.000Z";
@@ -164,6 +165,10 @@ async function persistSignal(env,d){
  if(!env.DB)return;
  const m=d?.kalshi?.market,s=d?.signal||{},f=s.forecast||{};
  if(!m?.ticker)return;
+ const learningRows=(await env.DB.prepare("SELECT direction,status,won,net_pnl_per_contract,diagnostic_json FROM trade_calls WHERE status='RESOLVED' ORDER BY settled_at DESC LIMIT 1000").all()).results||[];
+ const gate=learningEntryGate(learningRows,{direction:s.paper_entry?.direction,metrics:s.metrics||{}});
+ s.learning_gate=gate;
+ if(gate.blocked){s.paper_entry={...s.paper_entry,status:"LEARNING_BLOCKED",eligible:false,reason:gate.reason,learning_gate:gate};s.paper_executable=false;return;}
  const decision=s.paper_entry;
  const direction=decision?.eligible?decision.direction:null;
  if(!direction)return;
@@ -213,7 +218,7 @@ async function performance(env){
  let latestObservation=null;
  if(latestRow){let detail={};try{detail=JSON.parse(latestRow.diagnostic_json||"{}")}catch{}latestObservation={observed_at:latestRow.observed_at,direction:latestRow.direction,setup:latestRow.setup,paper_entry:detail.paper_entry||null,paper_executable:!!detail.paper_executable,reasons:detail.reasons||[]};}
  const byDirection=direction=>{const rows=done.filter(x=>x.direction===direction),pnl=pnlRows.filter(x=>x.direction===direction).map(x=>x.pnl),profit=pnl.filter(x=>x>0).reduce((a,x)=>a+x,0),loss=Math.abs(pnl.filter(x=>x<0).reduce((a,x)=>a+x,0)),w=rows.filter(x=>Number(x.won)===1).length;return {settled:rows.length,wins:w,losses:rows.filter(x=>Number(x.won)===0).length,accuracy:rows.length?w/rows.length:null,net_pnl:pnl.reduce((a,x)=>a+x,0),profit_factor:loss>0?profit/loss:null,priced_trades:pnl.length};};
- return {ok:true,calls:results,forecasts,summary:{total:results.length,observations:observationCount,eligible_scans:eligibleScans,blocked_scans:Math.max(0,observationCount-eligibleScans),settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:netPnl,profit_factor:grossLoss>0?grossProfit/grossLoss:null,max_drawdown:maxDrawdown,average_net_per_trade:pnlRows.length?netPnl/pnlRows.length:null,by_direction:{UP:byDirection("UP"),DOWN:byDirection("DOWN")},session_forecasts:forecasts.length,forecast_settled:forecastDone.length,forecast_wins:forecastWins,forecast_losses:forecastDone.length-forecastWins,forecast_accuracy:forecastDone.length?forecastWins/forecastDone.length:null,tracking_start:TRACKING_START,latest_observation:latestObservation}};
+ return {ok:true,calls:results,forecasts,learning:buildLearningReport(results),summary:{total:results.length,observations:observationCount,eligible_scans:eligibleScans,blocked_scans:Math.max(0,observationCount-eligibleScans),settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:netPnl,profit_factor:grossLoss>0?grossProfit/grossLoss:null,max_drawdown:maxDrawdown,average_net_per_trade:pnlRows.length?netPnl/pnlRows.length:null,by_direction:{UP:byDirection("UP"),DOWN:byDirection("DOWN")},session_forecasts:forecasts.length,forecast_settled:forecastDone.length,forecast_wins:forecastWins,forecast_losses:forecastDone.length-forecastWins,forecast_accuracy:forecastDone.length?forecastWins/forecastDone.length:null,tracking_start:TRACKING_START,latest_observation:latestObservation}};
 }
 
 export default {async fetch(request,env,ctx){
@@ -277,8 +282,8 @@ export default {async fetch(request,env,ctx){
     catch(e){return json({ok:false,ticker,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
-    try{const cached=await getCachedSnapshot(),d=cached.data;if(cached.fresh){await persistObservation(env,d);await persistSessionForecast(env,d);await persistSignal(env,d);if(ctx?.waitUntil)ctx.waitUntil(Promise.all([resolvePending(env),resolveSessionForecasts(env)]).catch(e=>console.error("background settlement check failed",String(e))));}return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
+    try{const cached=await getCachedSnapshot(),d=cached.data;if(cached.fresh){await persistSessionForecast(env,d);await persistSignal(env,d);await persistObservation(env,d);if(ctx?.waitUntil)ctx.waitUntil(Promise.all([resolvePending(env),resolveSessionForecasts(env)]).catch(e=>console.error("background settlement check failed",String(e))));}return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   return env.ASSETS.fetch(request);
-},async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{try{const d=await snapshot();await persistObservation(env,d);await persistSessionForecast(env,d);await persistSignal(env,d);await resolvePending(env);await resolveSessionForecasts(env);}catch(e){console.error("scheduled tracking failed",String(e));}})());}};
+},async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{try{const d=await snapshot();await persistSessionForecast(env,d);await persistSignal(env,d);await persistObservation(env,d);await resolvePending(env);await resolveSessionForecasts(env);}catch(e){console.error("scheduled tracking failed",String(e));}})());}};
