@@ -539,6 +539,7 @@ async function performance(env){
 }
 
 export default {async fetch(request,env,ctx){
+  const request_received_ms=Date.now();
   const url=new URL(request.url);
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:{"Cache-Control":"no-store"}});
   const session=await readSession(request,env.AUTH_SECRET)||{role:"public"};
@@ -581,7 +582,7 @@ export default {async fetch(request,env,ctx){
       const kalshi_reference=official_index?.status==="DISABLED"?await readOwnerKalshiReference(env,true):null;
       return {official_index,kalshi_reference};
     })(),1800,{official_index:{ok:false,status:"UNAVAILABLE"},kalshi_reference:null},ctx);
-    return privateJson({ok:true,...fields,server_time_ms:Date.now()});
+    return privateJson({ok:true,...fields,request_received_ms,server_time_ms:Date.now()});
   }
   if(url.pathname==="/api/paper-tape"){
     if(!isOwner)return json({ok:false,error:"Owner sign-in required."},401);
@@ -782,8 +783,8 @@ ${ownerAdmissionScript}
       const live=core.snapshot_status==="LIVE"&&coherentSnapshot(core,Date.now());
       const freshCore=live||core.snapshot_status!=="LIVE"?core:staleSnapshot(core,Date.now());
       const d={...freshCore,exit_advisor:live?exit_advisor:noExit,...(!exit_advisor.ok?{database_status:"DEGRADED",database_warning:noExit.reason}:{})};
-      return await refreshApprovedCookie(json({...d,release_version:releaseVersion(env),server_time_ms:Date.now()}));
-    }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString(),release_version:releaseVersion(env)},502);}
+      return await refreshApprovedCookie(json({...d,release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()}));
+    }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString(),release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   const asset=await env.ASSETS.fetch(request);
