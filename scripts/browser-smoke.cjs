@@ -7,6 +7,8 @@ const root = path.resolve(__dirname, "../public");
 const origin = "http://fixture.test";
 
 function fixtureMarket(now) {
+  // Production market validation requires exact integer-second contract boundaries.
+  now=Math.floor(now/1000)*1000;
   return { ticker:"KXBTC15M-FIXTURE-01", open_time:new Date(now-240_000).toISOString(),
     close_time:new Date(now+660_000).toISOString(), floor_strike:90_000, title:"Synthetic test contract",
     yes_bid_dollars:.59,yes_ask_dollars:.62,no_bid_dollars:.38,no_ask_dollars:.41 };
