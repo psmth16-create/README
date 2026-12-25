@@ -88,9 +88,11 @@ async function persistObservation(env,d){
  const now=new Date(),minute=new Date(Math.floor(now.getTime()/60000)*60000).toISOString(),key=ticker+"|"+minute,metrics=s.metrics||{};
  await env.DB.prepare("INSERT OR IGNORE INTO market_observations(observation_key,ticker,observed_at,direction,setup,confidence,spot_price,strike,seconds_remaining,diagnostic_json) VALUES(?,?,?,?,?,?,?,?,?,?)")
  .bind(key,ticker,minute,["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(s.forecast?.bias)?s.forecast.bias:"WAIT"),s.setup||"15M_HOLD_BIAS",s.confidence??s.forecast?.score??null,metrics.price??null,m.floor_strike??m.cap_strike??null,s.seconds_remaining??null,JSON.stringify({reasons:s.reasons||[],metrics,forecast:s.forecast||null,kalshi:{yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null},orderbook:d.kalshi?.orderbook||null,spot:{coinbase:d.coinbase?.price??null,kraken:d.kraken?.price??null},candle_source:d.candles?.source||null})).run();
- for(const x of (d?.candles?.series||[])){
-  if(![x.time,x.open,x.high,x.low,x.close,x.volume].every(Number.isFinite))continue;
-  await env.DB.prepare("INSERT OR IGNORE INTO market_candles(time,open,high,low,close,volume,source) VALUES(?,?,?,?,?,?,?)").bind(x.time,x.open,x.high,x.low,x.close,x.volume,d.candles?.source||"unknown").run();
+ const candleBatch=d?.candles?.series||[],candleRows=candleBatch.length>200?candleBatch:candleBatch.slice(-1);
+ const statement="INSERT OR IGNORE INTO market_candles(time,open,high,low,close,volume,source) VALUES(?,?,?,?,?,?,?)";
+ for(let i=0;i<candleRows.length;i+=100){
+  const batch=candleRows.slice(i,i+100).filter(x=>[x.time,x.open,x.high,x.low,x.close,x.volume].every(Number.isFinite)).map(x=>env.DB.prepare(statement).bind(x.time,x.open,x.high,x.low,x.close,x.volume,d.candles?.source||"unknown"));
+  if(batch.length)await env.DB.batch(batch);
  }
 }
 async function persistSignal(env,d){
