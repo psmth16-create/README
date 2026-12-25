@@ -1,0 +1,19 @@
+name: Temporary scoped rollover health recheck
+on:
+  push:
+    branches: [cherry/rollover-health-recheck]
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check current production health only
+        run: node scripts/production-health-check.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
