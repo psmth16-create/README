@@ -149,6 +149,16 @@ test("bearish local trend can trigger DOWN before 5m and 15m EMA alignment flips
    candles.push({time:start+i*60000,open,high:Math.max(open,next)+1.2,low:Math.min(open,next)-1.2,close:next,volume:100});
    close=next;
  }
+ // Model a bearish pullback followed by renewed selling. A steady decline alone
+ // can leave the MACD histogram flat/positive, so it is not a valid test of a
+ // fresh bearish momentum confirmation.
+ close=candles[485].close;
+ for(let j=0;j<14;j++){
+   const prior=close,delta=j<7?0.8:-0.9;
+   close=prior+delta;
+   const c=candles[486+j];
+   c.open=prior;c.close=close;c.high=Math.max(prior,close)+1.2;c.low=Math.min(prior,close)-1.2;
+ }
  const last=candles.at(-1),prev=candles.at(-2);
  last.open=last.close+1.1;last.close=last.open-2.4;last.high=last.open+.2;last.low=last.close-.3;
  prev.high=Math.max(prev.high,last.open+.1);
