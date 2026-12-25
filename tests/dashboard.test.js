@@ -32,7 +32,15 @@ test("dashboard script parses and premium forecast-first trading layout is prese
  assert.match(html,/btOosAccuracy/);
  assert.match(html,/id="paperTrader"/);
  assert.match(html,/setInterval\(refresh,3000\)/);
- assert.match(html,/setInterval\(refreshPerformance,900000\)/);
+ assert.match(html,/setInterval\(refreshPerformance,30000\)/);
+ assert.match(html,/id="trackingHealth"/);
+ assert.match(html,/id="trackingLastRun"/);
+ assert.match(html,/id="trackingDbUsage"/);
+ assert.match(html,/id="lifecycleActive"/);
+ assert.match(html,/id="lifecycleInvalidated"/);
+ assert.match(html,/id="lifecycleExpired"/);
+ assert.match(html,/id="lifecycleSettled"/);
+ assert.match(html,/setInterval\(refreshTrackingHealth,30000\)/);
  assert.match(html,/setInterval\(refreshBacktest,1800000\)/);
  assert.match(html,/Visible rain layer/);
  assert.match(html,/body\{isolation:isolate/);
