@@ -1,4 +1,5 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
+import { detectMarketFlip, applyMarketFlipProtection } from "./market-flip.js";
 import { evaluatePaperEntry, paperDirectionFromStrategy } from "./trade-decision.js";
 import { buildLearningReport, learningEntryGate } from "./learning.js";
 import { buildExitAdvisor } from "./exit-advisor.js";
@@ -14,6 +15,7 @@ let settlementCheckAt=0,settlementCheckInFlight=null;
 let performanceCache=null,performanceCacheAt=0,performanceInFlight=null;
 let exitAdvisorCache=null,exitAdvisorCacheAt=0,exitAdvisorInFlight=null;
 let healthCache=null,healthCacheAt=0;
+let flipQuoteKey=null,flipQuoteData=null,flipQuoteAt=0,flipQuoteInFlight=null;
 let lastRetentionPruneAt=0,usageSnapshotCheckAt=0,trackingSchemaCheckAt=0,trackingSchemaReady=false;
 async function getCachedSnapshot(){
   if(snapshotCache && Date.now()-snapshotCacheAt<1800)return {data:snapshotCache,fresh:false};
@@ -94,7 +96,26 @@ async function getBinanceKlines(limit,minimum=330){
   if(best&&best.data.length>=330)return best;
   throw new Error("No Binance source returned the required candle history. Best available: "+(best?.data?.length||0)+"; "+errors.join(" | "));
 }
+async function readFlipQuotes(market,now){
+ const end=Math.floor(now/60000)*60,open=Date.parse(market?.open_time);
+ if(!market?.ticker||!Number.isFinite(open)||end*1000-open<180000)return [];
+ const key=market.ticker+"|"+end;
+ if(flipQuoteKey===key&&flipQuoteData&&Date.now()-flipQuoteAt<60000)return flipQuoteData;
+ if(flipQuoteKey===key&&flipQuoteInFlight)return flipQuoteInFlight;
+ if(flipQuoteKey===key&&Date.now()-flipQuoteAt<10000)return [];
+ flipQuoteKey=key;flipQuoteData=null;flipQuoteAt=Date.now();
+ const request=(async()=>{try{
+  const url=BASE+"/series/KXBTC15M/markets/"+encodeURIComponent(market.ticker)+"/candlesticks?start_ts="+Math.max(Math.floor(open/1000)+60,end-240)+"&end_ts="+end+"&period_interval=1";
+  const response=await fetch(url,{headers:{Accept:"application/json"},signal:AbortSignal.timeout(1500)});
+  if(!response.ok)return [];
+  const data=await response.json(),rows=Array.isArray(data.candlesticks)?data.candlesticks:[];
+  if(flipQuoteKey===key&&[end-120,end-60,end].every(t=>rows.some(r=>r.end_period_ts===t)))flipQuoteData=rows;
+  return rows;
+ }catch{return [];}finally{if(flipQuoteKey===key){flipQuoteAt=Date.now();flipQuoteInFlight=null;}}})();
+ flipQuoteInFlight=request;return request;
+}
 async function snapshot(includeHistory=false){
+  let flipQuotesPromise=null;
   const results=await Promise.allSettled([
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
     getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot"),
@@ -114,6 +135,7 @@ async function snapshot(includeHistory=false){
         .sort((a,b)=>a._close-b._close)[0];
       if(!market)out.kalshi.error="No future active KXBTC15M contract returned. Verify the series ticker and market listing.";
       else{
+        if(!includeHistory)flipQuotesPromise=readFlipQuotes({ticker:market.ticker,open_time:market.open_time},Date.now());
         const bookData=await getJson(BASE+"/markets/"+encodeURIComponent(market.ticker)+"/orderbook");
         const book=bookData.orderbook_fp||bookData.orderbook||{};
         const yes=book.yes_dollars||book.yes||[],no=book.no_dollars||book.no||[];
@@ -157,6 +179,12 @@ async function snapshot(includeHistory=false){
   if(!out.kraken.ok&&candles.length&&String(out.candles.source||"").startsWith("Kraken")){out.kraken.ok=true;out.kraken.price=candles[candles.length-1].close;out.kraken.source="Kraken latest completed 1-minute candle (ticker fallback)";out.kraken.error=null;}
   out.candles.series=candles.slice(includeHistory?-1000:-360);
   out.signal=analyzeMarket({candles,market:out.kalshi.market,orderbook:out.kalshi.orderbook,spotFeeds:{coinbase:out.coinbase,kraken:out.kraken,binance:out.binance},now:Date.now()});
+  if(!includeHistory){
+    const quoteCandles=await (flipQuotesPromise||Promise.resolve([])),evaluatedAt=Date.now();
+    const healthySpotFeeds=[out.coinbase,out.kraken,out.binance].filter(x=>x?.ok&&Number.isFinite(x.price)).length;
+    const flip=detectMarketFlip({market:out.kalshi.market,candles,quoteCandles,now:evaluatedAt,healthySpotFeeds});
+    out.signal=applyMarketFlipProtection(out.signal,flip);
+  }
   // Paper entries must follow the actual strategy decision, never a watch-only forecast bias.
   const liveEntryDirection=paperDirectionFromStrategy(out.signal);
   const riskBlock=(out.signal.reasons||[]).find(reason=>/spot feeds disagree|order-book pressure strongly conflicts|No verified active Kalshi contract window/i.test(reason))||null;
@@ -172,7 +200,7 @@ async function persistObservation(env,d,{backfill=false}={}){
  if(ticker){
   const key=ticker+"|"+minute;
   await env.DB.prepare("INSERT INTO market_observations(observation_key,ticker,observed_at,direction,setup,confidence,spot_price,strike,seconds_remaining,diagnostic_json) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(observation_key) DO UPDATE SET direction=excluded.direction,setup=excluded.setup,confidence=excluded.confidence,spot_price=excluded.spot_price,strike=excluded.strike,seconds_remaining=excluded.seconds_remaining,diagnostic_json=excluded.diagnostic_json")
-   .bind(key,ticker,minute,["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(s.forecast?.bias)?s.forecast.bias:"WAIT"),s.setup||"15M_HOLD_BIAS",s.confidence??s.forecast?.score??null,metrics.price??null,m.floor_strike??m.cap_strike??null,s.seconds_remaining??null,JSON.stringify({reasons:s.reasons||[],metrics,forecast:s.forecast||null,paper_entry:s.paper_entry||null,paper_executable:!!s.paper_executable,kalshi:{yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null},orderbook:d.kalshi?.orderbook||null,spot:{coinbase:d.coinbase?.price??null,kraken:d.kraken?.price??null,binance:d.binance?.price??null},cf_benchmarks_reference:m.reference_price??null,candle_source:d.candles?.source||null})).run();
+   .bind(key,ticker,minute,["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(s.forecast?.bias)?s.forecast.bias:"WAIT"),s.setup||"15M_HOLD_BIAS",s.confidence??s.forecast?.score??null,metrics.price??null,m.floor_strike??m.cap_strike??null,s.seconds_remaining??null,JSON.stringify({reasons:s.reasons||[],metrics,market_flip:s.market_flip||null,forecast:s.forecast||null,paper_entry:s.paper_entry||null,paper_executable:!!s.paper_executable,kalshi:{yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null},orderbook:d.kalshi?.orderbook||null,spot:{coinbase:d.coinbase?.price??null,kraken:d.kraken?.price??null,binance:d.binance?.price??null},cf_benchmarks_reference:m.reference_price??null,candle_source:d.candles?.source||null})).run();
  }
  // Routine cron cycles write only the newest candle. The larger historical
  // backfill runs only when the backtest endpoint requests it and the table
