@@ -94,7 +94,7 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  const last=clean.at(-1),ageMs=now-(last.time+60000),gaps=clean.slice(1).filter((c,i)=>c.time-clean[i].time>90000).length;
  if(ageMs>150000)return wait("Latest completed candle is stale; directional signals are disabled.",{data_quality:{candle_age_seconds:Math.round(ageMs/1000),gaps}});
  if(gaps>Math.max(8,Math.floor(clean.length*.08)))return wait("Candle history contains too many missing intervals; directional signals are disabled.",{data_quality:{candle_age_seconds:Math.round(ageMs/1000),gaps}});
- const one=frame(clean),three=frame(aggregate(clean,3,now)),five=frame(aggregate(clean,5,now)),fifteen=frame(aggregate(clean,15,now),10);
+ const one=frame(clean),three=frame(aggregate(clean,3,now)),five=frame(aggregate(clean,5,now)),fifteen=frame(aggregate(clean,15,now),21);
  if(!one.last||!three.last||!five.last||!fifteen.last||![one.ema21,three.ema21,five.ema21,fifteen.ema21].every(Number.isFinite))return wait("Insufficient completed candles for 1m/3m/5m/15m analysis.");
  const prev=one.candles.at(-2),prior=one.candles.slice(-11,-1),priorHigh=Math.max(...prior.map(x=>x.high)),priorLow=Math.min(...prior.map(x=>x.low)),volBase=mean(one.candles.slice(-21,-1).map(x=>x.volume)),volRatio=volBase>0?last.volume/volBase:null;
  const upFrames=[one,three,five,fifteen].filter(f=>f.ema9>f.ema21).length,downFrames=[one,three,five,fifteen].filter(f=>f.ema9<f.ema21).length;
@@ -139,7 +139,7 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  const bullishConfirm=upTrend&&upBreak&&mac?.histogram>0&&r1>30&&r1<75;
  const earlyBull=upFrames>=3&&five.ema9>five.ema21&&fifteen.ema9>fifteen.ema21&&one.last.close>one.ema9&&mac?.histogram>0&&r1>=42&&r1<=70&&volRatio!==null&&volRatio>=.85;
  const bearishPullbackReject=!!prev&&prev.high>=one.ema9&&last.close<one.ema9&&last.close<last.open&&last.close<prev.close&&closePosition<=.45;
- const earlyBear=one.ema9<one.ema21&&three.ema9<three.ema21&&one.last.close<one.ema9&&mac?.histogram<0&&r1!==null&&r1>=25&&r1<=62&&r5!==null&&r5<55&&volRatio!==null&&volRatio>=.85&&!div.bullish&&!downFakeout&&(downBreak||downRetest||bearishPullbackReject);
+ const earlyBear=downFrames>=3&&five.ema9<five.ema21&&fifteen.ema9<fifteen.ema21&&one.last.close<one.ema9&&mac?.histogram<0&&r1!==null&&r1>=30&&r1<=58&&volRatio!==null&&volRatio>=.85&&!div.bullish&&!upFakeout;
  const bullReversal=upSweep&&one.ema9>one.ema21&&three.ema9>three.ema21&&mac?.histogram>0&&r1>35&&r1<70;
  const downTrigger=downBreak||downRetest||(upFakeout&&last.close<last.open&&closePosition<=.35);
  const downShadowChecks={local_trend:one.ema9<one.ema21&&three.ema9<three.ema21,higher_timeframe_alignment:five.ema9<five.ema21&&fifteen.ema9<fifteen.ema21,price_below_ema:last.close<one.ema9,negative_macd:mac?.histogram<0,rsi_not_exhausted:r1!==null&&r1>=25&&r1<=62,five_minute_rsi_bearish:r5!==null&&r5<55,volume_confirmed:volRatio!==null&&volRatio>=.85,structure_confirmed:downBreak||downRetest||bearishPullbackReject,no_bullish_divergence:!div.bullish,no_failed_breakdown:!downFakeout};
@@ -150,6 +150,7 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  else if(bearishConfirm){direction="DOWN";setup="CONFIRMED CONTINUATION";score=75+(downFrames===4?10:0)+(volRatio>=1.8?5:0)+(r5<50?5:0);}
  else if(bullReversal){direction="UP";setup="CONFIRMED RECLAIM";score=65+(upFrames>=3?10:0)+(r5>50?5:0);}
  else if(bearReversal){direction="DOWN";setup="CONFIRMED REJECTION";score=65+(downFrames===4?10:0)+(r5<50?5:0);}
+ else if(earlyBear){direction="DOWN";setup="EARLY CONTINUATION";score=55+(downFrames===4?5:0)+(r5<50?5:0);reasons.push("Provisional DOWN setup: 3+ timeframe alignment including bearish 5m and 15m trends, negative MACD, price below 1m EMA9, non-exhausted RSI and volume support; a fresh breakdown candle is not required.");}
  else if(earlyBull){direction="UP";setup="EARLY CONTINUATION";score=55+(upFrames===4?5:0)+(r5>50?5:0);reasons.push("Provisional UP setup: 3+ timeframe alignment, positive MACD and price holding above 1m EMA9; breakout confirmation is not present.");}
  else reasons.push("No setup passed directional and momentum checks.");
  // The 15-minute forecast is context only. It must never keep a BUY active
