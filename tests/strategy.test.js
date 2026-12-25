@@ -85,3 +85,22 @@ test("15-minute proxy backtest reports explicit sample and limitations",()=>{
 });
 
 test("backtest compares current forecast with a paired 5m momentum baseline",()=>{const candles=Array.from({length:700},(_,i)=>{const close=50000+Math.sin(i/8)*100+i*.15;return {time:Date.UTC(2026,0,1)+i*60000,open:close-.5,high:close+2,low:close-2,close,volume:100+(i%11)*5};});const r=backtest15m(candles);assert.ok(r.baseline_comparison);assert.ok(r.baseline_comparison.out_of_sample);});
+
+
+test("strict DOWN gate blocks an oversold bearish forecast from becoming a paper entry",()=>{
+ const now=Date.now(),start=Math.floor((now-500*60000)/60000)*60000,candles=[];
+ for(let i=0;i<500;i++){const close=70000-i*2;candles.push({time:start+i*60000,open:close+.4,high:close+1,low:close-1,close,volume:100});}
+ const result=analyzeMarket({candles,now,market:{ticker:"KXBTC15M-TEST",close_time:new Date(now+600000).toISOString()}});
+ assert.equal(result.metrics.down_shadow.eligible,false);
+ assert.equal(result.metrics.down_shadow.checks.rsi_not_exhausted,false);
+ if(result.forecast.entry==="DOWN")assert.equal(result.direction,"WAIT");
+});
+
+test("backtest reports a separate strict DOWN shadow holdout",()=>{
+ const candles=[],start=Date.UTC(2026,0,1);
+ for(let i=0;i<1200;i++){const close=65000+Math.sin(i/8)*100+i*.15;candles.push({time:start+i*60000,open:close-.5,high:close+2,low:close-2,close,volume:100+(i%11)*5});}
+ const r=backtest15m(candles);
+ assert.ok(r.strict_down_shadow);
+ assert.ok(r.strict_down_shadow.out_of_sample);
+ assert.equal(r.strict_down_shadow.method.includes("shadow test only"),true);
+});
