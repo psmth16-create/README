@@ -349,6 +349,20 @@ test('reference clock and core age use server time plus conservative latency, ne
  assert.equal(ctx.snapshotAgeAtReceipt({...payload,snapshot_age_ms:9900},sample),10400);
  assert.equal(ctx.snapshotAgeAtReceipt({...payload,timestamp:'bad'},sample),Infinity);
  assert.equal(ctx.updateServerClock(payload,0,500,now+200).unsafe,false);
+ // The server already accounts for a slow request in the verified snapshot age.
+ const worked={...payload,request_received_ms:now-5000,snapshot_age_ms:5000,timestamp:new Date(now-5000).toISOString()};
+ const slow=ctx.updateServerClock(worked,0,5500,now+200);
+ assert.equal(slow.processing,5000);assert.equal(slow.transport,501);
+ assert.equal(ctx.snapshotAgeAtReceipt(worked,slow),5501);assert.ok(ctx.snapshotAgeAtReceipt(worked,slow)<10000);
+ const trulyOld={...worked,snapshot_age_ms:9700,timestamp:new Date(now-9700).toISOString()};
+ assert.equal(ctx.snapshotAgeAtReceipt(trulyOld,slow),10201);
+ const impossible=ctx.updateServerClock({...worked,request_received_ms:now-6000},0,5500,now);
+ assert.equal(impossible.processing,null);assert.equal(impossible.transport,5500);
+ const backwards=ctx.updateServerClock({...worked,request_received_ms:now+1000},0,5500,now);
+ assert.equal(backwards.processing,null);assert.equal(backwards.transport,5500);
+ const networkDelay=ctx.updateServerClock({...worked,request_received_ms:now-1000},0,5500,now);
+ assert.equal(networkDelay.transport,4501);assert.equal(ctx.snapshotAgeAtReceipt(worked,networkDelay),9501);
+
 });
 
 test('history candle renderer never reads live spot opacity variables',()=>{
