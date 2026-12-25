@@ -117,6 +117,13 @@ test("restored prior strategy keeps DOWN forecast behind strict confirmation",()
 });
 
 
+test("paper trader ignores watch-only forecast bias unless strategy gives an entry",()=>{
+  assert.equal(paperDirectionFromStrategy({direction:"WAIT",forecast:{bias:"UP"}}),null);
+  assert.equal(paperDirectionFromStrategy({direction:"WAIT",forecast:{bias:"DOWN"}}),null);
+  assert.equal(paperDirectionFromStrategy({direction:"UP",forecast:{bias:"DOWN"}}),"UP");
+  assert.equal(paperDirectionFromStrategy({direction:"DOWN",forecast:{bias:"UP"}}),"DOWN");
+});
+
 test("paper trader accepts a modestly wider but still two-sided quote",()=>{
   const market={ticker:"KXBTC15M-TEST",yes_bid:0.44,yes_ask:0.56,no_bid:0.44,no_ask:0.56};
   const result=evaluatePaperEntry({direction:"UP",market,secondsRemaining:120});
