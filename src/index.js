@@ -4,6 +4,7 @@ import { evaluatePaperEntry, paperDirectionFromStrategy } from "./trade-decision
 import { buildLearningReport, learningEntryGate } from "./learning.js";
 import { buildExitAdvisor } from "./exit-advisor.js";
 import { snapshotSourceChecks, buildTrackingHealth } from "./tracking.js";
+import { createDashboardReportReader, refreshDashboardReport, isReportRefreshSlot, isMaintenanceSlot, validVisitorId, ACTIVE_VISITOR_MS } from "./dashboard-reporting.js";
 
 const BASE="https://external-api.kalshi.com/trade-api/v2";
 const TRACKING_START = "1970-01-01T00:00:00.000Z";
@@ -12,11 +13,13 @@ const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GE
 let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
 let settlementCheckAt=0,settlementCheckInFlight=null;
 // Dashboard reads are cached; the scheduled collector is the single persistence writer.
-let performanceCache=null,performanceCacheAt=0,performanceInFlight=null;
-let exitAdvisorCache=null,exitAdvisorCacheAt=0,exitAdvisorInFlight=null;
+const dashboardReports=createDashboardReportReader({edge:globalThis.caches?.default||null});
+let partialBacktestCache=null,partialBacktestAt=0,partialBacktestInFlight=null;
+let ownerStatsCache=null,ownerStatsAt=0,ownerStatsInFlight=null,ownerStatsTotals=null,ownerStatsTotalsAt=0;
+let exitAdvisorCache=null,exitAdvisorCacheAt=0,exitAdvisorInFlight=null,exitAdvisorFailureAt=0,exitAdvisorFailure="";
 let healthCache=null,healthCacheAt=0;
 let flipQuoteKey=null,flipQuoteData=null,flipQuoteAt=0,flipQuoteInFlight=null;
-let lastRetentionPruneAt=0,usageSnapshotCheckAt=0,trackingSchemaCheckAt=0,trackingSchemaReady=false;
+let trackingSchemaCheckAt=0,trackingSchemaReady=false;
 async function getCachedSnapshot(){
   if(snapshotCache && Date.now()-snapshotCacheAt<1800)return {data:snapshotCache,fresh:false};
   if(snapshotInFlight)return {data:await snapshotInFlight,fresh:false};
@@ -202,13 +205,15 @@ async function persistObservation(env,d,{backfill=false}={}){
   await env.DB.prepare("INSERT INTO market_observations(observation_key,ticker,observed_at,direction,setup,confidence,spot_price,strike,seconds_remaining,diagnostic_json) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(observation_key) DO UPDATE SET direction=excluded.direction,setup=excluded.setup,confidence=excluded.confidence,spot_price=excluded.spot_price,strike=excluded.strike,seconds_remaining=excluded.seconds_remaining,diagnostic_json=excluded.diagnostic_json")
    .bind(key,ticker,minute,["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(s.forecast?.bias)?s.forecast.bias:"WAIT"),s.setup||"15M_HOLD_BIAS",s.confidence??s.forecast?.score??null,metrics.price??null,m.floor_strike??m.cap_strike??null,s.seconds_remaining??null,JSON.stringify({reasons:s.reasons||[],metrics,market_flip:s.market_flip||null,forecast:s.forecast||null,paper_entry:s.paper_entry||null,paper_executable:!!s.paper_executable,kalshi:{yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null},orderbook:d.kalshi?.orderbook||null,spot:{coinbase:d.coinbase?.price??null,kraken:d.kraken?.price??null,binance:d.binance?.price??null},cf_benchmarks_reference:m.reference_price??null,candle_source:d.candles?.source||null})).run();
  }
- // Routine cron cycles write only the newest candle. The larger historical
- // backfill runs only when the backtest endpoint requests it and the table
- // does not yet contain 1,000 candles.
+ await persistCandles(env,d,{backfill});
+}
+async function persistCandles(env,d,{backfill=false,knownShort=false}={}){
+ if(!env.DB)return;
+ // Only the collector persists candles, even when generating historical reports.
  const candleBatch=d?.candles?.series||[];
  let candleRows=candleBatch.slice(-1);
  if(backfill&&candleBatch.length>200){
-  const historyReady=await env.DB.prepare("SELECT time FROM market_candles ORDER BY time DESC LIMIT 1 OFFSET 999").first();
+  const historyReady=knownShort?null:await env.DB.prepare("SELECT time FROM market_candles ORDER BY time DESC LIMIT 1 OFFSET 999").first();
   if(!historyReady)candleRows=candleBatch;
  }
  const statement="INSERT OR IGNORE INTO market_candles(time,open,high,low,close,volume,source) VALUES(?,?,?,?,?,?,?)";
@@ -260,19 +265,19 @@ async function persistSessionForecast(env,d){
  }
  return row||null;
 }
-async function resolveSessionForecasts(env){
+async function resolveSessionForecasts(env,schemaReady){
  if(!env.DB)return {checked:0,settled:0,errors:0};
- const {results=[]}=await env.DB.prepare("SELECT ticker,direction FROM session_forecasts WHERE status='PENDING' ORDER BY locked_at LIMIT 100").all();
+ const {results=[]}=await env.DB.prepare("SELECT ticker,direction,close_time FROM session_forecasts WHERE status='PENDING' ORDER BY locked_at LIMIT 100").all();
  let checked=0,settled=0,errors=0;
  for(const x of results){try{
+  if(Number.isFinite(Date.parse(x.close_time))&&Date.parse(x.close_time)>Date.now())continue;
   const data=await getJson(BASE+"/markets/"+encodeURIComponent(x.ticker)),m=data.market||{},result=String(m.result||"").toLowerCase();
   checked++;
   if(!["yes","no","void"].includes(result))continue;
   const won=result==="void"?null:(x.direction==="UP"?result==="yes":result==="no"),settledAt=m.settlement_ts||m.settled_time||new Date().toISOString();
   await env.DB.prepare("UPDATE session_forecasts SET status=?,result=?,won=?,settled_at=? WHERE ticker=? AND status='PENDING'")
    .bind(result==="void"?"VOID":"RESOLVED",result,won===null?null:(won?1:0),settledAt,x.ticker).run();
-  await env.DB.prepare("UPDATE signal_lifecycle SET status='SETTLED',settled_result=?,won=?,settled_at=? WHERE ticker=? AND status IN ('ACTIVE','INVALIDATED','EXPIRED')")
-   .bind(result,won===null?null:(won?1:0),settledAt,x.ticker).run();
+  if(schemaReady)await settleSignalLifecycle(env,x.ticker,result,settledAt);
   settled++;
  }catch(e){errors++;console.error("session forecast settlement check failed",x.ticker,String(e));}}
  return {checked,settled,errors};
@@ -284,8 +289,9 @@ async function persistSignal(env,d){
  const decision=s.paper_entry;
  const direction=decision?.eligible?decision.direction:null;
  if(!direction)return;
- // Learning is consulted only for an eligible entry, avoiding a 300-row read
- // on every minute when the strategy is correctly waiting.
+ // Do not repeat expensive learning and sizing reads for an already-recorded ticker.
+ const existing=await env.DB.prepare("SELECT 1 AS recorded FROM trade_calls WHERE call_key=?").bind(m.ticker+"|15M_HOLD").first();
+ if(existing)return;
  const learningRows=(await env.DB.prepare("SELECT direction,status,won,net_pnl_per_contract,diagnostic_json FROM trade_calls WHERE status='RESOLVED' ORDER BY settled_at DESC LIMIT 300").all()).results||[];
  const gate=learningEntryGate(learningRows,{direction:decision.direction,metrics:s.metrics||{}});
  s.learning_gate=gate;
@@ -311,31 +317,38 @@ async function persistSignal(env,d){
  await env.DB.prepare("INSERT OR IGNORE INTO trade_calls(call_key,ticker,direction,setup,created_at,entry_ask,confidence,diagnostic_json,status,fee_per_contract) VALUES(?,?,?,?,?,?,?,?, 'PENDING',?)")
  .bind(m.ticker+"|15M_HOLD",m.ticker,direction,setup,createdAt,ask,f.score??s.confidence??null,JSON.stringify(diagnostic),fee).run();
 }
-async function resolvePending(env){
+async function resolvePending(env,schemaReady){
  if(!env.DB)return {checked:0,settled:0,errors:0};
  const {results=[]}=await env.DB.prepare("SELECT ticker,direction,setup,entry_ask,diagnostic_json FROM trade_calls WHERE status='PENDING' AND created_at>=? ORDER BY created_at LIMIT 100").bind(TRACKING_START).all();
  let checked=0,settled=0,errors=0;
  for(const x of results){try{
+  const diag=JSON.parse(x.diagnostic_json||"{}"),close=Date.parse(diag.kalshi?.close_time);
+  if(Number.isFinite(close)&&close>Date.now())continue;
   const data=await getJson(BASE+"/markets/"+encodeURIComponent(x.ticker)),m=data.market||{},result=String(m.result||"").toLowerCase();checked++;
   if(!["yes","no","void"].includes(result))continue;
-  const won=result==="void"?null:(x.direction==="UP"?result==="yes":result==="no"),diag=JSON.parse(x.diagnostic_json||"{}"),q=diag.metrics||{},r=Number(q.rsi_1m),r5=Number(q.rsi_5m),vol=Number(q.volume_ratio),mac=Number(q.macd_1m?.histogram??q.macd_1m),why=[];
+  const won=result==="void"?null:(x.direction==="UP"?result==="yes":result==="no"),q=diag.metrics||{},r=Number(q.rsi_1m),r5=Number(q.rsi_5m),vol=Number(q.volume_ratio),mac=Number(q.macd_1m?.histogram??q.macd_1m),why=[];
   if(x.direction==="UP"&&r>=68)why.push("UP entered overbought");if(x.direction==="DOWN"&&r<=32)why.push("DOWN entered oversold");if(x.direction==="UP"&&mac<0)why.push("MACD bearish at entry");if(x.direction==="DOWN"&&mac>0)why.push("MACD bullish at entry");if(x.direction==="UP"&&r5<45)why.push("5m momentum did not confirm");if(x.direction==="DOWN"&&r5>55)why.push("5m momentum did not confirm");if(vol<.8)why.push("weak volume");
   const settledAt=m.settlement_ts||m.settled_time||new Date().toISOString(),ask=x.entry_ask==null?null:Number(x.entry_ask),fee=Number(diag.fee_per_contract),gross=ask==null?null:(result==="void"?0:(won?1-ask:-ask)),net=gross==null||!Number.isFinite(fee)?null:gross-fee;
   await env.DB.prepare("UPDATE trade_calls SET status=?,result=?,won=?,settled_at=?,settlement_value=?,fee_per_contract=?,gross_pnl_per_contract=?,net_pnl_per_contract=?,miss_reason=? WHERE call_key=? AND status='PENDING'")
    .bind(result==="void"?"VOID":"RESOLVED",result,won==null?null:(won?1:0),settledAt,m.settlement_value_dollars??null,Number.isFinite(fee)?fee:null,gross,net,won===false?(why.slice(0,3).join("; ")||"No single entry indicator explains the miss; review the full candle path."):"",x.ticker+"|15M_HOLD").run();
-  await env.DB.prepare("UPDATE signal_lifecycle SET status='SETTLED',settled_result=?,won=?,settled_at=? WHERE ticker=? AND status IN ('ACTIVE','INVALIDATED','EXPIRED')")
-   .bind(result,won===null?null:(won?1:0),settledAt,x.ticker).run();
+  if(schemaReady)await settleSignalLifecycle(env,x.ticker,result,settledAt);
   settled++;
  }catch(e){errors++;console.error("settlement check failed",x.ticker,String(e));}}
  return {checked,settled,errors};
 }
-async function ensureSettlementFresh(env){
+async function settleSignalLifecycle(env,ticker,result,settledAt){
+ // Every reversal is evaluated against its own direction, never against a
+ // potentially opposite paper entry or first forecast for the same ticker.
+ await env.DB.prepare("UPDATE signal_lifecycle SET status='SETTLED',settled_result=?,won=CASE WHEN ?='void' THEN NULL WHEN direction='UP' THEN CASE WHEN ?='yes' THEN 1 ELSE 0 END ELSE CASE WHEN ?='no' THEN 1 ELSE 0 END END,settled_at=? WHERE ticker=? AND status IN ('ACTIVE','INVALIDATED','EXPIRED')")
+  .bind(result,result,result,result,settledAt,ticker).run();
+}
+async function ensureSettlementFresh(env,schemaReady){
  if(!env.DB)return {ok:false,checked:0,settled:0,errors:1,error:"D1 database is unavailable."};
  if(settlementCheckInFlight)return settlementCheckInFlight;
  if(Date.now()-settlementCheckAt<3000)return {ok:true,checked:0,settled:0,errors:0,skipped:true};
  settlementCheckInFlight=(async()=>{
   try{
-   const [trades,forecasts]=await Promise.all([resolvePending(env),resolveSessionForecasts(env)]);
+   const [trades,forecasts]=await Promise.all([resolvePending(env,schemaReady),resolveSessionForecasts(env,schemaReady)]);
    settlementCheckAt=Date.now();
    const checked=trades.checked+forecasts.checked,settled=trades.settled+forecasts.settled,errors=trades.errors+forecasts.errors;
    if(errors===0)settlementCheckAt=Date.now();else settlementCheckAt=0;
@@ -354,25 +367,27 @@ async function hasTrackingSchema(env){
  }catch(e){trackingSchemaReady=false;}
  return trackingSchemaReady;
 }
-async function refreshDatabaseUsageSnapshot(env){
- if(!env.DB||Date.now()-usageSnapshotCheckAt<3600000)return;
- usageSnapshotCheckAt=Date.now();
+async function refreshDatabaseUsageSnapshot(env,scheduledAt){
+ if(!env.DB||!isMaintenanceSlot(scheduledAt))return;
  try{
   const latest=await env.DB.prepare("SELECT snapshot_at FROM database_usage_snapshots ORDER BY snapshot_at DESC LIMIT 1").first();
-  if(latest&&Date.now()-Date.parse(latest.snapshot_at)<86400000)return;
+  // Use a persistent UTC-day guard, independent of cold Worker starts.
+  const day=new Date(scheduledAt).toISOString().slice(0,10);
+  if(latest?.snapshot_at?.slice(0,10)===day)return;
+  await pruneTrackingHistory(env);
   const counts=await env.DB.prepare("SELECT (SELECT COUNT(*) FROM trade_calls) AS trade_calls,(SELECT COUNT(*) FROM market_observations) AS market_observations,(SELECT COUNT(*) FROM market_candles) AS market_candles,(SELECT COUNT(*) FROM session_forecasts) AS session_forecasts,(SELECT COUNT(*) FROM signal_lifecycle) AS signal_lifecycle,(SELECT COUNT(*) FROM tracking_runs) AS tracking_runs,(SELECT COUNT(*) FROM source_health) AS source_health,(SELECT COUNT(*) FROM site_visitors) AS site_visitors").first();
   const total=Object.values(counts||{}).reduce((sum,value)=>sum+(Number(value)||0),0),at=new Date().toISOString();
   await env.DB.prepare("INSERT OR REPLACE INTO database_usage_snapshots(snapshot_at,trade_calls,market_observations,market_candles,session_forecasts,signal_lifecycle,tracking_runs,source_health,site_visitors,total_rows) VALUES(?,?,?,?,?,?,?,?,?,?)")
    .bind(at,counts?.trade_calls||0,counts?.market_observations||0,counts?.market_candles||0,counts?.session_forecasts||0,counts?.signal_lifecycle||0,counts?.tracking_runs||0,counts?.source_health||0,counts?.site_visitors||0,total).run();
- }catch(e){usageSnapshotCheckAt=0;console.error("daily D1 usage snapshot unavailable",String(e.message||e));}
+ }catch(e){console.error("daily D1 usage snapshot unavailable",String(e.message||e));}
 }
 async function pruneTrackingHistory(env){
  if(!env.DB)return;
  await env.DB.batch([
   env.DB.prepare("DELETE FROM market_observations WHERE observed_at < (SELECT observed_at FROM market_observations ORDER BY observed_at DESC LIMIT 1 OFFSET 49999)"),
   env.DB.prepare("DELETE FROM market_candles WHERE time < (SELECT time FROM market_candles ORDER BY time DESC LIMIT 1 OFFSET 9999)"),
-  env.DB.prepare("DELETE FROM tracking_runs WHERE run_id NOT IN (SELECT run_id FROM tracking_runs ORDER BY completed_at DESC LIMIT 10000)"),
-  env.DB.prepare("DELETE FROM signal_lifecycle WHERE status<>'ACTIVE' AND signal_id NOT IN (SELECT signal_id FROM signal_lifecycle ORDER BY started_at DESC LIMIT 20000)")
+  env.DB.prepare("DELETE FROM tracking_runs WHERE completed_at < (SELECT completed_at FROM tracking_runs ORDER BY completed_at DESC LIMIT 1 OFFSET 9999)"),
+  env.DB.prepare("DELETE FROM signal_lifecycle WHERE status<>'ACTIVE' AND started_at < (SELECT started_at FROM signal_lifecycle ORDER BY started_at DESC LIMIT 1 OFFSET 19999)")
  ]);
 }
 async function recordTrackingRun(env,d,{runId=crypto.randomUUID(),startedAt=new Date().toISOString(),trackingErrors=[],settlement={ok:false,error:"Settlement check not completed"},attempts=1}={}){
@@ -391,10 +406,9 @@ async function recordTrackingRun(env,d,{runId=crypto.randomUUID(),startedAt=new 
  statements.push(env.DB.prepare("INSERT INTO tracking_runs(run_id,started_at,completed_at,status,ticker,attempt_count,source_health_json,error) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(run_id) DO UPDATE SET completed_at=excluded.completed_at,status=excluded.status,ticker=excluded.ticker,attempt_count=excluded.attempt_count,source_health_json=excluded.source_health_json,error=excluded.error")
   .bind(runId,startedAt,completedAt,status,ticker,attempts,JSON.stringify(checks),trackingErrors.length?trackingErrors.join("; "):null));
  await env.DB.batch(statements);
- await refreshDatabaseUsageSnapshot(env);
  return {ok:true,status,run_id:runId,completed_at:completedAt,checks};
 }
-async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new Date().toISOString()}={}){
+async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new Date().toISOString(),scheduledAt=Date.now()}={}){
  const trackingErrors=[];let attempts=1;
  if(!env.DB)trackingErrors.push("D1 database binding DB is unavailable.");
  const schemaReady=await hasTrackingSchema(env);
@@ -409,12 +423,7 @@ async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new D
   const result=await retryTracking(task);attempts+=result.attempts-1;
   if(!result.ok){trackingErrors.push(name+": "+result.error);console.error("tracking task failed after retries",name,result.error);}
  }
- if(schemaReady&&env.DB&&Date.now()-lastRetentionPruneAt>=86400000){
-  const pruneResult=await retryTracking(()=>pruneTrackingHistory(env));attempts+=pruneResult.attempts-1;
-  if(pruneResult.ok)lastRetentionPruneAt=Date.now();
-  else trackingErrors.push("history retention cleanup: "+pruneResult.error);
- }
- const settlementResult=await retryTracking(async()=>{const result=await ensureSettlementFresh(env);if(!result?.ok)throw new Error(result?.error||"Settlement verification is incomplete.");return result;});attempts+=settlementResult.attempts-1;
+ const settlementResult=await retryTracking(async()=>{const result=await ensureSettlementFresh(env,schemaReady);if(!result?.ok)throw new Error(result?.error||"Settlement verification is incomplete.");return result;});attempts+=settlementResult.attempts-1;
  const settlement=settlementResult.ok?settlementResult.value:{ok:false,error:settlementResult.error};
  if(!settlementResult.ok)trackingErrors.push("settlement verification: "+settlementResult.error);
  if(!schemaReady)return {ok:false,status:"SCHEMA_PENDING",attempts,trackingErrors,settlement};
@@ -425,44 +434,83 @@ async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new D
  }catch(e){console.error("tracking health record failed",String(e));return {ok:false,status:"UNRECORDED",attempts,trackingErrors:[...trackingErrors,String(e.message||e)],settlement};}
 }
 async function readExitAdvisor(env,d){
- if(!env.DB)return {ok:false,reason:"Persistent paper-position database is unavailable.",positions:[],advisory_only:true,automatic_exit:false};
- if(exitAdvisorCache&&Date.now()-exitAdvisorCacheAt<15000)return exitAdvisorCache;
- if(exitAdvisorInFlight)return exitAdvisorInFlight;
- exitAdvisorInFlight=(async()=>{
-  const {results=[]}=await env.DB.prepare("SELECT ticker,direction,status,entry_ask,fee_per_contract,diagnostic_json FROM trade_calls WHERE status='PENDING' AND created_at>=? ORDER BY created_at DESC LIMIT 50").bind(TRACKING_START).all();
-  const result={ok:true,...buildExitAdvisor({positions:results,market:d?.kalshi?.market,signal:d?.signal})};
-  exitAdvisorCache=result;exitAdvisorCacheAt=Date.now();return result;
+ if(!env.DB)throw new Error("Persistent paper-position database is unavailable.");
+ if(Date.now()-exitAdvisorFailureAt<60000&&exitAdvisorFailure)throw new Error(exitAdvisorFailure);
+ if(!exitAdvisorCache||Date.now()-exitAdvisorCacheAt>=30000){
+  if(!exitAdvisorInFlight)exitAdvisorInFlight=(async()=>{
+   try{
+    const {results=[]}=await env.DB.prepare("SELECT ticker,direction,status,entry_ask,fee_per_contract,diagnostic_json FROM trade_calls WHERE status='PENDING' AND created_at>=? ORDER BY created_at DESC LIMIT 50").bind(TRACKING_START).all();
+    exitAdvisorCache=results;exitAdvisorCacheAt=Date.now();exitAdvisorFailure="";
+   }catch(e){exitAdvisorFailureAt=Date.now();exitAdvisorFailure=String(e.message||e);throw e;}
+   finally{exitAdvisorInFlight=null;}
+  })();
+  await exitAdvisorInFlight;
+ }
+ // Only positions are cached. Recompute the advisory using the fresh market.
+ return {ok:true,...buildExitAdvisor({positions:exitAdvisorCache||[],market:d?.kalshi?.market,signal:d?.signal})};
+}
+async function persistentBacktest(env,current){
+ let {results:rows=[]}=await env.DB.prepare("SELECT time,open,high,low,close,volume FROM market_candles ORDER BY time DESC LIMIT 10000").all();
+ let recent=current?.candles?.series||[],source=current?.candles?.source||null;
+ if(rows.length<1000){
+  const history=await snapshot(true);
+  recent=history.candles?.series||recent;source=history.candles?.source||source;
+  await persistCandles(env,history,{backfill:true,knownShort:true});
+ }
+ const combined=new Map(rows.map(c=>[c.time,c]));for(const c of recent)if(Number.isFinite(c.time))combined.set(c.time,c);
+ const candles=[...combined.values()].sort((x,y)=>x.time-y.time).slice(-10000);
+ if(!candles.length)throw new Error("No completed historical candles are available.");
+ return {ok:true,backtest:backtest15m(candles),candle_source:source,candle_count:candles.length,history_source:"scheduled persistent minute-candle history",history_warning:null};
+}
+async function exchangeOnlyBacktest(reportError){
+ if(partialBacktestCache&&Date.now()-partialBacktestAt<1800000)return {...partialBacktestCache,cache_age_ms:Date.now()-partialBacktestAt,history_warning:"Scheduled persistent history unavailable: "+reportError};
+ if(!partialBacktestInFlight)partialBacktestInFlight=(async()=>{
+  try{
+   const d=await snapshot(true),candles=d.candles?.series||[];
+   if(!candles.length)throw new Error("No exchange candle history is available.");
+   partialBacktestAt=Date.now();
+   partialBacktestCache={ok:true,backtest:backtest15m(candles),candle_source:d.candles?.source||null,candle_count:candles.length,history_source:"live exchange history only (scheduled persistent report unavailable)",partial:true,stale:false,generated_at:new Date(partialBacktestAt).toISOString()};
+   return partialBacktestCache;
+  }finally{partialBacktestInFlight=null;}
  })();
- try{return await exitAdvisorInFlight;}finally{exitAdvisorInFlight=null;}
+ const data=await partialBacktestInFlight;
+ return {...data,history_warning:"Scheduled persistent history unavailable: "+reportError};
 }
 async function performance(env){
  if(!env.DB)return {ok:false,error:"Persistent database is not configured.",calls:[],summary:{}};
  const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason,diagnostic_json FROM trade_calls WHERE created_at>=? ORDER BY created_at DESC LIMIT 300").bind(TRACKING_START).all();
  const schemaReady=await hasTrackingSchema(env);
  const usageSnapshot=schemaReady?await env.DB.prepare("SELECT market_observations FROM database_usage_snapshots ORDER BY snapshot_at DESC LIMIT 1").first():null;
- const observationCount=Number(usageSnapshot?.market_observations||0);
- const eligibleScans=(await env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT diagnostic_json FROM market_observations WHERE observed_at>=? ORDER BY observed_at DESC LIMIT 500) WHERE diagnostic_json LIKE '%\"paper_executable\":true%'").bind(TRACKING_START).first())?.n||0;
- const observationSampleSize=Math.min(observationCount,500);
+ const observationCount=usageSnapshot?Number(usageSnapshot.market_observations):null;
+ const observedSample=await env.DB.prepare("SELECT COUNT(*) AS sample_size, SUM(CASE WHEN json_valid(diagnostic_json) THEN CASE WHEN json_extract(diagnostic_json,'$.paper_executable')=1 THEN 1 ELSE 0 END ELSE 0 END) AS eligible FROM (SELECT diagnostic_json FROM market_observations WHERE observed_at>=? ORDER BY observed_at DESC LIMIT 500)").bind(TRACKING_START).first();
+ const observationSampleSize=Number(observedSample?.sample_size||0),eligibleScans=Number(observedSample?.eligible||0);
  const {results:forecasts=[]}=await env.DB.prepare("SELECT ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,status,result,won,settled_at FROM session_forecasts WHERE locked_at>=? ORDER BY locked_at DESC LIMIT 300").bind(TRACKING_START).all();
- const done=results.filter(x=>x.status==="RESOLVED"),wins=done.filter(x=>Number(x.won)===1).length,losses=done.filter(x=>Number(x.won)===0).length;
- const forecastDone=forecasts.filter(x=>x.status==="RESOLVED"),forecastWins=forecastDone.filter(x=>Number(x.won)===1).length;
+ const validWon=x=>x.won!==null&&x.won!==undefined&&[0,1].includes(Number(x.won));
+ const done=results.filter(x=>x.status==="RESOLVED"&&validWon(x)),wins=done.filter(x=>Number(x.won)===1).length,losses=done.filter(x=>Number(x.won)===0).length;
+ const forecastDone=forecasts.filter(x=>x.status==="RESOLVED"&&validWon(x)),forecastWins=forecastDone.filter(x=>Number(x.won)===1).length;
  const qtyOf=x=>{try{return Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{return 1}};
- const pnlRows=done.filter(x=>Number.isFinite(Number(x.net_pnl_per_contract))).map(x=>({time:x.settled_at||x.time,direction:x.direction,pnl:Number(x.net_pnl_per_contract)*qtyOf(x)})).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
+ const pnlRows=done.filter(x=>x.net_pnl_per_contract!==null&&x.net_pnl_per_contract!==undefined&&Number.isFinite(Number(x.net_pnl_per_contract))).map(x=>({time:x.settled_at||x.time,direction:x.direction,pnl:Number(x.net_pnl_per_contract)*qtyOf(x)})).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
  const netValues=pnlRows.map(x=>x.pnl),grossProfit=netValues.filter(x=>x>0).reduce((a,x)=>a+x,0),grossLoss=Math.abs(netValues.filter(x=>x<0).reduce((a,x)=>a+x,0));
  let equity=2000,peak=2000,maxDrawdown=0;for(const value of netValues){equity+=value;peak=Math.max(peak,equity);maxDrawdown=Math.max(maxDrawdown,peak-equity);}
  const netPnl=netValues.reduce((a,x)=>a+x,0);
  let lifecycleCounts=[],lifecycleRows=[];
  if(schemaReady){
   lifecycleCounts=(await env.DB.prepare("SELECT status,COUNT(*) AS n FROM (SELECT status FROM signal_lifecycle ORDER BY started_at DESC LIMIT 500) GROUP BY status").all()).results||[];
-  lifecycleRows=(await env.DB.prepare("SELECT signal_id,ticker,direction,setup,started_at,last_seen_at,status,invalidated_at,invalidation_reason,settled_result,won,settled_at FROM signal_lifecycle ORDER BY started_at DESC LIMIT 50").all()).results||[];
+  lifecycleRows=(await env.DB.prepare("SELECT signal_id,ticker,direction,setup,started_at,last_seen_at,status,invalidated_at,invalidation_reason,settled_result,CASE WHEN settled_result='void' THEN NULL WHEN settled_result='yes' THEN CASE WHEN direction='UP' THEN 1 ELSE 0 END WHEN settled_result='no' THEN CASE WHEN direction='DOWN' THEN 1 ELSE 0 END ELSE won END AS won,settled_at FROM signal_lifecycle ORDER BY started_at DESC LIMIT 50").all()).results||[];
  }
  const lifecycleSummary={total:lifecycleCounts.reduce((sum,x)=>sum+Number(x.n||0),0),active:0,invalidated:0,expired:0,settled:0};
  for(const row of lifecycleCounts){const key=String(row.status||"").toLowerCase();if(key in lifecycleSummary)lifecycleSummary[key]=Number(row.n||0);}
  const latestRow=await env.DB.prepare("SELECT observed_at,direction,setup,diagnostic_json FROM market_observations ORDER BY observed_at DESC LIMIT 1").first();
  let latestObservation=null;
  if(latestRow){let detail={};try{detail=JSON.parse(latestRow.diagnostic_json||"{}")}catch{}latestObservation={observed_at:latestRow.observed_at,direction:latestRow.direction,setup:latestRow.setup,paper_entry:detail.paper_entry||null,paper_executable:!!detail.paper_executable,reasons:detail.reasons||[]};}
- const byDirection=direction=>{const rows=done.filter(x=>x.direction===direction),pnl=pnlRows.filter(x=>x.direction===direction).map(x=>x.pnl),profit=pnl.filter(x=>x>0).reduce((a,x)=>a+x,0),loss=Math.abs(pnl.filter(x=>x<0).reduce((a,x)=>a+x,0)),w=rows.filter(x=>Number(x.won)===1).length;return {settled:rows.length,wins:w,losses:rows.filter(x=>Number(x.won)===0).length,accuracy:rows.length?w/rows.length:null,net_pnl:pnl.reduce((a,x)=>a+x,0),profit_factor:loss>0?profit/loss:null,priced_trades:pnl.length};};
- return {ok:true,calls:results,forecasts,signal_lifecycle:lifecycleRows,signal_lifecycle_summary:{...lifecycleSummary,sample_size:lifecycleSummary.total},signal_lifecycle_schema_ready:schemaReady,learning:buildLearningReport(results),summary:{total:results.length,observations:observationCount,eligible_scans:eligibleScans,eligible_scans_sample_size:observationSampleSize,blocked_scans:Math.max(0,observationSampleSize-eligibleScans),settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:netPnl,profit_factor:grossLoss>0?grossProfit/grossLoss:null,max_drawdown:maxDrawdown,average_net_per_trade:pnlRows.length?netPnl/pnlRows.length:null,by_direction:{UP:byDirection("UP"),DOWN:byDirection("DOWN")},session_forecasts:forecasts.length,forecast_settled:forecastDone.length,forecast_wins:forecastWins,forecast_losses:forecastDone.length-forecastWins,forecast_accuracy:forecastDone.length?forecastWins/forecastDone.length:null,tracking_start:TRACKING_START,latest_observation:latestObservation}};
+ const byDirection=direction=>{const rows=done.filter(x=>x.direction===direction),pnl=pnlRows.filter(x=>x.direction===direction).map(x=>x.pnl),profit=pnl.filter(x=>x>0).reduce((a,x)=>a+x,0),loss=Math.abs(pnl.filter(x=>x<0).reduce((a,x)=>a+x,0)),w=rows.filter(x=>Number(x.won)===1).length;return {settled:rows.length,wins:w,losses:rows.filter(x=>Number(x.won)===0).length,accuracy:rows.length?w/rows.length:null,net_pnl:pnl.length?pnl.reduce((a,x)=>a+x,0):null,profit_factor:loss>0?profit/loss:null,priced_trades:pnl.length};};
+ // Most rows fit without modification. If verbose diagnostics would exceed a
+ // D1 row's safe cache limit, keep the complete ledger intact and project only
+ // the diagnostic fields used by the public chart and paper sizing display.
+ const detailedSize=new TextEncoder().encode(JSON.stringify(results)).length;
+ const compact=detailedSize>1100000;
+ const publicCalls=compact?results.map(x=>{let d={};try{d=JSON.parse(x.diagnostic_json||"{}")}catch{}return {...x,diagnostic_json:JSON.stringify({contracts:d.contracts,metrics:d.metrics,forecast:d.forecast,paper_entry:d.paper_entry,market_flip:d.market_flip,reasons:d.reasons,fee_per_contract:d.fee_per_contract})};}):results;
+ return {ok:true,calls:publicCalls,diagnostic_detail:compact?"SUMMARY":"FULL",sample_scope:"Latest 300 paper calls and 300 session forecasts; not lifetime totals.",forecasts,signal_lifecycle:lifecycleRows,signal_lifecycle_summary:{...lifecycleSummary,sample_size:lifecycleSummary.total},signal_lifecycle_schema_ready:schemaReady,learning:buildLearningReport(results),summary:{total:results.length,observations:observationCount,eligible_scans:eligibleScans,eligible_scans_sample_size:observationSampleSize,blocked_scans:Math.max(0,observationSampleSize-eligibleScans),settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:pnlRows.length?netPnl:null,profit_factor:grossLoss>0?grossProfit/grossLoss:null,max_drawdown:maxDrawdown,average_net_per_trade:pnlRows.length?netPnl/pnlRows.length:null,by_direction:{UP:byDirection("UP"),DOWN:byDirection("DOWN")},session_forecasts:forecasts.length,forecast_settled:forecastDone.length,forecast_wins:forecastWins,forecast_losses:forecastDone.length-forecastWins,forecast_accuracy:forecastDone.length?forecastWins/forecastDone.length:null,tracking_start:TRACKING_START,latest_observation:latestObservation}};
 }
 
 export default {async fetch(request,env,ctx){
@@ -488,16 +536,27 @@ export default {async fetch(request,env,ctx){
   const session=await readSession(request,env.AUTH_SECRET)||{role:"public"};
   if(url.pathname==="/admin"){
     if(session.role!=="admin")return loginPage(true);
-    return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Owner Admin · BTC Dashboard</title><style>*{box-sizing:border-box}body{margin:0;padding:28px;background:#080c14;color:#edf3fb;font:15px/1.6 system-ui}main{max-width:900px;margin:auto}.panel{padding:24px;border:1px solid #34445c;border-radius:18px;background:#121d2d;margin:16px 0}a{color:#a9caff}code{color:#d9c7ff}</style><main><p>OWNER CONSOLE · RESTRICTED</p><h1>Admin & developer area</h1><p>Signed in with administrator access. This page is server-gated and is not available to ordinary site users.</p><section class="panel"><h2>Deployment & runtime</h2><p>Service: <code>kalshi-btc-monitor</code></p><p>Environment: Cloudflare Worker + static assets + D1 database</p><p>Access role: <strong>ADMIN</strong></p><p>Protected endpoints: market snapshot, signal, performance, backtest, visitor stats, and market result.</p></section><section class="panel"><h2>Owner controls</h2><p>Use the dashboard for market monitoring. Source code and deployment history remain available through the connected private GitHub repository.</p><p><a href="/">Open dashboard</a> · <a href="/auth/logout">Sign out</a></p></section></main></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
+    return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b0e13"><title>Owner Console · BTC Dashboard</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:24px 16px;background:radial-gradient(ellipse at top left,#1c2733,#0b0e13 60%);color:#f4f7fa;font:15px/1.55 system-ui,sans-serif}main{max-width:880px;margin:auto}.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#aab3be}h1{font-size:clamp(26px,5vw,38px);margin:.35em 0}.muted{color:#aab3be}.panel,.metric{background:linear-gradient(150deg,#151c25,#10151b);border:1px solid #303946;border-radius:18px;padding:18px}.panel{margin:20px 0}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}.metric small{display:block;color:#aab3be}.metric strong{display:block;font-size:clamp(24px,5vw,42px);line-height:1.25;margin-top:8px;font-variant-numeric:tabular-nums}.live{color:#68e3a4}button,a{color:#c8d7e8}button{border:1px solid #404c5d;border-radius:10px;background:#1e2834;padding:10px 14px;font:inherit;cursor:pointer}.toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.status{font-size:13px}.warn{color:#f6c477}.foot{font-size:12px}.links{display:flex;gap:16px;flex-wrap:wrap}@media(max-width:560px){.metrics{grid-template-columns:1fr}.metric{padding:14px}}
+</style></head><body><main><header><div class="eyebrow">Owner console · restricted</div><h1>Dashboard administration</h1><p class="muted">Owner-only audience analytics and system controls.</p></header><section class="panel" aria-labelledby="audience"><div class="toolbar"><h2 id="audience" style="margin:0;flex:1">Live audience</h2><button id="refreshAudience" type="button">Refresh</button></div><div class="metrics"><div class="metric"><small>Active browsers · last 2 minutes</small><strong id="activeVisitors" class="live">—</strong></div><div class="metric"><small>New browsers today · UTC</small><strong id="todayVisitors">—</strong></div><div class="metric"><small>Recorded browsers · total</small><strong id="totalVisitors">—</strong></div></div><div id="audienceStatus" class="status muted" aria-live="polite">Loading verified counts…</div><p class="muted foot">Approximate active browser count, not unique people or account activity. Only an anonymous random browser ID and first/last seen timestamps are stored. Hidden dashboard tabs do not send recurring heartbeats. No visitor identities, credentials or raw IDs are displayed.</p></section><section class="panel"><h2>Deployment & runtime</h2><p class="muted">Cloudflare Worker, static assets and D1 persistent storage. Trading remains paper-only. Public dashboard viewing is unchanged; audience counts and this page require an admin session.</p><div class="links"><a href="/">Open dashboard</a><a href="/api/health">View collector health</a><a href="/auth/logout">Sign out</a></div></section></main><script>
+const el=id=>document.getElementById(id);let reading=false,hasCounts=false;const fmt=n=>Number.isFinite(n)?n.toLocaleString():"—";
+async function refreshAudience(){if(reading)return;reading=true;try{
+const response=await fetch("/api/visitors/stats",{cache:"no-store",credentials:"same-origin"}),d=await response.json();
+if(!response.ok||d.ok!==true)throw Error(d.error||"Stats unavailable.");
+el("activeVisitors").textContent=fmt(d.active);el("todayVisitors").textContent=fmt(d.today);el("totalVisitors").textContent=fmt(d.total);hasCounts=true;
+el("audienceStatus").className="status muted";el("audienceStatus").textContent="Active as of "+new Date(d.as_of).toLocaleTimeString()+" · totals as of "+new Date(d.totals_as_of||d.as_of).toLocaleTimeString()+".";
+}catch(e){el("audienceStatus").className="status warn";el("audienceStatus").textContent=(hasCounts?"Last verified counts retained; no fresh audience count. ":"Audience count unavailable. ")+e.message;}finally{reading=false;}}
+el("refreshAudience").addEventListener("click",refreshAudience);refreshAudience();setInterval(()=>{if(document.visibilityState!=="hidden")refreshAudience()},45000);document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="hidden")refreshAudience()});
+</script></body></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"same-origin"}});
   }
   if(url.pathname==="/login")return loginPage(false);
   if(url.pathname==="/api/visitors/heartbeat"&&request.method==="POST"){
     if(!env.DB)return json({ok:false,error:"Visitor database is not configured."},503);
     try{
       const body=await request.json(),id=String(body?.visitor_id||"");
-      if(!/^[a-f0-9-]{36}$/i.test(id))return json({ok:false,error:"Invalid anonymous visitor ID."},400);
-      const now=new Date().toISOString();
-      await env.DB.prepare("INSERT INTO site_visitors(visitor_id,first_seen,last_seen) VALUES(?,?,?) ON CONFLICT(visitor_id) DO UPDATE SET last_seen=excluded.last_seen").bind(id,now,now).run();
+      if(!validVisitorId(id))return json({ok:false,error:"Invalid anonymous visitor ID."},400);
+      const now=new Date().toISOString(),minUpdate=new Date(Date.now()-45000).toISOString();
+      await env.DB.prepare("INSERT INTO site_visitors(visitor_id,first_seen,last_seen) VALUES(?,?,?) ON CONFLICT(visitor_id) DO UPDATE SET last_seen=excluded.last_seen WHERE site_visitors.last_seen<=?").bind(id.toLowerCase(),now,now,minUpdate).run();
       return json({ok:true});
     }catch(e){return json({ok:false,error:String(e.message||e)},400);}
   }
@@ -505,14 +564,27 @@ export default {async fetch(request,env,ctx){
     if(session.role!=="admin")return json({ok:false,error:"Administrator access required."},403);
     if(!env.DB)return json({ok:false,error:"Visitor database is not configured."},503);
     try{
-      const now=new Date(),activeSince=new Date(now.getTime()-60000).toISOString();
-      const dayStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate())).toISOString();
-      const [active,total,today]=await Promise.all([
-        env.DB.prepare("SELECT COUNT(*) AS n FROM site_visitors WHERE last_seen>=?").bind(activeSince).first(),
-        env.DB.prepare("SELECT COUNT(*) AS n FROM site_visitors").first(),
-        env.DB.prepare("SELECT COUNT(*) AS n FROM site_visitors WHERE first_seen>=?").bind(dayStart).first()
-      ]);
-      return json({ok:true,active:Number(active?.n||0),total:Number(total?.n||0),today:Number(today?.n||0),as_of:now.toISOString()});
+      if(ownerStatsCache&&Date.now()-ownerStatsAt<45000)return json(ownerStatsCache);
+      if(!ownerStatsInFlight)ownerStatsInFlight=(async()=>{
+        try{
+          const now=new Date(),activeSince=new Date(now.getTime()-ACTIVE_VISITOR_MS).toISOString();
+          const dayStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate())).toISOString();
+          const active=await env.DB.prepare("SELECT COUNT(*) AS n FROM site_visitors WHERE last_seen>=?").bind(activeSince).first();
+          // Active is recalculated frequently; the expensive lifetime COUNT
+          // is cached separately for 15 minutes and labelled with its own date.
+          if(!ownerStatsTotals||Date.now()-ownerStatsTotalsAt>=900000||ownerStatsTotals.dayStart!==dayStart){
+            const [total,today]=await Promise.all([
+             env.DB.prepare("SELECT COUNT(*) AS n FROM site_visitors").first(),
+             env.DB.prepare("SELECT COUNT(*) AS n FROM site_visitors WHERE first_seen>=?").bind(dayStart).first()
+            ]);
+            if(!total||!today)throw new Error("Visitor totals unavailable.");
+            ownerStatsTotals={total:Number(total.n),today:Number(today.n),dayStart,as_of:now.toISOString()};ownerStatsTotalsAt=Date.now();
+          }
+          if(!active)throw new Error("Active visitor count unavailable.");
+          ownerStatsCache={ok:true,active:Number(active.n),total:ownerStatsTotals.total,today:ownerStatsTotals.today,active_window_seconds:ACTIVE_VISITOR_MS/1000,as_of:now.toISOString(),totals_as_of:ownerStatsTotals.as_of,unit:"anonymous browser IDs"};ownerStatsAt=Date.now();return ownerStatsCache;
+        }finally{ownerStatsInFlight=null;}
+      })();
+      return json(await ownerStatsInFlight);
     }catch(e){return json({ok:false,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/health"){
@@ -539,18 +611,17 @@ export default {async fetch(request,env,ctx){
     return json(healthCache);
   }
   if(url.pathname==="/api/performance"){
-    try{
-      if(performanceCache&&Date.now()-performanceCacheAt<180000)return json({...performanceCache,cache_age_ms:Date.now()-performanceCacheAt});
-      if(performanceInFlight)return json(await performanceInFlight);
-      performanceInFlight=performance(env);
-      try{const data=await performanceInFlight;if(data?.ok){performanceCache=data;performanceCacheAt=Date.now();}return json(data);}
-      finally{performanceInFlight=null;}
-    }catch(e){
-      if(performanceCache)return json({...performanceCache,stale:true,warning:"Database temporarily unavailable; showing last successful performance snapshot.",database_error:String(e.message||e)});
-      return json({ok:false,error:String(e.message||e)},502);
-    }
+    const report=await dashboardReports.read(env,"performance");
+    // Never synthesize wins or losses from candles when official settlement
+    // history is unavailable; an older genuine report may be shown as stale.
+    return json(report,report.ok?200:502);
   }
-  if(url.pathname==="/api/backtest"){try{const d=await snapshot(true);let candles=d.candles?.series||[],historySource="live exchange history",historyWarning=null;try{await persistObservation(env,d,{backfill:true});}catch(e){historyWarning="Could not persist the latest observation; continuing with available candles. "+String(e.message||e);}if(env.DB){try{const rows=await env.DB.prepare("SELECT time,open,high,low,close,volume FROM market_candles ORDER BY time DESC LIMIT 10000").all();if((rows.results||[]).length>candles.length)candles=(rows.results||[]).reverse();historySource=(rows.results||[]).length?"persistent minute-candle history":"live exchange history (no stored history yet)";}catch(e){historyWarning=[historyWarning,"Persistent history unavailable; backtest is using the current exchange candle window instead. "+String(e.message||e)].filter(Boolean).join(" ");historySource="live exchange history (D1 temporarily unavailable)";}}return json({ok:true,backtest:backtest15m(candles),candle_source:d.candles?.source||null,candle_count:candles.length,history_source:historySource,history_warning:historyWarning});}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
+  if(url.pathname==="/api/backtest"){
+    const report=await dashboardReports.read(env,"backtest");
+    if(report.ok)return json(report);
+    try{return json(await exchangeOnlyBacktest(report.error));}
+    catch(e){return json({ok:false,error:String(e.message||e),history_warning:report.error},502);}
+  }
   if(url.pathname==="/api/market-result"){
     const ticker=url.searchParams.get("ticker")||"";
     if(!/^KXBTC15M-[A-Z0-9-]+$/i.test(ticker))return json({ok:false,error:"Invalid BTC 15-minute market ticker."},400);
@@ -570,7 +641,17 @@ export default {async fetch(request,env,ctx){
   return env.ASSETS.fetch(request);
 },async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{
  const startedAt=new Date().toISOString(),runId="cron-"+crypto.randomUUID();
- try{const d=await snapshot();await runTrackingCycle(env,d,{runId,startedAt});}
+ try{
+  const d=await snapshot(),scheduledAt=controller?.scheduledTime??Date.now();
+  await runTrackingCycle(env,d,{runId,startedAt,scheduledAt});
+  // Complete the core paper/settlement/health ledger before maintenance or
+  // report generation. Only scheduled invocations may compute large reports.
+  if(env.DB&&isMaintenanceSlot(scheduledAt)&&await hasTrackingSchema(env))await refreshDatabaseUsageSnapshot(env,scheduledAt);
+  if(env.DB&&isReportRefreshSlot(scheduledAt)){
+   try{await refreshDashboardReport(env,"performance",()=>performance(env));}catch(e){console.error("scheduled performance report unavailable",String(e.message||e));}
+   try{await refreshDashboardReport(env,"backtest",()=>persistentBacktest(env,d));}catch(e){console.error("scheduled backtest report unavailable",String(e.message||e));}
+  }
+ }
  catch(e){
   console.error("scheduled tracking failed",String(e));
   try{await retryTracking(()=>recordTrackingRun(env,null,{runId,startedAt,trackingErrors:[String(e.message||e)],settlement:{ok:false,error:"Snapshot collection failed"},attempts:1}));}
