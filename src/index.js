@@ -1,6 +1,6 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
 import { detectMarketFlip, applyMarketFlipProtection } from "./market-flip.js";
-import { createLiveResearchReader } from "./live-research.js";
+import { createUsLiveShadowReader,US_RESEARCH_ID,US_RESEARCH_SOURCE } from "./us-research.js";
 import { evaluatePaperEntry, paperDirectionFromStrategy } from "./trade-decision.js";
 import { buildLearningReport, learningEntryGate } from "./learning.js";
 import { buildExitAdvisor } from "./exit-advisor.js";
@@ -9,17 +9,8 @@ import { createDashboardReportReader, refreshDashboardReport, isReportRefreshSlo
 
 const BASE="https://external-api.kalshi.com/trade-api/v2";
 const TRACKING_START = "1970-01-01T00:00:00.000Z";
-const readLiveResearch=createLiveResearchReader({fetchJson:async url=>{
- const source=new URL(url);
- const alternatives=source.hostname==="data-api.binance.vision"?[source,new URL(source.pathname+source.search,"https://api.binance.com"),new URL(source.pathname+source.search,"https://api1.binance.com")]:[source];
- // All alternatives are global Binance markets; never silently substitute Binance.US for the calibrated model.
- const attempts=alternatives.map(async u=>{
-  const r=await fetch(u,{headers:{Accept:"application/json","User-Agent":"BTC-Kalshi-PaperBot/1.1"},signal:AbortSignal.timeout(5000),cache:"no-store"});
-  if(!r.ok)throw Error(u.hostname+" HTTP "+r.status);
-  return r.json();
- });
- try{return await Promise.any(attempts);}catch(e){throw Error((e.errors||[]).map(x=>String(x.message||x)).join("; ")||"Research input unavailable.");}
-}});
+// Source-matched exploratory research only; the global frozen model remains historical.
+const readLiveResearch=createUsLiveShadowReader();
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
 // Reuse the latest exchange snapshot between rapid browser polls.
 let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
@@ -84,7 +75,7 @@ function depthSize(levels,n=5){if(!Array.isArray(levels))return 0;return levels.
 function topLevels(levels,side="bid",n=5){if(!Array.isArray(levels))return[];return levels.map(row=>[priceDollars(row[0]),Number(row[1]||0)]).filter(row=>row[0]!==null&&row[0]>=0&&row[0]<=1).sort((a,b)=>side==="ask"?a[0]-b[0]:b[0]-a[0]).slice(0,n);}
 function asksFromBids(levels,n=5){return topLevels(levels,"bid",100).map(([p,q])=>[Number((1-p).toFixed(4)),q]).sort((a,b)=>a[0]-b[0]).slice(0,n);}
 async function getBinanceJson(path){
-  const hosts=["https://api.binance.us","https://data-api.binance.vision","https://api.binance.com","https://api1.binance.com","https://api2.binance.com","https://api3.binance.com"];
+  const hosts=["https://api.binance.us"];
   const attempts=hosts.map(async host=>{
     const response=await fetch(host+path,{headers:{"Accept":"application/json","User-Agent":"BTC-Kalshi-PaperBot/1.1"},signal:AbortSignal.timeout(6500),cache:"no-store"});
     if(!response.ok)throw new Error(host+" returned HTTP "+response.status);
@@ -96,7 +87,7 @@ async function getBinanceJson(path){
   catch(error){const messages=(error.errors||[]).map(x=>String(x?.message||x));throw new Error("All Binance public endpoints failed: "+messages.join(" | "));}
 }
 async function getBinanceKlines(limit,minimum=330){
-  const hosts=["https://api.binance.us","https://data-api.binance.vision","https://api.binance.com","https://api1.binance.com","https://api2.binance.com","https://api3.binance.com"];
+  const hosts=["https://api.binance.us"];
   let best=null;const errors=[];
   for(const host of hosts){
     try{
@@ -152,7 +143,7 @@ async function snapshot(includeHistory=false){
       else{
         if(!includeHistory){
           flipQuotesPromise=readFlipQuotes({ticker:market.ticker,open_time:market.open_time},Date.now());
-          researchPromise=readLiveResearch({ticker:market.ticker,open_time:market.open_time,close_time:market.close_time||market.expiration_time,floor_strike:market.floor_strike,cap_strike:market.cap_strike});
+          researchPromise=readLiveResearch({ticker:market.ticker,open_ts:Date.parse(market.open_time)/1000,close_ts:Date.parse(market.close_time||market.expiration_time)/1000,strike:market.floor_strike??market.cap_strike});
         }
         const bookData=await getJson(BASE+"/markets/"+encodeURIComponent(market.ticker)+"/orderbook");
         const book=bookData.orderbook_fp||bookData.orderbook||{};
@@ -202,7 +193,7 @@ async function snapshot(includeHistory=false){
     const healthySpotFeeds=[out.coinbase,out.kraken,out.binance].filter(x=>x?.ok&&Number.isFinite(x.price)).length;
     const flip=detectMarketFlip({market:out.kalshi.market,candles,quoteCandles,now:evaluatedAt,healthySpotFeeds});
     out.signal=applyMarketFlipProtection(out.signal,flip);
-    out.signal.research_candidate=await (researchPromise||Promise.resolve({status:"UNAVAILABLE",mode:"SHADOW_ONLY",direction:"WAIT",eligible:false,reason:"Verified live contract unavailable."}));
+    out.signal.research_candidate=await (researchPromise||Promise.resolve({model:US_RESEARCH_ID,source:US_RESEARCH_SOURCE,exploratory:true,status:"UNAVAILABLE",mode:"SHADOW_ONLY",direction:"WAIT",eligible:false,reason:"Verified live contract unavailable."}));
   }
   // Paper entries must follow the actual strategy decision, never a watch-only forecast bias.
   const liveEntryDirection=paperDirectionFromStrategy(out.signal);
