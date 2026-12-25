@@ -1,0 +1,252 @@
+{
+  "id": "INDEPENDENT_PRICE_FORECAST_V1",
+  "model": {
+    "kind": "price",
+    "l2": 0.01,
+    "m": [
+      -4.844031117813431,
+      0.05033904371746228,
+      -0.04906351613740406,
+      0.11834481378334634,
+      0.13502931736668275,
+      0.2753897674554661,
+      1.1669183783594341,
+      0.35217982795328573,
+      2.4676862570046665,
+      1.5631057843514229,
+      0.6886397289665454,
+      0.013230446298915007,
+      0.07606937961074078,
+      -0.06326686029225319,
+      0.27165142549757937,
+      5.213298361628594
+    ],
+    "s": [
+      14.637237312912893,
+      2.218708943046882,
+      1.2973047828348885,
+      2.438291439650771,
+      2.9050954098529034,
+      4.452754742907226,
+      0.698480026454501,
+      0.42314487830642555,
+      15.55693573298526,
+      0.9139579712341309,
+      1.6508798353330532,
+      0.72182035348122,
+      1.1315904603299782,
+      2.087794802538446,
+      0.8776147530207061,
+      14.509819909892583
+    ],
+    "w": [
+      0.1334322726571385,
+      0.28782386858758274,
+      0.005064331131592227,
+      0.19118128137120735,
+      0.051513749523271916,
+      0.01896343115336396,
+      0.22981190315311947,
+      -0.11572332995089661,
+      -0.03153815235847977,
+      0.07434593073373372,
+      0.011359666328926083,
+      -0.15199712167105042,
+      0.02064394432168288,
+      -0.21518770888817734,
+      0.09353421182559284,
+      -0.03748997308831491
+    ],
+    "b": 0.16998177622256624
+  },
+  "fitCutoff": 1795273200,
+  "validationCutoff": 1795838400,
+  "shadowPreferred": true,
+  "mode": "FORECAST_RESEARCH_ONLY",
+  "watchThreshold": 0.52,
+  "strongThreshold": 0.6,
+  "source": "Binance.US BTCUSDT",
+  "lockedOpenStart": "2026-12-25T21:30:00Z",
+  "method": "quote-free standardized strike/open distances, normalized completed price momentum/volatility, candle wick/volume/reversal features; logistic ridge selected inside training only",
+  "featureNames": [
+    "strike_minus_last_close_over_ATR15",
+    "contract_open_minus_last_close_over_ATR15",
+    "negative_1m_return_over_ATR15",
+    "negative_3m_return_over_ATR15",
+    "negative_5m_return_over_ATR15",
+    "negative_15m_return_over_ATR15",
+    "last_19_close_difference_sd_over_ATR15",
+    "last_high_minus_close_over_candle_range",
+    "last_volume_over_previous_20_mean_volume",
+    "log_ATR15_basis_points",
+    "log_ATR15_over_prior15_mean_range",
+    "normalized_last_wick",
+    "momentum_acceleration_1m_5m",
+    "momentum_acceleration_3m_15m",
+    "momentum_sign_agreement_1m_5m",
+    "absolute_strike_distance_over_ATR15"
+  ],
+  "developmentGate": {
+    "coverage80": true,
+    "fullBeatsNaive1Pp": true,
+    "pairedNaiveNotWorse": true,
+    "pairedStrictWithin2Pp": true
+  },
+  "developmentMetrics": {
+    "all": {
+      "n": 620,
+      "wins": 388,
+      "accuracy": 0.6258064516129033,
+      "coverage": 1,
+      "sides": {
+        "UP": {
+          "n": 276,
+          "wins": 173,
+          "accuracy": 0.6268115942028986
+        },
+        "DOWN": {
+          "n": 344,
+          "wins": 215,
+          "accuracy": 0.625
+        }
+      }
+    },
+    "watch": {
+      "n": 548,
+      "wins": 353,
+      "accuracy": 0.6441605839416058,
+      "coverage": 0.8838709677419355,
+      "sides": {
+        "UP": {
+          "n": 241,
+          "wins": 154,
+          "accuracy": 0.6390041493775933
+        },
+        "DOWN": {
+          "n": 307,
+          "wins": 199,
+          "accuracy": 0.6482084690553745
+        }
+      }
+    },
+    "naive": {
+      "n": 620,
+      "wins": 355,
+      "accuracy": 0.5725806451612904,
+      "coverage": 1,
+      "sides": {
+        "UP": {
+          "n": 525,
+          "wins": 281,
+          "accuracy": 0.5352380952380953
+        },
+        "DOWN": {
+          "n": 95,
+          "wins": 74,
+          "accuracy": 0.7789473684210526
+        }
+      }
+    },
+    "strict": {
+      "n": 216,
+      "wins": 113,
+      "accuracy": 0.5231481481481481,
+      "coverage": 0.34838709677419355,
+      "sides": {
+        "UP": {
+          "n": 98,
+          "wins": 50,
+          "accuracy": 0.5102040816326531
+        },
+        "DOWN": {
+          "n": 118,
+          "wins": 63,
+          "accuracy": 0.5338983050847458
+        }
+      }
+    },
+    "pairedStrict": {
+      "n": 194,
+      "one": {
+        "n": 194,
+        "wins": 121,
+        "accuracy": 0.6237113402061856,
+        "coverage": 1,
+        "sides": {
+          "UP": {
+            "n": 80,
+            "wins": 49,
+            "accuracy": 0.6125
+          },
+          "DOWN": {
+            "n": 114,
+            "wins": 72,
+            "accuracy": 0.631578947368421
+          }
+        }
+      },
+      "two": {
+        "n": 194,
+        "wins": 106,
+        "accuracy": 0.5463917525773195,
+        "coverage": 1,
+        "sides": {
+          "UP": {
+            "n": 87,
+            "wins": 45,
+            "accuracy": 0.5172413793103449
+          },
+          "DOWN": {
+            "n": 107,
+            "wins": 61,
+            "accuracy": 0.5700934579439252
+          }
+        }
+      }
+    },
+    "reversal": {
+      "n": 213,
+      "ofDirectionalWatch": 0.3886861313868613,
+      "model": {
+        "n": 213,
+        "wins": 126,
+        "accuracy": 0.5915492957746479,
+        "coverage": 1,
+        "sides": {
+          "UP": {
+            "n": 0,
+            "wins": 0,
+            "accuracy": null
+          },
+          "DOWN": {
+            "n": 213,
+            "wins": 126,
+            "accuracy": 0.5915492957746479
+          }
+        }
+      },
+      "naive": {
+        "n": 213,
+        "wins": 87,
+        "accuracy": 0.4084507042253521,
+        "coverage": 1,
+        "sides": {
+          "UP": {
+            "n": 213,
+            "wins": 87,
+            "accuracy": 0.4084507042253521
+          },
+          "DOWN": {
+            "n": 0,
+            "wins": 0,
+            "accuracy": null
+          }
+        }
+      }
+    },
+    "brier": 0.22554747258536934,
+    "logLoss": 0.6418249617424034,
+    "ece": 0.03827425336686635
+  },
+  "limitations": "Historical development and stress periods previously viewed; not prospective. No Kalshi quote model input. No actual orders, executable status or P&L."
+}
