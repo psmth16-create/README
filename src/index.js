@@ -87,7 +87,7 @@ async function snapshot(includeHistory=false){
   if(!out.kraken.ok&&candles.length&&String(out.candles.source||"").startsWith("Kraken")){out.kraken.ok=true;out.kraken.price=candles[candles.length-1].close;out.kraken.source="Kraken latest completed 1-minute candle (ticker fallback)";out.kraken.error=null;}
   out.candles.series=candles.slice(includeHistory?-1000:-180);
   out.signal=analyzeMarket({candles,market:out.kalshi.market,orderbook:out.kalshi.orderbook,spotFeeds:{coinbase:out.coinbase,kraken:out.kraken},now:Date.now()});
-  const forecastDirection=["UP","DOWN"].includes(out.signal.forecast?.bias)?out.signal.forecast.bias:null;
+  const forecastDirection=out.signal.direction===out.signal.forecast?.bias?out.signal.direction:null;
   const riskBlock=(out.signal.reasons||[]).find(reason=>/spot feeds disagree|order-book pressure strongly conflicts|No verified active Kalshi contract window/i.test(reason))||null;
   out.signal.paper_entry=evaluatePaperEntry({direction:forecastDirection,market:out.kalshi.market,secondsRemaining:out.signal.seconds_remaining,blockedReason:riskBlock});
   out.signal.paper_executable=out.signal.paper_entry.eligible;
@@ -120,7 +120,8 @@ async function persistSessionForecast(env,d){
  if(row){
   s.locked_forecast=row;
   const riskBlock=(s.reasons||[]).find(reason=>/spot feeds disagree|order-book pressure strongly conflicts|No verified active Kalshi contract window/i.test(reason))||null;
-  s.paper_entry=evaluatePaperEntry({direction:row.direction,market:m,secondsRemaining:s.seconds_remaining,blockedReason:riskBlock});
+  const confirmedEntryDirection=s.direction===row.direction?row.direction:null;
+  s.paper_entry=evaluatePaperEntry({direction:confirmedEntryDirection,market:m,secondsRemaining:s.seconds_remaining,blockedReason:riskBlock});
   s.paper_executable=s.paper_entry.eligible;
  }
  return row||null;
