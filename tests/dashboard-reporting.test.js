@@ -46,7 +46,7 @@ test("only admin owns browser counts; active interval, anonymous UUID and heartb
  const env={ADMIN_PASSWORD:"test-admin-password",AUTH_SECRET:"test-owner-session-secret",DB};
  const anon=await worker.fetch(new Request("https://dashboard.test/api/visitors/stats"),env,{});
  assert.equal(anon.status,401);assert.equal(counts.length,0);
- const login=await worker.fetch(new Request("https://dashboard.test/auth/admin",{method:"POST",body:new URLSearchParams({password:env.ADMIN_PASSWORD})}),env,{});
+ const login=await worker.fetch(new Request("https://dashboard.test/auth/admin",{method:"POST",headers:{Origin:"https://dashboard.test"},body:new URLSearchParams({password:env.ADMIN_PASSWORD})}),env,{});
  assert.equal(login.status,303);const Cookie=login.headers.get("Set-Cookie").split(";")[0];
  const response=await worker.fetch(new Request("https://dashboard.test/api/visitors/stats",{headers:{Cookie}}),env,{});
  assert.equal(response.status,200);const d=await response.json();assert.equal(d.active,7);assert.equal(d.active_window_seconds,120);assert.equal(d.unit,"anonymous browser IDs");assert.equal(ACTIVE_VISITOR_MS,120000);

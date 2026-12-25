@@ -19,3 +19,10 @@ migrations_dir = "migrations"
 
 [triggers]
 crons = ["* * * * *"]
+
+[durable_objects]
+bindings = [{ name = "VISITOR_ADMISSIONS", class_name = "VisitorAdmissions" }]
+
+[[migrations]]
+tag = "visitor-admission-v1"
+new_sqlite_classes = ["VisitorAdmissions"]
