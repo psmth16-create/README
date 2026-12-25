@@ -31,6 +31,7 @@ jobs:
       - name: Allow deployment workflow to finish after a push
         run: sleep 90
       - name: Check production Worker, D1, Kalshi, spot feeds and candles
+        if: ${{ !cancelled() }}
         run: node scripts/production-health-check.mjs
         env:
           DASHBOARD_URL: https://autumn-dawn-7169.psmth16.workers.dev
