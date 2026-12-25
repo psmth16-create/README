@@ -113,16 +113,27 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  const contractOpen=market?.open_time?Date.parse(market.open_time):null;
  const windowOpenCandle=Number.isFinite(contractOpen)?clean.find(c=>c.time<=contractOpen&&c.time+60000>contractOpen)||clean.find(c=>c.time>=contractOpen&&c.time<contractOpen+60000):null;
  const windowOpenPrice=windowOpenCandle?.open??null;
- let scalpDirection=upBreak&&mac?.histogram>0?"UP":downBreak&&mac?.histogram<0?"DOWN":"WAIT";
+ // Scalp is a separate short-horizon read. Confirm reversals with structure,
+ // candle close, EMA reclaim/rejection, MACD, RSI and participation; never rewrite
+ // the locked 15-minute forecast from a scalp signal.
+ const scalpUpReversal=(downFakeout||upSweep)&&last.close>last.open&&closePosition>=.65&&last.close>one.ema9&&mac?.histogram>0&&r1!==null&&r1>=35&&r1<=70&&volRatio!==null&&volRatio>=.85;
+ const scalpDownReversal=(upFakeout||downSweep)&&last.close<last.open&&closePosition<=.35&&last.close<one.ema9&&mac?.histogram<0&&r1!==null&&r1>=30&&r1<=65&&volRatio!==null&&volRatio>=.85;
+ const scalpUpContinuation=upBreak&&mac?.histogram>0&&r1!==null&&r1>30&&r1<75;
+ const scalpDownContinuation=downBreak&&mac?.histogram<0&&r1!==null&&r1>25&&r1<70;
+ let scalpDirection="WAIT",scalpSetup="NONE",scalpConfirmation="No confirmed scalp trigger.";
+ if(scalpUpReversal){scalpDirection="UP";scalpSetup="CONFIRMED BULLISH REVERSAL";scalpConfirmation="Failed downside break/reclaim, bullish close above 1m EMA9, positive MACD, non-exhausted RSI and at least 0.85x volume.";}
+ else if(scalpDownReversal){scalpDirection="DOWN";scalpSetup="CONFIRMED BEARISH REVERSAL";scalpConfirmation="Failed upside break/rejection, bearish close below 1m EMA9, negative MACD, non-exhausted RSI and at least 0.85x volume.";}
+ else if(scalpUpContinuation){scalpDirection="UP";scalpSetup="VOLUME CONFIRMED 1M BREAK";scalpConfirmation="Completed 1m close above prior 10-candle high with positive MACD, RSI confirmation and volume expansion.";}
+ else if(scalpDownContinuation){scalpDirection="DOWN";scalpSetup="VOLUME CONFIRMED 1M BREAK";scalpConfirmation="Completed 1m close below prior 10-candle low with negative MACD, RSI confirmation and volume expansion.";}
  const scalpInvalidation=scalpDirection==="UP"?last.low:scalpDirection==="DOWN"?last.high:null;
- const scalpTrigger=scalpDirection==="UP"?priorHigh:scalpDirection==="DOWN"?priorLow:null;
+ const scalpTrigger=scalpDirection==="UP"?(scalpSetup.includes("REVERSAL")?last.close:priorHigh):scalpDirection==="DOWN"?(scalpSetup.includes("REVERSAL")?last.close:priorLow):null;
  const scalpRisk=scalpTrigger!==null&&scalpInvalidation!==null?Math.abs(scalpTrigger-scalpInvalidation):null;
  const scalpTarget=scalpTrigger!==null&&scalpRisk>0?(scalpDirection==="UP"?scalpTrigger+scalpRisk:scalpTrigger-scalpRisk):null;
  const quoteDollars=v=>{if(v===null||v===undefined||v==="")return null;const n=Number(v);return Number.isFinite(n)?(n>1?n/100:n):null;};
  const scalpAsk=market?(scalpDirection==="UP"?quoteDollars(market.yes_ask_dollars??market.yes_ask):scalpDirection==="DOWN"?quoteDollars(market.no_ask_dollars??market.no_ask):null):null;
  const scalpBid=market?(scalpDirection==="UP"?quoteDollars(market.yes_bid_dollars??market.yes_bid):scalpDirection==="DOWN"?quoteDollars(market.no_bid_dollars??market.no_bid):null):null;
  const scalpFee=scalpAsk!==null&&scalpAsk>0&&scalpAsk<1?Math.ceil((.07*scalpAsk*(1-scalpAsk)-1e-10)*100)/100:null;
- const scalp={direction:scalpDirection,setup:scalpDirection==="WAIT"?"NONE":"VOLUME CONFIRMED 1M BREAK",trigger:scalpTrigger,invalidation:scalpInvalidation,target:scalpTarget,duration_minutes:3,cutoff_seconds:seconds===null?null:Math.min(180,seconds),quality_score:scalpDirection==="WAIT"?null:Math.min(100,Math.round(45+(volRatio||0)*12+(upFrames>=3&&scalpDirection==="UP"||downFrames>=3&&scalpDirection==="DOWN"?12:0))),confirmation:scalpDirection==="WAIT"?"No confirmed volume breakout.":(scalpDirection==="UP"?"Completed 1m close above prior 10-candle high with positive MACD and volume expansion.":"Completed 1m close below prior 10-candle low with negative MACD and volume expansion."),contract_side:scalpDirection==="UP"?"UP contract":scalpDirection==="DOWN"?"DOWN contract":null,contract_entry_ask:scalpAsk,contract_bid:scalpBid,estimated_fee:scalpFee,contract_target:null,contract_stop:null,warning:"BTC target/stop are chart levels. Kalshi exit target/stop are unavailable without time-series contract quote history; do not invent them."};
+ const scalp={direction:scalpDirection,setup:scalpSetup,trigger:scalpTrigger,invalidation:scalpInvalidation,target:scalpTarget,duration_minutes:3,cutoff_seconds:seconds===null?null:Math.min(180,seconds),quality_score:scalpDirection==="WAIT"?null:Math.min(100,Math.round(42+(volRatio||0)*12+(upFrames>=3&&scalpDirection==="UP"||downFrames>=3&&scalpDirection==="DOWN"?12:0)+(scalpSetup.includes("REVERSAL")?10:0))),confirmation:scalpConfirmation,contract_side:scalpDirection==="UP"?"UP contract":scalpDirection==="DOWN"?"DOWN contract":null,contract_entry_ask:scalpAsk,contract_bid:scalpBid,estimated_fee:scalpFee,contract_target:null,contract_stop:null,warning:"Scalp is independent of the 15-minute forecast. A reversal needs multiple confirming signals; BTC chart levels are not Kalshi exit quotes."};
  if(seconds!==null&&seconds<45){scalp.direction="WAIT";scalp.setup="NONE";scalp.warning="NO SCALP AVAILABLE · less than 45 seconds remain.";}
  const invalidation=direction==="UP"?Math.min(last.low,prev.low):direction==="DOWN"?Math.max(last.high,prev.high):null;
  const mainRisk=direction==="UP"||direction==="DOWN"?Math.abs(last.close-invalidation):null;
