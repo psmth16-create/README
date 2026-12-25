@@ -14,17 +14,29 @@ async function getCachedSnapshot(){
 }
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...CORS,"Content-Type":"application/json"}});
 async function getJson(url,init={}){
-  const r=await fetch(url,{...init,signal:init.signal||AbortSignal.timeout(8000),headers:{"Accept":"application/json",...(init.headers||{})}});
-  if(!r.ok)throw new Error("HTTP "+r.status+" from "+new URL(url).hostname);
-  return r.json();
+  let lastError=null;
+  for(let attempt=0;attempt<3;attempt++){
+    try{
+      const r=await fetch(url,{...init,signal:AbortSignal.timeout(8000),headers:{"Accept":"application/json",...(init.headers||{})}});
+      if(!r.ok){
+        const error=new Error("HTTP "+r.status+" from "+new URL(url).hostname);
+        if(r.status<500&&r.status!==429)throw Object.assign(error,{permanent:true});
+        lastError=error;
+      }else return await r.json();
+    }catch(e){lastError=e;if(e?.permanent)throw e;}
+  }
+  throw lastError||new Error("Request failed after 3 attempts.");
 }
 function binanceCandle(row){return {time:Number(row[0]),open:Number(row[1]),high:Number(row[2]),low:Number(row[3]),close:Number(row[4]),volume:Number(row[5])};}
 function coinbaseCandle(row){return {time:Number(row[0])*1000,low:Number(row[1]),high:Number(row[2]),open:Number(row[3]),close:Number(row[4]),volume:Number(row[5])};}
 function krakenCandle(row){return {time:Number(row[0])*1000,open:Number(row[1]),high:Number(row[2]),low:Number(row[3]),close:Number(row[4]),volume:Number(row[6])};}
 function firstKrakenResult(result){return result?.result?Object.entries(result.result).find(([key])=>key!=="last")?.[1]:null;}
-function bestBid(levels){if(!Array.isArray(levels)||!levels.length)return null;return Number(levels.reduce((a,b)=>Number(b[0])>Number(a[0])?b:a,levels[0])[0]);}
-function topSize(levels){if(!Array.isArray(levels)||!levels.length)return null;return Number(levels.reduce((a,b)=>Number(b[0])>Number(a[0])?b:a,levels[0])[1]);}
-function depthSize(levels,n=5){if(!Array.isArray(levels))return 0;return levels.slice().sort((a,b)=>Number(b[0])-Number(a[0])).slice(0,n).reduce((sum,row)=>sum+Number(row[1]||0),0);}
+function priceDollars(value){const n=Number(value);return Number.isFinite(n)?(n>1?n/100:n):null;}
+function bestBid(levels){if(!Array.isArray(levels)||!levels.length)return null;return levels.reduce((best,row)=>priceDollars(row[0])>(priceDollars(best?.[0])??-Infinity)?row:best,levels[0])?priceDollars(levels.reduce((best,row)=>priceDollars(row[0])>priceDollars(best[0])?row:best,levels[0])[0]):null;}
+function topSize(levels){if(!Array.isArray(levels)||!levels.length)return null;return Number(levels.reduce((a,b)=>priceDollars(b[0])>priceDollars(a[0])?b:a,levels[0])[1]);}
+function depthSize(levels,n=5){if(!Array.isArray(levels))return 0;return levels.slice().sort((a,b)=>priceDollars(b[0])-priceDollars(a[0])).slice(0,n).reduce((sum,row)=>sum+Number(row[1]||0),0);}
+function topLevels(levels,side="bid",n=5){if(!Array.isArray(levels))return[];return levels.map(row=>[priceDollars(row[0]),Number(row[1]||0)]).filter(row=>row[0]!==null&&row[0]>=0&&row[0]<=1).sort((a,b)=>side==="ask"?a[0]-b[0]:b[0]-a[0]).slice(0,n);}
+function asksFromBids(levels,n=5){return topLevels(levels,"bid",100).map(([p,q])=>[Number((1-p).toFixed(4)),q]).sort((a,b)=>a[0]-b[0]).slice(0,n);}
 async function snapshot(includeHistory=false){
   const results=await Promise.allSettled([
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
@@ -49,7 +61,7 @@ async function snapshot(includeHistory=false){
         const book=bookData.orderbook_fp||bookData.orderbook||{};
         const yes=book.yes_dollars||book.yes||[],no=book.no_dollars||book.no||[];
         const yb=bestBid(yes),nb=bestBid(no);
-        const orderbook={yes_bids:yes,no_bids:no,yes_bid_size:depthSize(yes),no_bid_size:depthSize(no),yes_best_size:topSize(yes),no_best_size:topSize(no),yes_ask:nb===null?null:1-nb,no_ask:yb===null?null:1-yb};
+        const orderbook={yes_bids:yes,no_bids:no,yes_bids_top:topLevels(yes),yes_asks_top:asksFromBids(no),no_bids_top:topLevels(no),no_asks_top:asksFromBids(yes),yes_bid_size:depthSize(yes),no_bid_size:depthSize(no),yes_ask_size:depthSize(no),no_ask_size:depthSize(yes),yes_best_size:topSize(yes),no_best_size:topSize(no),yes_ask:nb===null?null:1-nb,no_ask:yb===null?null:1-yb};
         out.kalshi={ok:true,market:{
           ticker:market.ticker,title:market.title||market.subtitle||market.ticker,
           close_time:market.close_time||market.expiration_time||market.latest_expiration_time||null,open_time:market.open_time||null,
@@ -181,7 +193,12 @@ async function performance(env){
  const {results:forecasts=[]}=await env.DB.prepare("SELECT ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,status,result,won,settled_at FROM session_forecasts WHERE locked_at>=? ORDER BY locked_at DESC LIMIT 1000").bind(TRACKING_START).all();
  const done=results.filter(x=>x.status==="RESOLVED"),wins=done.filter(x=>x.won===1).length,losses=done.filter(x=>x.won===0).length;
  const forecastDone=forecasts.filter(x=>x.status==="RESOLVED"),forecastWins=forecastDone.filter(x=>x.won===1).length;
- return {ok:true,calls:results,forecasts,summary:{total:results.length,observations:observationCount,settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:done.reduce((a,x)=>{let q=1;try{q=Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{}return a+(Number(x.net_pnl_per_contract)||0)*q;},0),session_forecasts:forecasts.length,forecast_settled:forecastDone.length,forecast_wins:forecastWins,forecast_losses:forecastDone.length-forecastWins,forecast_accuracy:forecastDone.length?forecastWins/forecastDone.length:null}};
+ const qtyOf=x=>{try{return Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{return 1}};
+ const pnlRows=done.filter(x=>Number.isFinite(Number(x.net_pnl_per_contract))).map(x=>({time:x.settled_at||x.time,pnl:Number(x.net_pnl_per_contract)*qtyOf(x)})).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
+ const netValues=pnlRows.map(x=>x.pnl),grossProfit=netValues.filter(x=>x>0).reduce((a,x)=>a+x,0),grossLoss=Math.abs(netValues.filter(x=>x<0).reduce((a,x)=>a+x,0));
+ let equity=2000,peak=2000,maxDrawdown=0;for(const value of netValues){equity+=value;peak=Math.max(peak,equity);maxDrawdown=Math.max(maxDrawdown,peak-equity);}
+ const netPnl=netValues.reduce((a,x)=>a+x,0);
+ return {ok:true,calls:results,forecasts,summary:{total:results.length,observations:observationCount,settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:netPnl,profit_factor:grossLoss>0?grossProfit/grossLoss:null,max_drawdown:maxDrawdown,average_net_per_trade:pnlRows.length?netPnl/pnlRows.length:null,session_forecasts:forecasts.length,forecast_settled:forecastDone.length,forecast_wins:forecastWins,forecast_losses:forecastDone.length-forecastWins,forecast_accuracy:forecastDone.length?forecastWins/forecastDone.length:null,tracking_start:TRACKING_START}};
 }
 
 export default {async fetch(request,env,ctx){
