@@ -350,3 +350,16 @@ test('reference clock and core age use server time plus conservative latency, ne
  assert.equal(ctx.snapshotAgeAtReceipt({...payload,timestamp:'bad'},sample),Infinity);
  assert.equal(ctx.updateServerClock(payload,0,500,now+200).unsafe,false);
 });
+
+test('history candle renderer never reads live spot opacity variables',()=>{
+ const occurrences=script.match(/svg\.style\.opacity=fresh\?"1":last\?"\.55":"1"/g)||[];
+ assert.equal(occurrences.length,1);
+ assert.doesNotMatch(extract('function drawCandles(','function setMarketChartMode('),/style\.opacity=fresh/);
+ const nodes=new Proxy({}, {get:(o,k)=>o[k]??={checked:false,style:{},textContent:"",innerHTML:"",getBoundingClientRect(){return{width:700};},setAttribute(){}}});
+ const ctx=vm.createContext({Date,Number,Math,Map,JSON,$:k=>nodes[k],document:{querySelectorAll:()=>[]},chartMarket:{},chartMetrics:{},chartSeries:[],chartOffset:0,chartWindow:30,chartFrame:null,chartHoverTime:null,paperLogs:[],updateLightweightChart(){},showChartCandle(){}});
+ vm.runInContext(script.split('\n').find(l=>l.startsWith('function emaSeries('))+extract('function cleanChartSeries(','function lightweightRows(')+extract('function chartDollarLabel(','function showChartCandle('),ctx);
+ const candles=[{time:now-120000,open:90100,high:90110,low:90090,close:90102,volume:2},{time:now-60000,open:90102,high:90112,low:90095,close:90105,volume:3}];
+ assert.doesNotThrow(()=>ctx.drawCandles(candles,{floor_strike:90100},{}));
+ assert.equal(ctx.chartFrame.data.length,2);assert.match(nodes.priceChart.innerHTML,/pricePlotClip/);assert.match(nodes.chartLastPrice.textContent,/90,105/);
+
+});

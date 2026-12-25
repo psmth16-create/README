@@ -1515,7 +1515,7 @@ function drawCandles(series,market=null,metrics=null){
  chartSeries=cleanChartSeries(series);updateLightweightChart(chartSeries,market);
  if(priorEnd){const idx=chartSeries.findIndex(c=>c.time===priorEnd);if(idx>=0)chartOffset=chartSeries.length-idx-1;}
  const natural=Math.round(svg.getBoundingClientRect().width||svg.parentElement?.clientWidth||820),w=Math.max(295,natural),mobile=w<560,h=mobile?320:375;
- svg.setAttribute("viewBox","0 0 "+w+" "+h);svg.style.opacity=fresh?"1":last?".55":"1";
+ svg.setAttribute("viewBox","0 0 "+w+" "+h);
  if(chartWindow===null)chartWindow=30;
  if(chartSeries.length<2){$("chartLastPrice").textContent="—";$("chartMove").textContent="Awaiting candles";svg.innerHTML='<text x="'+w/2+'" y="'+h/2+'" text-anchor="middle" fill="#a0adba" font-size="13">Awaiting completed candle data</text>';$("chartReadout").textContent="No verified candles.";chartFrame=null;return;}
  chartOffset=Math.max(0,Math.min(Math.max(0,chartSeries.length-2),chartOffset));
