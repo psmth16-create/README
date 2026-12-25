@@ -164,7 +164,9 @@ test("owner UI keeps success and failure messages, re-enables actions, separates
  const row=get("admissionPending").children[0];assert.equal(row.children[0].textContent,"Test device");row.querySelectorAll("button")[0].listeners.click();
  await wait(()=>get("admissionApprovedCount").textContent==="(1)");assert.match(get("admissionApproved").children[0].children[1].textContent,/Approved/);
  assert.match(await (await s.fetch("/",{headers:{Cookie:visitor}})).text(),/PRIVATE_DASHBOARD/);
- get("admissionApproved").children[0].querySelectorAll("button")[0].listeners.click();await wait(()=>get("admissionApprovedCount").textContent==="(0)");
+ const card=get("admissionApproved").children[0];assert.match(card.children[2].textContent,/remaining/);assert.match(card.children[1].textContent,/Expires/);
+ card.querySelectorAll("button").find(b=>b.textContent==="Renew 48h").listeners.click();await wait(()=>get("admissionFeedback").textContent.includes("renewed")&&get("admissionApproved").children[0].children[1].textContent.includes("Renewed"));
+ get("admissionApproved").children[0].querySelectorAll("button").find(b=>b.textContent==="Kick device").listeners.click();await wait(()=>get("admissionApprovedCount").textContent==="(0)");
  assert.equal((await s.fetch("/api/snapshot",{headers:{Cookie:visitor}})).status,401);
  assert.match(get("admissionFeedback").textContent,/Device kicked/);
 });
@@ -211,4 +213,29 @@ test("optional BRTI is never requested nor exposed to approved visitors, monitor
   const monitor=await s.fetch(visible,{headers:{Authorization:"Bearer "+s.env.MONITOR_TOKEN}});assert.equal((await monitor.json()).kalshi_reference,undefined);assert.equal(perpsCalls,1);
 
  }finally{globalThis.fetch=original;}
+});
+
+test("approved visitors get exactly 48 hours from approval, can be renewed, and the browser ticket cannot outlive DO approval",async()=>{
+ const s=setup(),owner=await s.login(),p="separate visitor password",ms=48*60*60*1000;
+ await s.ownerAction(owner,{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:p});await s.ownerAction(owner,{action:"enable"});
+ const request=await s.form("/auth/login",{password:p,label:"Two day device"});assert.match(request.headers.get("Set-Cookie"),/Max-Age=604800/);
+ const visitor=s.cookies(request),record=(await s.getOwner(owner)).records[0];
+ assert.equal((await s.ownerAction(owner,{action:"renew",id:record.id})).status,409);
+ await s.ownerAction(owner,{action:"approve",id:record.id});
+ const approved=(await s.getOwner(owner)).records[0];
+ assert.equal(approved.expiresAt-approved.approvedAt,ms);
+ // Existing approvals are not extended or shortened by reading state; explicit renewal only.
+ const stored=s.state.get("admissions");stored.records[0].expiresAt=Date.now()+6*60*60*1000;s.state.set("admissions",stored);
+ assert.equal((await s.getOwner(owner)).records[0].expiresAt,stored.records[0].expiresAt);
+ await s.ownerAction(owner,{action:"renew",id:record.id});
+ const renewed=(await s.getOwner(owner)).records[0];
+ assert.equal(renewed.expiresAt-renewed.renewedAt,ms);assert.ok(renewed.expiresAt>stored.records[0].expiresAt);
+ const realNow=Date.now;
+ try{
+   Date.now=()=>renewed.expiresAt-1;
+   assert.match(await (await s.fetch("/",{headers:{Cookie:visitor}})).text(),/PRIVATE_DASHBOARD/);
+   Date.now=()=>renewed.expiresAt;
+   assert.equal((await s.fetch("/api/snapshot",{headers:{Cookie:visitor}})).status,401);
+ }finally{Date.now=realNow;}
+ assert.match(await (await s.fetch("/",{headers:{Cookie:owner}})).text(),/PRIVATE_DASHBOARD/);
 });
