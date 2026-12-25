@@ -610,9 +610,9 @@ body,button,input,select,h1,h2,h3,.value,.metric b,.simple-tile strong,.quote st
 body{letter-spacing:-.012em!important}h1,h2,h3{font-weight:650!important;letter-spacing:-.025em!important}.market-summary .simple-tile>span{font-weight:550!important;letter-spacing:0!important}.market-summary .simple-tile strong,.market-summary .trade-summary #signalDirection,.market-summary .decision-hero #simpleAction{font-weight:650!important;letter-spacing:-.035em!important}.market-summary .simple-tile strong,.chart-quote strong,.ticket-preview b,.ticket-amount input,.metric b{font-variant-numeric:tabular-nums!important}.ticket-heading .eyebrow,.ticket-preview span,.chart-quote span{letter-spacing:0!important;font-weight:500!important}.ticket-heading h3{font-weight:650!important}
 /* Real silent rain-glass background; disable all legacy synthetic streak layers. */
 html,body{background:#0b0d10!important}
-body{background:radial-gradient(ellipse at 50% -15%,#202a32,#0b0d10 73%)!important;isolation:isolate!important}
+body{background:radial-gradient(ellipse at 50% -15%,#192026,#0b0d10 73%)!important;isolation:isolate!important}
 body::before,body::after{content:none!important;display:none!important;animation:none!important;opacity:0!important;background:none!important;will-change:auto!important}
-#rainGlass{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;object-fit:cover!important;z-index:0!important;pointer-events:none!important;opacity:.52!important;filter:brightness(.72) saturate(.35)!important;user-select:none}
+#rainGlass{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;object-fit:cover!important;z-index:0!important;pointer-events:none!important;opacity:.40!important;filter:brightness(.84) contrast(1.08) saturate(.10)!important;object-position:center center!important;user-select:none}
 main{position:relative!important;z-index:1!important}
 .top,.card,.market-workspace,.forecast-workspace{background:rgba(18,22,28,.97)!important;backdrop-filter:none!important}
 @media(prefers-reduced-motion:reduce){#rainGlass{display:none!important}}
@@ -638,6 +638,24 @@ main{position:relative!important;z-index:1!important}
 @media(max-width:390px){.market-summary .simple-tile strong,.market-summary .trade-summary #signalDirection{font-size:17px!important}.market-summary .decision-hero #simpleAction{font-size:20px!important}.market-prices-hero strong{font-size:24px}}
 #manualEntryEstimate[hidden],#manualQuoteState[hidden],#manualFeeBreakdown[hidden]{display:none!important}/* Version notices never reload the page automatically. */
 .release-banner{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:5px 10px;margin:0 0 8px;background:#1c242d;border:1px solid #3b4b5b;border-radius:8px;color:#d2e1ef;font-size:11px;line-height:1.3}.release-banner[hidden],#releaseBannerNote[hidden]{display:none!important}.release-banner button{background:#344a5e;color:#eaf3fc;border:1px solid #607b93;border-radius:6px;padding:4px 9px;font-size:11px;font-weight:650;cursor:pointer}.release-banner small{flex:1 0 100%;color:#e2cba0;text-align:right}
+/* Compact directional outlook with pending levels concealed until genuinely available. */
+#forecastWorkspace{padding:12px 16px!important;margin-top:10px!important;border-color:#2b3035!important;background:rgba(14,17,20,.97)!important}
+#forecastWorkspace .market-workspace-head{display:none!important}
+#forecastWorkspace .forecast-strip{display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;gap:16px!important;align-items:center!important}
+#forecastWorkspace .forecast-main{padding:0!important;background:none!important;gap:4px!important;min-width:0!important}
+#forecastWorkspace .forecast-kicker{font-size:10px!important;letter-spacing:.06em!important;font-weight:600!important;color:#9ca5af!important}
+#forecastWorkspace .forecast-main strong{font-size:20px!important;line-height:1.25!important;margin:0!important;font-weight:650!important}
+#forecastWorkspace #simpleForecastScore{font-size:12px!important;line-height:1.45!important;color:#b7bec5!important;overflow-wrap:anywhere}
+#forecastWorkspace .forecast-levels{display:flex!important;gap:18px!important;align-items:flex-start!important;flex-wrap:wrap!important;max-width:360px}
+#forecastWorkspace .forecast-levels[hidden],#forecastWorkspace .forecast-level[hidden]{display:none!important}
+#forecastWorkspace .forecast-level{padding:0 0 0 14px!important;background:none!important;border-radius:0!important;border-left:1px solid #343a40!important;gap:4px!important;min-width:0}
+#forecastWorkspace .forecast-level>span{font-size:10px!important;letter-spacing:0!important;font-weight:500!important;color:#a6aeb7!important;text-transform:none!important}
+#forecastWorkspace .forecast-level strong{font-size:15px!important;font-weight:600!important;line-height:1.25!important}
+#forecastWorkspace .forecast-more{margin-top:9px!important;border-top:1px solid #242a30!important}
+#forecastWorkspace .forecast-more>summary{font-size:11px!important;padding:7px 0 0!important;color:#aab3bd!important}
+#forecastWorkspace .forecast-timing{margin:8px 0 2px!important;font-size:11px!important;color:#acb5bf!important;line-height:1.5!important;overflow-wrap:anywhere}
+@media(max-width:850px){#forecastWorkspace{padding:12px!important}#forecastWorkspace .forecast-strip{grid-template-columns:1fr!important;gap:10px!important}#forecastWorkspace .forecast-levels{max-width:100%!important;gap:12px!important}#forecastWorkspace .forecast-main{grid-column:auto!important}}
+
 </style></head>
 <body><video id="rainGlass" aria-hidden="true" tabindex="-1" autoplay muted loop playsinline preload="metadata" src="/rain-glass.webm"></video><main>
 <header class="top"><div class="brand"><div class="logo">₿</div><div><h1>BTC / Kalshi Intelligence</h1><div class="sub">LIVE MARKET INTELLIGENCE · AUTOMATED 15-MIN CHECKS</div></div></div><a class="button admin-link" href="/admin">Owner admin</a><a class="button" href="/auth/logout">Sign out</a><button class="button" id="advancedToggle" type="button">Show diagnostics</button><div id="connection" class="status"><i class="dot"></i><span>Connecting</span></div></header>
@@ -699,11 +717,13 @@ main{position:relative!important;z-index:1!important}
 <div class="forecast-workspace" id="forecastWorkspace">
  <div class="market-workspace-head"><div><div class="simple-kicker">DIRECTIONAL OUTLOOK</div><h2>15-minute forecast</h2><p>One forecast with its confirmation and invalidation levels.</p></div></div>
  <div class="forecast-strip" aria-label="15-minute forecast and price trigger">
-  <div class="forecast-main"><span class="forecast-kicker">15-MINUTE FORECAST</span><strong id="simpleForecastDirection">WAIT</strong><span id="simpleForecastScore">Waiting for completed candles</span></div>
-  <div class="forecast-level"><span>BTC trigger price</span><strong id="simpleTrigger">—</strong><small id="simpleTriggerRule">No confirmed breakout trigger yet.</small></div>
-  <div class="forecast-level"><span>Invalidation price</span><strong id="simpleInvalidation">—</strong><small>Level that cancels the directional setup.</small></div>
+  <div class="forecast-main"><span class="forecast-kicker">15-minute forecast</span><strong id="simpleForecastDirection">Awaiting confirmation</strong><span id="simpleForecastScore">Waiting for verified market data.</span></div>
+  <div class="forecast-levels" id="forecastLevels" hidden>
+   <div class="forecast-level" id="forecastTriggerLevel" hidden><span>BTC trigger</span><strong id="simpleTrigger">—</strong></div>
+   <div class="forecast-level" id="forecastInvalidationLevel" hidden><span>Invalidation</span><strong id="simpleInvalidation">—</strong></div>
+  </div>
  </div>
-<details class="forecast-more"><summary>Forecast scorecard &amp; entry diagnostics</summary><div class="forecast-detail-grid"><div class="card span-4"><div class="cardhead"><h2>Forecast scorecard</h2><span class="pill" id="biasStatus">SCANNING</span></div><div class="value signal neutral" id="biasDirection">NEUTRAL</div><div class="small" id="biasReason">Forecasting the selected 15-minute session.</div><div class="small" id="lockedForecastLog">No session forecast has been locked yet.</div><div class="metricgrid" style="grid-template-columns:1fr 1fr"><div class="metric"><span>Forecast score</span><b id="biasScore">—</b></div><div class="metric"><span>Aligned frames</span><b id="biasFrames">—</b></div></div><div class="small" id="entryPlan">Waiting for entry conditions.</div><div class="small" id="downGateStatus">DOWN gate: waiting for market data.</div></div></div></details>
+<details class="forecast-more"><summary>Decision timing &amp; forecast diagnostics</summary><p class="forecast-timing" id="simpleTriggerRule">No confirmed breakout trigger yet.</p><p class="forecast-timing" id="forecastNextCheck">Next check: awaiting verified data.</p><div class="forecast-detail-grid"><div class="card span-4"><div class="cardhead"><h2>Forecast scorecard</h2><span class="pill" id="biasStatus">SCANNING</span></div><div class="value signal neutral" id="biasDirection">NEUTRAL</div><div class="small" id="biasReason">Forecasting the selected 15-minute session.</div><div class="small" id="lockedForecastLog">No session forecast has been locked yet.</div><div class="metricgrid" style="grid-template-columns:1fr 1fr"><div class="metric"><span>Forecast score</span><b id="biasScore">—</b></div><div class="metric"><span>Aligned frames</span><b id="biasFrames">—</b></div></div><div class="small" id="entryPlan">Waiting for entry conditions.</div><div class="small" id="downGateStatus">DOWN gate: waiting for market data.</div></div></div></details>
 
 
 </div>
@@ -818,6 +838,25 @@ function directionalContextDisplay(forecast,signal={}){
  const short=rules.find(([pattern])=>pattern.test(reason))?.[1]||(reason.length>42?reason.slice(0,39)+"…":reason);
  return {direction:null,line:short,detail:"Forecast abstained: "+reason};
 }
+function compactForecastState(forecast={},staleReason=null){
+ const direction=!staleReason&&["UP","DOWN"].includes(forecast.bias)?forecast.bias:null;
+ const level=v=>typeof v!=="boolean"&&v!==null&&v!==""&&Number.isFinite(Number(v))&&Number(v)>0?Number(v):null;
+ const trigger=direction?level(forecast.trigger):null,invalidation=direction?level(forecast.invalidation):null;
+ const reason=staleReason?"Latest data is unavailable. Waiting for a fresh verified snapshot.":typeof forecast.reason==="string"&&forecast.reason.trim()?forecast.reason.trim():direction?"Directional forecast available; entry confirmation remains separate.":"No confirmed directional setup. Waiting for stronger evidence.";
+ const strength=direction&&["HIGH","MODERATE","LOW"].includes(forecast.strength)?forecast.strength:null;
+ const next=staleReason?null:Date.parse(forecast.next_check_at||"");
+ return {direction,title:staleReason?"Data temporarily unavailable":direction?direction+" forecast":"Awaiting confirmation",reason,strength,trigger,invalidation,rule:!staleReason&&forecast.trigger_rule?forecast.trigger_rule:"No confirmed trigger or invalidation level.",next:Number.isFinite(next)?next:null};
+}
+function renderCompactForecast(forecast={},staleReason=null){
+ const f=compactForecastState(forecast,staleReason);
+ $("simpleForecastDirection").textContent=f.title;$("simpleForecastDirection").className=f.direction==="UP"?"up":f.direction==="DOWN"?"down":"neutral";
+ $("simpleForecastScore").textContent=(f.strength?f.strength.toLowerCase()+" strength · ":"")+(f.reason.length>160?f.reason.slice(0,157).trimEnd()+"…":f.reason);$("simpleForecastScore").title=f.reason;
+ $("forecastLevels").hidden=f.trigger===null&&f.invalidation===null;
+ $("forecastTriggerLevel").hidden=f.trigger===null;$("forecastInvalidationLevel").hidden=f.invalidation===null;
+ $("simpleTrigger").textContent=f.trigger===null?"—":money(f.trigger);
+ $("simpleInvalidation").textContent=f.invalidation===null?"—":money(f.invalidation);
+ $("simpleTriggerRule").textContent=f.rule;$("forecastNextCheck").textContent=f.next?"Next check: "+new Date(f.next).toLocaleTimeString([], {hour:"numeric",minute:"2-digit",second:"2-digit"}):"Next check: next verified market snapshot.";
+}
 function renderSimpleOverview(signal={},forecast={},exitReport={}){ if(Object.keys(signal).length)window.latestSimpleSignal=signal;else signal=window.latestSimpleSignal||{};if(Object.keys(forecast).length)window.latestSimpleForecast=forecast;else forecast=window.latestSimpleForecast||{};if(Object.keys(exitReport).length)window.latestExitReport=exitReport;else exitReport=window.latestExitReport||{};
  const bias=["UP","DOWN"].includes(forecast.bias)?forecast.bias:"WAIT";
  const direction=$("simpleDirection"),action=$("simpleAction"),connected=$("simpleConnection");
@@ -845,14 +884,7 @@ function renderSimpleOverview(signal={},forecast={},exitReport={}){ if(Object.ke
  action.className=eligible&&entryDirection?(entryDirection==="UP"?"up":"down"):watchDirection?(watchDirection==="UP"?"up":"down"):"neutral";
  $("simpleActionWhy").textContent=eligible&&entryDirection?"All paper-entry checks passed for "+entryDirection+". No real order was sent.":entryDirection?(entryDirection+" "+(signal.setup||"directional")+" setup detected. Paper entry is still blocked: "+(signal.paper_entry?.reason||"recheck the live Kalshi quote and entry limits")+". "+(forecast.entry_timing||"Recheck at the next completed 1m candle.")+" Trigger: "+money(forecast.watch_trigger??forecast.trigger)+".") :flipDirection?("REVERSAL "+flipDirection+" · WATCH"+": "+signal.market_flip.reason+" Wait for an independent opposite-direction BUY setup."):flipWatchDirection?signal.market_flip.reason:forecastWatch||shortTermDirection?(watchDirection+" plan: check again at "+nextCheck+". "+(forecast.trigger_rule||"Wait for the trigger and fresh entry checks.")+" Trigger price: "+money(forecast.watch_trigger??forecast.trigger)+". "+(signal.paper_entry?.reason||"No entry yet.")):livePressureDirection?(forecast.live_pressure||("Live spot feeds show "+livePressureDirection+" pressure."))+" This is a watch signal, not a confirmed BUY; wait for a completed-candle setup and fresh Kalshi quote.":(signal.paper_entry?.reason||signal.reasons?.[0]||"The bot is waiting for stronger confirmation.");
  if(entryDirection&&flipWatchDirection&&flipWatchDirection!==entryDirection)$("simpleActionWhy").textContent+=" "+signal.market_flip.reason;$("simpleActionWhy").title=$("simpleActionWhy").textContent;$("simpleDirectionWhy").title=$("simpleDirectionWhy").textContent;
- const forecastDirection=["UP","DOWN"].includes(forecast.bias)?forecast.bias:"WAIT";
- const trigger=Number(forecast.trigger),invalidation=Number(forecast.invalidation);
- $("simpleForecastDirection").textContent=forecastDirection==="WAIT"?"WAIT":forecastDirection+" 15M FORECAST";
- $("simpleForecastDirection").className=forecastDirection==="UP"?"up":forecastDirection==="DOWN"?"down":"neutral";
- const strength=["HIGH","MODERATE","LOW"].includes(forecast.strength)?forecast.strength:"LOW";$("simpleForecastScore").textContent="Signal strength: "+strength+" · evidence score "+(forecast.score??"—")+" (not a probability)";
- $("simpleTrigger").textContent=Number.isFinite(trigger)&&trigger>0?money(trigger):"Not set";
- $("simpleTriggerRule").textContent=forecast.trigger_rule||"No confirmed breakout trigger yet; wait for a directional setup.";
- $("simpleInvalidation").textContent=Number.isFinite(invalidation)&&invalidation>0?money(invalidation):"Not set";
+ renderCompactForecast(forecast);
 
  const status=$("connection").classList.contains("ok")?"LIVE DATA":$("connection").classList.contains("bad")?"CONNECTION ISSUE":"CONNECTING";
  connected.textContent=status;connected.className="simple-chip "+(status==="LIVE DATA"?"ok":status==="CONNECTION ISSUE"?"bad":"");
@@ -1310,7 +1342,7 @@ function markSnapshotUnavailable(reason="Snapshot unavailable",snapshot=null,now
  renderManualSimulator();markChartStale(reason,now);
  $("liveContractLabel").textContent=liveSpotMarket?.ticker?liveSpotMarket.ticker+" · "+(validMarketWindow(liveSpotMarket,now)?"LAST VERIFIED":"PREVIOUS WINDOW"):"Awaiting active contract";
  $("countdownCaption").textContent=validMarketWindow(liveSpotMarket,now)?"Time remaining · last verified":"Previous window · awaiting live";
- tick();renderResearchCandidate(null);
+ tick();renderResearchCandidate(null);renderCompactForecast({},reason);
  $("directionalLeanLine").hidden=true;$("directionalLeanReason").hidden=true;$("forecastHint").title="";
  $("connection").className="status bad";$("connection").innerHTML='<i class="dot"></i><span>Stale / unavailable · retrying</span>';
  $("feederrors").textContent=reason;$("simpleAction").textContent="WAIT";$("actionHint").textContent=reason;
