@@ -78,12 +78,28 @@ async function getBinanceJson(path){
   try{return await Promise.any(attempts);}
   catch(error){const messages=(error.errors||[]).map(x=>String(x?.message||x));throw new Error("All Binance public endpoints failed: "+messages.join(" | "));}
 }
+async function getBinanceKlines(limit,minimum=330){
+  const hosts=["https://api.binance.us","https://data-api.binance.vision","https://api.binance.com","https://api1.binance.com","https://api2.binance.com","https://api3.binance.com"];
+  let best=null;const errors=[];
+  for(const host of hosts){
+    try{
+      const response=await fetch(host+"/api/v3/klines?symbol=BTCUSDT&interval=1m&limit="+limit,{headers:{"Accept":"application/json","User-Agent":"BTC-Kalshi-PaperBot/1.1"},signal:AbortSignal.timeout(6500),cache:"no-store"});
+      if(!response.ok)throw new Error(host+" returned HTTP "+response.status);
+      const data=await response.json();
+      if(!Array.isArray(data)||!data.length)throw new Error(host+" returned no candles");
+      if(!best||data.length>best.data.length)best={data,source:new URL(host).hostname};
+      if(data.length>=minimum)return best;
+    }catch(e){errors.push(String(e.message||e));}
+  }
+  if(best&&best.data.length>=330)return best;
+  throw new Error("No Binance source returned the required candle history. Best available: "+(best?.data?.length||0)+"; "+errors.join(" | "));
+}
 async function snapshot(includeHistory=false){
   const results=await Promise.allSettled([
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
     getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot"),
     getBinanceJson("/api/v3/ticker/price?symbol=BTCUSDT"),
-    getBinanceJson("/api/v3/klines?symbol=BTCUSDT&interval=1m&limit="+(includeHistory?1000:360)),
+    getBinanceKlines(includeHistory?1000:360,includeHistory?330:330),
     getJson("https://api.kraken.com/0/public/Ticker?pair=XBTUSD"),
     getJson("https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1")
   ]);
