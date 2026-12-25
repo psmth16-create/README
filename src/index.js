@@ -152,24 +152,30 @@ async function snapshot(includeHistory=false){
 async function persistObservation(env,d){
  if(!env.DB)return;
  const m=d?.kalshi?.market,s=d?.signal||{},ticker=m?.ticker;
- if(!ticker)return;
- const now=new Date(),minute=new Date(Math.floor(now.getTime()/60000)*60000).toISOString(),key=ticker+"|"+minute,metrics=s.metrics||{};
- await env.DB.prepare("INSERT INTO market_observations(observation_key,ticker,observed_at,direction,setup,confidence,spot_price,strike,seconds_remaining,diagnostic_json) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(observation_key) DO UPDATE SET direction=excluded.direction,setup=excluded.setup,confidence=excluded.confidence,spot_price=excluded.spot_price,strike=excluded.strike,seconds_remaining=excluded.seconds_remaining,diagnostic_json=excluded.diagnostic_json")
- .bind(key,ticker,minute,["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(s.forecast?.bias)?s.forecast.bias:"WAIT"),s.setup||"15M_HOLD_BIAS",s.confidence??s.forecast?.score??null,metrics.price??null,m.floor_strike??m.cap_strike??null,s.seconds_remaining??null,JSON.stringify({reasons:s.reasons||[],metrics,forecast:s.forecast||null,paper_entry:s.paper_entry||null,paper_executable:!!s.paper_executable,kalshi:{yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null},orderbook:d.kalshi?.orderbook||null,spot:{coinbase:d.coinbase?.price??null,kraken:d.kraken?.price??null},cf_benchmarks_reference:m.reference_price??null,candle_source:d.candles?.source||null})).run();
+ const now=new Date(),minute=new Date(Math.floor(now.getTime()/60000)*60000).toISOString(),metrics=s.metrics||{};
+ if(ticker){
+  const key=ticker+"|"+minute;
+  await env.DB.prepare("INSERT INTO market_observations(observation_key,ticker,observed_at,direction,setup,confidence,spot_price,strike,seconds_remaining,diagnostic_json) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(observation_key) DO UPDATE SET direction=excluded.direction,setup=excluded.setup,confidence=excluded.confidence,spot_price=excluded.spot_price,strike=excluded.strike,seconds_remaining=excluded.seconds_remaining,diagnostic_json=excluded.diagnostic_json")
+   .bind(key,ticker,minute,["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(s.forecast?.bias)?s.forecast.bias:"WAIT"),s.setup||"15M_HOLD_BIAS",s.confidence??s.forecast?.score??null,metrics.price??null,m.floor_strike??m.cap_strike??null,s.seconds_remaining??null,JSON.stringify({reasons:s.reasons||[],metrics,forecast:s.forecast||null,paper_entry:s.paper_entry||null,paper_executable:!!s.paper_executable,kalshi:{yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null},orderbook:d.kalshi?.orderbook||null,spot:{coinbase:d.coinbase?.price??null,kraken:d.kraken?.price??null,binance:d.binance?.price??null},cf_benchmarks_reference:m.reference_price??null,candle_source:d.candles?.source||null})).run();
+  await env.DB.prepare("DELETE FROM market_observations WHERE observed_at < (SELECT observed_at FROM market_observations ORDER BY observed_at DESC LIMIT 1 OFFSET 49999)").run();
+ }
+ // Keep the most recent 10,000 completed candles while continuing to collect
+ // the latest BTC candle even when Kalshi market discovery is temporarily down.
  const candleBatch=d?.candles?.series||[],stored=(await env.DB.prepare("SELECT COUNT(*) AS n FROM market_candles").first())?.n||0,candleRows=stored<1000&&candleBatch.length>200?candleBatch:candleBatch.slice(-1);
  const statement="INSERT OR IGNORE INTO market_candles(time,open,high,low,close,volume,source) VALUES(?,?,?,?,?,?,?)";
  for(let i=0;i<candleRows.length;i+=100){
   const batch=candleRows.slice(i,i+100).filter(x=>[x.time,x.open,x.high,x.low,x.close,x.volume].every(Number.isFinite)).map(x=>env.DB.prepare(statement).bind(x.time,x.open,x.high,x.low,x.close,x.volume,d.candles?.source||"unknown"));
   if(batch.length)await env.DB.batch(batch);
  }
+ await env.DB.prepare("DELETE FROM market_candles WHERE time < (SELECT time FROM market_candles ORDER BY time DESC LIMIT 1 OFFSET 9999)").run();
 }
 async function persistSignalLifecycle(env,d){
  if(!env.DB)return;
  const m=d?.kalshi?.market,s=d?.signal||{},ticker=m?.ticker;
- if(!ticker)return;
  const now=new Date().toISOString();
  await env.DB.prepare("UPDATE signal_lifecycle SET status='EXPIRED',invalidated_at=?,invalidation_reason=COALESCE(invalidation_reason,'Contract window closed') WHERE status='ACTIVE' AND close_time IS NOT NULL AND close_time<=?")
   .bind(now,now).run();
+ if(!ticker)return;
  const {results=[]}=await env.DB.prepare("SELECT signal_id,direction,setup FROM signal_lifecycle WHERE ticker=? AND status='ACTIVE'").bind(ticker).all();
  const direction=["UP","DOWN"].includes(s.direction)?s.direction:null;
  const setup=String(s.setup||"NONE");
@@ -301,6 +307,8 @@ async function recordTrackingRun(env,d,{runId=crypto.randomUUID(),startedAt=new 
  statements.push(env.DB.prepare("INSERT INTO tracking_runs(run_id,started_at,completed_at,status,ticker,attempt_count,source_health_json,error) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(run_id) DO UPDATE SET completed_at=excluded.completed_at,status=excluded.status,ticker=excluded.ticker,attempt_count=excluded.attempt_count,source_health_json=excluded.source_health_json,error=excluded.error")
   .bind(runId,startedAt,completedAt,status,ticker,attempts,JSON.stringify(checks),trackingErrors.length?trackingErrors.join("; "):null));
  await env.DB.batch(statements);
+ await env.DB.prepare("DELETE FROM tracking_runs WHERE run_id NOT IN (SELECT run_id FROM tracking_runs ORDER BY completed_at DESC LIMIT 10000)").run();
+ await env.DB.prepare("DELETE FROM signal_lifecycle WHERE status<>'ACTIVE' AND signal_id NOT IN (SELECT signal_id FROM signal_lifecycle ORDER BY started_at DESC LIMIT 20000)").run();
  return {ok:true,status,run_id:runId,completed_at:completedAt,checks};
 }
 async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new Date().toISOString()}={}){
