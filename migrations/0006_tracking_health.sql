@@ -40,3 +40,11 @@ CREATE TABLE IF NOT EXISTS signal_lifecycle (
 );
 CREATE INDEX IF NOT EXISTS idx_signal_lifecycle_ticker_status ON signal_lifecycle(ticker,status);
 CREATE INDEX IF NOT EXISTS idx_signal_lifecycle_started ON signal_lifecycle(started_at);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_signal_lifecycle_one_active_per_ticker
+ ON signal_lifecycle(ticker) WHERE status='ACTIVE';
+CREATE INDEX IF NOT EXISTS idx_trade_calls_created_at ON trade_calls(created_at);
+CREATE INDEX IF NOT EXISTS idx_trade_calls_status_settled_at ON trade_calls(status,settled_at);
+CREATE INDEX IF NOT EXISTS idx_market_observations_observed_at ON market_observations(observed_at);
+CREATE INDEX IF NOT EXISTS idx_session_forecasts_locked_at ON session_forecasts(locked_at);
+CREATE INDEX IF NOT EXISTS idx_signal_lifecycle_status_time ON signal_lifecycle(status,started_at);
