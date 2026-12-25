@@ -117,7 +117,7 @@ async function resolvePending(env){
  if(x.direction==="UP"&&r>=68)why.push("UP entered overbought");if(x.direction==="DOWN"&&r<=32)why.push("DOWN entered oversold");if(x.direction==="UP"&&mac<0)why.push("MACD bearish at entry");if(x.direction==="DOWN"&&mac>0)why.push("MACD bullish at entry");if(x.direction==="UP"&&r5<45)why.push("5m momentum did not confirm");if(x.direction==="DOWN"&&r5>55)why.push("5m momentum did not confirm");if(vol<.8)why.push("weak volume");
  const ask=x.entry_ask==null?null:Number(x.entry_ask),fee=Number(diag.fee_per_contract),gross=ask==null?null:(result==="void"?0:(won?1-ask:-ask)),net=gross==null||!Number.isFinite(fee)?null:gross-fee;
  await env.DB.prepare("UPDATE trade_calls SET status=?,result=?,won=?,settled_at=?,settlement_value=?,fee_per_contract=?,gross_pnl_per_contract=?,net_pnl_per_contract=?,miss_reason=? WHERE call_key=? AND status='PENDING'")
- .bind(result==="void"?"VOID":"RESOLVED",result,won==null?null:(won?1:0),m.settlement_ts||m.settled_time||new Date().toISOString(),m.settlement_value_dollars??null,Number.isFinite(fee)?fee:null,gross,net,won===false?(why.slice(0,3).join("; ")||"No single entry indicator explains the miss; review the full candle path."):"",x.ticker+"|"+x.direction+"|"+x.setup).run();
+ .bind(result==="void"?"VOID":"RESOLVED",result,won==null?null:(won?1:0),m.settlement_ts||m.settled_time||new Date().toISOString(),m.settlement_value_dollars??null,Number.isFinite(fee)?fee:null,gross,net,won===false?(why.slice(0,3).join("; ")||"No single entry indicator explains the miss; review the full candle path."):"",x.ticker+"|15M_HOLD").run();
  }catch(e){console.error("settlement check failed",x.ticker,String(e));}}
 }
 async function performance(env){
