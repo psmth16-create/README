@@ -4,7 +4,7 @@ const BASE="https://external-api.kalshi.com/trade-api/v2";
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...CORS,"Content-Type":"application/json"}});
 async function getJson(url,init={}){
-  const r=await fetch(url,{...init,headers:{"Accept":"application/json",...(init.headers||{})}});
+  const r=await fetch(url,{...init,signal:init.signal||AbortSignal.timeout(8000),headers:{"Accept":"application/json",...(init.headers||{})}});
   if(!r.ok)throw new Error("HTTP "+r.status+" from "+new URL(url).hostname);
   return r.json();
 }
@@ -109,7 +109,7 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:CORS});
   if(url.pathname==="/api/health")return json({ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database:!!env.DB});
-  if(url.pathname==="/api/performance"){try{await resolvePending(env);return json(await performance(env));}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
+  if(url.pathname==="/api/performance"){try{return json(await performance(env));}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
   if(url.pathname==="/api/market-result"){
     const ticker=url.searchParams.get("ticker")||"";
     if(!/^KXBTC15M-[A-Z0-9-]+$/i.test(ticker))return json({ok:false,error:"Invalid BTC 15-minute market ticker."},400);
@@ -117,7 +117,7 @@ export default {async fetch(request,env){
     catch(e){return json({ok:false,ticker,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
-    try{const d=await snapshot();await persistSignal(env,d);await resolvePending(env);return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
+    try{const d=await snapshot();await persistSignal(env,d);if(ctx?.waitUntil)ctx.waitUntil(resolvePending(env).catch(e=>console.error("background settlement check failed",String(e))));return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   return env.ASSETS.fetch(request);
