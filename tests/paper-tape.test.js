@@ -122,7 +122,7 @@ test("authenticated monitor health contains coarse paper tape only and owner con
 
 test("forward exact horizons score captured, abstention, late and missing separately with terminal-only results and durable daily retention",async()=>{
  const {env,map}=envFor(),realNow=Date.now;
- let now=Math.floor(realNow()/(15*MIN))*15*MIN,open=now+15*MIN;Date.now=()=>now;
+ let now=Date.parse("2026-12-25T12:00:00Z"),open=now+15*MIN;Date.now=()=>now;
  const call=(s,lookup=async()=>({}),scheduled=now)=>collectPaperTape(env,s,lookup,now,scheduled);
  try{
   // An already-active contract at feature enable never enters the new cohort.
@@ -198,7 +198,7 @@ test("latest finalized model audit records sampled reversal and first BUY invali
   assert.deepEqual(Object.keys(a.first).sort(),["at","forecast","strategy","decision","entry_gate","flip","source_validity"].sort());
   const injected={...a,ticker,quote:"raw",visitor:"secret",first:{...a.first,entry_gate:"secret",reason:"secret",price:12345}};
   const clean=sanitizeWindowAudit(injected);assert.equal(clean.first.entry_gate,"UNKNOWN");assert.equal(clean.first.reason,undefined);assert.equal(clean.ticker,undefined);assert.equal(clean.quote,undefined);assert.equal(clean.visitor,undefined);
-  const row=[...map.entries()].find(([k])=>k.startsWith("c:"))[1];for(const o of row.observations)delete o.attribution;
+  const row=[...map.entries()].find(([k])=>k.startsWith("c:"))[1];for(const o of row.observations){delete o.attribution;delete o.audit_codes;}
   const legacy=windowAudit(row);assert.equal(legacy.first_buy_invalidated.entry_gate,"UNKNOWN");assert.equal(legacy.first_buy_invalidated.flip,"UNKNOWN");assert.equal(legacy.first_buy_invalidated.at,open+MIN);
   now+=4*86400000;assert.equal((await readPaperTapeHealth(env)).recent_finalized_model_window,null);
  }finally{Date.now=realNow;}
