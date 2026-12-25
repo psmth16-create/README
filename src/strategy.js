@@ -141,7 +141,7 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  if(downRetest)bear.push("Downside breakdown retest rejected the prior range low on a completed 1m candle.");
  if(r1!==null&&r1>=75)bull.push("1m RSI is overbought; long entries are blocked.");if(r1!==null&&r1<=25)bear.push("1m RSI is oversold; short entries are blocked.");
  const bullishConfirm=upTrend&&(upBreak||supplyBreak)&&mac?.histogram>0&&r1>30&&r1<75;
- const earlyBull=upFrames>=3&&five.ema9>five.ema21&&fifteen.ema9>fifteen.ema21&&one.last.close>one.ema9&&mac?.histogram>0&&r1>=42&&r1<=70&&volRatio!==null&&volRatio>=.85&&(demandHold||supplyBreak||upBreak);
+ const earlyBull=upFrames>=3&&five.ema9>five.ema21&&fifteen.ema9>fifteen.ema21&&one.last.close>one.ema9&&mac?.histogram>0&&r1>=42&&r1<=70&&volRatio!==null&&volRatio>=.85;
  const bearishPullbackReject=!!prev&&prev.high>=one.ema9&&last.close<one.ema9&&last.close<last.open&&last.close<prev.close&&closePosition<=.45;
  const nearestZone=(type)=>supplyDemand.filter(z=>z.type===type).sort((a,b)=>{const da=last.close<a.low?a.low-last.close:last.close>a.high?last.close-a.high:0;const db=last.close<b.low?b.low-last.close:last.close>b.high?last.close-b.high:0;return da-db;})[0]||null;
  const demandZone=nearestZone("DEMAND"),supplyZone=nearestZone("SUPPLY");
@@ -150,7 +150,7 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  const supplyHold=zoneTouched(supplyZone)&&last.close<last.open&&last.close<=supplyZone.low&&closePosition<=.4&&volRatio!==null&&volRatio>=.85;
  const supplyBreak=!!supplyZone&&last.close>supplyZone.high&&last.close>last.open&&closePosition>=.7&&bodyRatio>=.5&&volRatio!==null&&volRatio>=1.35;
  const demandBreak=!!demandZone&&last.close<demandZone.low&&last.close<last.open&&closePosition<=.3&&bodyRatio>=.5&&volRatio!==null&&volRatio>=1.35;
- const earlyBear=downFrames>=3&&five.ema9<five.ema21&&fifteen.ema9<fifteen.ema21&&one.last.close<one.ema9&&mac?.histogram<0&&r1!==null&&r1>=30&&r1<=58&&volRatio!==null&&volRatio>=.85&&!div.bullish&&!upFakeout&&(supplyHold||demandBreak||downBreak||downRetest||bearishPullbackReject||!demandZone);
+ const earlyBear=downFrames>=3&&five.ema9<five.ema21&&fifteen.ema9<fifteen.ema21&&one.last.close<one.ema9&&mac?.histogram<0&&r1!==null&&r1>=30&&r1<=58&&volRatio!==null&&volRatio>=.85&&!div.bullish&&!upFakeout&&(supplyHold||demandBreak||downBreak||downRetest||bearishPullbackReject||!zoneTouched(demandZone));
  const bullReversal=upSweep&&one.ema9>one.ema21&&three.ema9>three.ema21&&mac?.histogram>0&&r1>35&&r1<70;
  const downTrigger=downBreak||downRetest||(upFakeout&&last.close<last.open&&closePosition<=.35);
  const downShadowChecks={local_trend:one.ema9<one.ema21&&three.ema9<three.ema21,higher_timeframe_alignment:five.ema9<five.ema21&&fifteen.ema9<fifteen.ema21,price_below_ema:last.close<one.ema9,negative_macd:mac?.histogram<0,rsi_not_exhausted:r1!==null&&r1>=25&&r1<=62,five_minute_rsi_bearish:r5!==null&&r5<55,volume_confirmed:volRatio!==null&&volRatio>=.85,structure_confirmed:downBreak||downRetest||bearishPullbackReject,no_bullish_divergence:!div.bullish,no_failed_breakdown:!downFakeout};
