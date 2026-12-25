@@ -1,0 +1,24 @@
+name: Binance.US exploratory forward shadow replay
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+concurrency:
+  group: binance-us-forward-shadow
+  cancel-in-progress: false
+jobs:
+  forward:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify frozen Binance.US model and input guards
+        run: node --test tests/us-research.test.js
+      - name: Replay only official settlements after frozen cutoff
+        run: node scripts/us-research-forward.mjs
