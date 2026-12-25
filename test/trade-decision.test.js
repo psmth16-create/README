@@ -34,3 +34,9 @@ test("blocks a fee-adjusted entry with no positive maximum payout",()=>{
   const r=evaluatePaperEntry({direction:"UP",market:{...market,yes_bid:0.98,yes_ask:0.995},secondsRemaining:500});
   assert.equal(r.eligible,false);
 });
+
+test("blocks a forecast when the analysis engine has raised a market-data conflict",()=>{
+  const r=evaluatePaperEntry({direction:"UP",market,secondsRemaining:500,blockedReason:"Coinbase and Kraken spot feeds disagree; signals are suppressed."});
+  assert.equal(r.eligible,false);
+  assert.match(r.reason,/feeds disagree/);
+});
