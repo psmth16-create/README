@@ -173,7 +173,7 @@ function renderSimTicket(s,f,m){
  el("simTrigger").textContent=money(existing?existing.reference_price:(s?.metrics?.price??s?.main?.entry_reference??f?.trigger));
  el("simStop").textContent=money(s?.invalidation??f?.invalidation);
  el("simQty").textContent=existing?qty.toLocaleString("en-US"):"Adaptive on next paper fill";
- el("simFee").textContent=fee===null?"—":money(fee);
+ el("simFee").textContent=fee===null?"—":money(fee*(active?qty:1));
  el("simRisk").textContent=cost===null?"—":money(cost);
  el("simWin").textContent=profit===null?"—":money(profit);
  el("simBalance").textContent=money(balance);
