@@ -57,6 +57,20 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Bootstrap dashboard report table without a ledger scan
+        # 0007's table is empty when first created. Its lifecycle index, however,
+        # can read existing rows. Leave that index to the normal migration retry.
+        # Do not inspect sqlite_master or mark the migration applied by hand.
+        continue-on-error: true
+        run: |
+          set -e
+          REPORT_DDL=$(mktemp)
+          trap 'rm -f "$REPORT_DDL"' EXIT
+          awk '/^CREATE INDEX / {exit} {print}' migrations/0007_dashboard_reports.sql > "$REPORT_DDL"
+          wrangler d1 execute btc-kalshi-trades --remote --file "$REPORT_DDL"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Ensure tracking-health tables exist
         # Idempotent DDL is safe to rerun. Avoid a sqlite_master read here:
         # Cloudflare's exhausted free-tier read quota can block verification
