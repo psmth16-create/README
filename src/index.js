@@ -420,9 +420,9 @@ export default {async fetch(request,env,ctx){
       const tables=Object.fromEntries(Object.entries(counts||{}).map(([key,value])=>[key,Number(value||0)]));
       database_usage={tables,total_rows:Object.values(tables).reduce((sum,n)=>sum+n,0),storage_bytes:null,quota_usage:"Exact D1 storage and daily read/write quota consumption are Cloudflare account metrics, not exposed by D1 SQL."};
     }catch(e){database_error=String(e.message||e);database=false;}
-    healthCache={ok:database,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database,database_error,tracking,database_usage,latest_run:latestRun};
+    healthCache={ok:true,system_status:database&&tracking?.status==="HEALTHY"?"HEALTHY":"DEGRADED",service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database,database_error,tracking,database_usage,latest_run:latestRun};
     healthCacheAt=Date.now();
-    return json(healthCache,database?200:503);
+    return json(healthCache);
   }
   if(url.pathname==="/api/performance"){
     try{
