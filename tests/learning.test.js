@@ -42,3 +42,34 @@ test("learning gate keeps a profitable mature cohort enabled", () => {
   assert.equal(gate.blocked, false);
   assert.equal(gate.mode, "ADVISORY_ONLY");
 });
+
+
+test("learning report separates UP and DOWN cohorts and evaluates a chronological holdout", () => {
+  const rows = Array.from({length: 50}, (_, i) => ({
+    ...trade(i % 2 ? "DOWN" : "UP", i < 35, i % 2 ? 50 : 65, i < 35 ? .2 : -.3),
+    ticker: "KXBTC15M-" + i,
+    created_at: new Date(Date.UTC(2026, 0, 1) + i * 900000).toISOString(),
+    settled_at: new Date(Date.UTC(2026, 0, 1) + i * 900000 + 600000).toISOString(),
+    miss_reason: i >= 35 ? "weak volume; bearish momentum absent" : ""
+  }));
+  const report = buildLearningReport(rows);
+  assert.equal(report.model, "SETTLEMENT_FEEDBACK_V2");
+  assert.equal(report.chronological_split.training_sample, 35);
+  assert.equal(report.chronological_split.holdout_sample, 15);
+  assert.equal(report.overall.untouched_holdout.trades, 15);
+  assert.equal(report.directions.DOWN.trades, 25);
+  assert.equal(report.directions.UP.trades, 25);
+  assert.ok(report.recurring_loss_reasons.some(x => x.reason === "weak volume"));
+  assert.equal(report.recent_feedback.length, 10);
+  assert.equal(report.adaptive_policy.automatic_strategy_changes, false);
+});
+
+test("learning report does not claim candidate promotion before evidence thresholds", () => {
+  const rows = Array.from({length: 20}, (_, i) => ({
+    ...trade("DOWN", false, 50, -.6),
+    settled_at: new Date(Date.UTC(2026, 0, 1) + i * 900000).toISOString()
+  }));
+  const report = buildLearningReport(rows);
+  assert.equal(report.learning_status, "COLLECTING_EVIDENCE");
+  assert.equal(report.recommendations.length, 0);
+});
