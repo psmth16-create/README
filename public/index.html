@@ -415,7 +415,7 @@ async function refreshPerformance(){
  catch(e){$("paperNote").textContent="Server tracking unavailable: "+String(e.message||e);}
 }
 
-function renderSimpleOverview(signal={},forecast={},exitReport={}){ window.latestExitReport=exitReport;
+function renderSimpleOverview(signal={},forecast={},exitReport={}){ if(Object.keys(signal).length)window.latestSimpleSignal=signal;else signal=window.latestSimpleSignal||{};if(Object.keys(forecast).length)window.latestSimpleForecast=forecast;else forecast=window.latestSimpleForecast||{};if(Object.keys(exitReport).length)window.latestExitReport=exitReport;else exitReport=window.latestExitReport||{};
  const bias=["UP","DOWN"].includes(forecast.bias)?forecast.bias:"WAIT";
  const direction=$("simpleDirection"),action=$("simpleAction"),connected=$("simpleConnection");
  direction.textContent=bias==="WAIT"?"WAIT":bias+" BIAS";
