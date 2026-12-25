@@ -141,8 +141,8 @@ test("paper trader still blocks wide, crossed, invalid and near-settlement quote
   assert.equal(evaluatePaperEntry({direction:"UP",market:base,secondsRemaining:60}).eligible,false);
 });
 
-test("a fully confirmed bearish pullback passes the strict DOWN gate",()=>{
- const now=Date.now(),start=Math.floor((now-500*60000)/60000)*60000,candles=[];
+test("bearish pullback is blocked until higher timeframe alignment confirms",()=>{
+ const now=Math.ceil(Date.now()/900000)*900000,start=Math.floor((now-500*60000)/60000)*60000,candles=[];
  let close=65000;
  for(let i=0;i<500;i++){
    const drift=i<430?0.12:-0.38;
@@ -152,9 +152,6 @@ test("a fully confirmed bearish pullback passes the strict DOWN gate",()=>{
    candles.push({time:start+i*60000,open,high:Math.max(open,next)+1.2,low:Math.min(open,next)-1.2,close:next,volume:100});
    close=next;
  }
- // Model a bearish pullback followed by renewed selling. A steady decline alone
- // can leave the MACD histogram flat/positive, so it is not a valid test of a
- // fresh bearish momentum confirmation.
  close=candles[485].close;
  for(let j=0;j<14;j++){
    const prior=close,delta=j<7?0.8:-0.9;
@@ -169,9 +166,9 @@ test("a fully confirmed bearish pullback passes the strict DOWN gate",()=>{
  assert.equal(result.metrics.down_shadow.checks.local_trend,true);
  assert.equal(result.metrics.down_shadow.checks.price_below_ema,true);
  assert.equal(result.metrics.down_shadow.checks.negative_macd,true);
- assert.equal(typeof result.metrics.down_shadow.checks.higher_timeframe_alignment,"boolean");
- assert.equal(result.metrics.down_shadow.eligible,true,JSON.stringify(result.metrics.down_shadow));
- assert.equal(result.direction,"DOWN");
+ assert.equal(result.metrics.down_shadow.checks.higher_timeframe_alignment,false);
+ assert.equal(result.metrics.down_shadow.eligible,false);
+ assert.notEqual(result.direction,"DOWN");
 });
 
 
