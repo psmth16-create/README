@@ -80,3 +80,5 @@ test("15-minute proxy backtest reports explicit sample and limitations",()=>{
  assert.ok(result.out_of_sample&&"accuracy" in result.out_of_sample);
  assert.ok(result.in_sample&&"sample_size" in result.in_sample);
 });
+
+test("backtest compares current forecast with a paired 5m momentum baseline",()=>{const candles=Array.from({length:700},(_,i)=>{const close=50000+Math.sin(i/8)*100+i*.15;return {time:Date.UTC(2026,0,1)+i*60000,open:close-.5,high:close+2,low:close-2,close,volume:100+(i%11)*5};});const r=backtest15m(candles);assert.ok(r.baseline_comparison);assert.ok(r.baseline_comparison.out_of_sample);});
