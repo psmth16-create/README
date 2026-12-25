@@ -52,3 +52,5 @@ CREATE INDEX IF NOT EXISTS idx_signal_lifecycle_status_time ON signal_lifecycle(
 -- Tracking health schema is applied before the Worker that reads these tables is deployed.
 
 -- Re-run migration detection alongside the final collector retention changes.
+
+-- Keep schema deployment synchronized with the settlement retry update.
