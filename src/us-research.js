@@ -25,7 +25,8 @@ export function evaluateUsResearch({market,candles=[],quoteCandles=[],source}={}
  }
  const down=side("DOWN",downProbability,1-cur.bid),up=side("UP",1-downProbability,cur.ask);
  const direction=down.eligible?"DOWN":up.eligible?"UP":"WAIT",forecast=downProbability>=.5?"DOWN":"UP";
- return {model:US_RESEARCH_ID,source:US_RESEARCH_SOURCE,mode:"SHADOW_ONLY",status:direction==="WAIT"?"EXPLORATORY_WAIT":"EXPLORATORY_CANDIDATE",exploratory:true,available:true,eligible:direction!=="WAIT",direction,forecast,decision_ts:d,down_probability:downProbability,spread,down,up};
+ const forecastProbability=Math.max(downProbability,1-downProbability),reason=direction==="WAIT"?"Exploratory "+forecast+" settlement forecast did not qualify a research entry.": "Exploratory source-matched "+direction+" paper research qualified; no live BUY authorized.";
+ return {model:US_RESEARCH_ID,source:US_RESEARCH_SOURCE,mode:"SHADOW_ONLY",status:direction==="WAIT"?"EXPLORATORY_WAIT":"EXPLORATORY_CANDIDATE",exploratory:true,available:true,eligible:direction!=="WAIT",direction,forecast,reason,probability_estimate:forecastProbability,decision_ts:d,down_probability:downProbability,spread,down,up};
 }
 export function scoreUsResearch(reading,settlement){
  if(!["UP","DOWN"].includes(settlement))throw Error("Official settlement required");
@@ -43,24 +44,24 @@ export function evaluateUsLiveShadow({market,candles=[],quoteCandles=[],source,n
  return evaluateUsResearch({market,candles:history,quoteCandles,source});
 }
 
-/** Optional isolated live diagnostics with exact Binance.US input. Not imported by Worker. */
+/** Optional source-specific live diagnostics; no production entry authorization. */
 export function createUsLiveShadowReader({now=()=>Date.now(),fetchJson=async url=>{
- const r=await fetch(url,{headers:{Accept:"application/json"},signal:AbortSignal.timeout(8000),cache:"no-store"});
+ const r=await fetch(url,{headers:{Accept:"application/json"},signal:AbortSignal.timeout(5000),cache:"no-store"});
  if(!r.ok)throw Error("Public source unavailable.");
  return r.json();
 }}={}){
- let key=null,completed=null,inFlight=null,lastAttempt=-Infinity;
+ let key=null,completed=null,inFlight=null,retryAt=0;
  return async function read(market){
   const t=now(),d=market?.close_ts-720;
   if(!market||!/^KXBTC15M-[A-Z0-9-]+$/.test(market.ticker||"")||!Number.isInteger(d)||market.close_ts-market.open_ts!==900||!finite(market.strike)||Number(market.strike)<=0)return fail("Verified current contract and strike required.");
   if(t<d*1000)return {...fail("Research decision window has not opened yet."),status:"WAIT_FOR_WINDOW"};
   if(t>=market.close_ts*1000)return {...fail("Research decision window expired."),status:"EXPIRED"};
   const nextKey=market.ticker+"|"+d;
-  if(key!==nextKey){key=nextKey;completed=null;inFlight=null;lastAttempt=-Infinity;}
+  if(key!==nextKey){key=nextKey;completed=null;inFlight=null;retryAt=0;}
   if(completed)return completed;
   if(inFlight)return inFlight;
-  if(t-lastAttempt<10000)return {...fail("Waiting for exact-window source retry."),status:"COLLECTING"};
-  lastAttempt=t;
+  if(t<retryAt)return {...fail("Waiting for exact-window source retry."),status:"COLLECTING"};
+  retryAt=t+10000;
   const pending=(async()=>{
    try{
     const k=new URL("https://api.binance.us/api/v3/klines");
@@ -72,8 +73,8 @@ export function createUsLiveShadowReader({now=()=>Date.now(),fetchJson=async url
     const result=evaluateUsLiveShadow({market,candles,quoteCandles:quoteData?.candlesticks||[],source:US_RESEARCH_SOURCE,now:now()});
     if(key===nextKey&&result.available)completed=result;
     return result;
-   }catch{return {...fail("Binance.US or Kalshi research source unavailable; no alternative source substituted."),status:"COLLECTING"};}
-   finally{if(key===nextKey){inFlight=null;lastAttempt=now();}}
+   }catch{if(key===nextKey)retryAt=now()+30000;return {...fail("Binance.US or Kalshi research source unavailable; no alternative source substituted."),status:"COLLECTING",source_error:"Permitted research source unavailable"};}
+   finally{if(key===nextKey){inFlight=null;retryAt=Math.max(retryAt,now()+10000);}}
   })();
   inFlight=pending;return pending;
  };
