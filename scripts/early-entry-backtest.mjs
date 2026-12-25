@@ -2,7 +2,39 @@ import { readFile } from "node:fs/promises";
 import { analyzeMarket } from "../src/strategy.js";
 
 const fixture = JSON.parse(await readFile(new URL("../tests/fixtures/btcusdt-1m-history.json", import.meta.url), "utf8"));
-const candles = fixture.candles;
+let candles = fixture.candles;
+let dataSource = fixture.source + " (7-day fallback)";
+let retrievalWarning = null;
+const historyEnd = Date.now();
+const historyStart = historyEnd - 30 * 24 * 60 * 60 * 1000;
+try {
+  const hosts = ["https://data-api.binance.vision", "https://api.binance.us", "https://api.binance.com"];
+  let fetched = null, fetchError = null;
+  for (const host of hosts) {
+    try {
+      const rows = [];
+      let cursor = historyStart;
+      while (cursor < historyEnd) {
+        const url = host + "/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=" + cursor + "&endTime=" + historyEnd + "&limit=1000";
+        const response = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(12000) });
+        if (!response.ok) throw new Error(host + " HTTP " + response.status);
+        const page = await response.json();
+        if (!Array.isArray(page) || !page.length) break;
+        rows.push(...page.map(x => ({time:Number(x[0]),open:Number(x[1]),high:Number(x[2]),low:Number(x[3]),close:Number(x[4]),volume:Number(x[5])})));
+        const next = Number(page.at(-1)[0]) + 60_000;
+        if (!Number.isFinite(next) || next <= cursor) throw new Error("Historical pagination did not advance.");
+        cursor = next;
+        if (page.length < 1000) break;
+      }
+      if (rows.length >= 25_000) { fetched = rows; dataSource = "Binance public BTCUSDT 1m REST history (" + host + ")"; break; }
+      throw new Error("Only " + rows.length + " historical candles returned.");
+    } catch (error) { fetchError = String(error?.message || error); }
+  }
+  if (fetched) candles = fetched;
+  else retrievalWarning = "30-day history unavailable; used the committed 10,000-candle fallback. " + fetchError;
+} catch (error) {
+  retrievalWarning = "30-day history fetch failed; used the committed 10,000-candle fallback. " + String(error?.message || error);
+}
 const WINDOW = 15 * 60_000;
 const results = [];
 
@@ -64,7 +96,7 @@ for (let i = 0; i + 15 < candles.length; ) {
     : at13.forecast?.short_term_bias === "UP" || at13.forecast?.short_term_bias === "DOWN"
       ? at13.forecast.short_term_bias : momentum13Direction;
   const timingFields = {};
-  for (const [remaining, elapsed] of [[10,5],[8,7],[6,9],[4,11],[2,13]]) {
+  for (const [remaining, elapsed] of [[4,11],[2,13]]) {
     const read = evaluateAt(i, elapsed);
     const lastIndex = i + elapsed - 1;
     const momentumPct = (candles[lastIndex].close / candles[lastIndex - 5].close - 1) * 100;
@@ -98,9 +130,9 @@ const split = Math.floor(results.length * 0.7);
 const train = results.slice(0, split), holdout = results.slice(split);
 const candidates = ["at13","forecast13","short13","hybrid13","forced13","momentum13","spotOpen13","majority13","at12","forecast12","short12","hybrid12","forced12","momentum12","spotOpen12","majority12",[...Array(5).keys()].flatMap((_,n)=>{const r=[10,8,6,4,2][n];return ["strict_r"+r,"forecast_r"+r,"hybrid_r"+r,"spot_open_r"+r,"momentum_r"+r];})].flat();
 const report = {
-  source: fixture.source, retrieved_at: fixture.retrieved_at, range_start: fixture.range_start,
-  range_end: fixture.range_end, candle_count: candles.length, total_windows: results.length,
-  split: { training_windows: train.length, untouched_holdout_windows: holdout.length, method: "chronological 70/30; no random shuffle; decision points are 13m remaining (2m elapsed) and 12m remaining (3m elapsed)" },
+  source: dataSource, retrieval_warning: retrievalWarning, retrieved_at: new Date().toISOString(), range_start: new Date(candles[0].time).toISOString(),
+  range_end: new Date(candles.at(-1).time).toISOString(), candle_count: candles.length, total_windows: results.length,
+  split: { training_windows: train.length, untouched_holdout_windows: holdout.length, method: "chronological 70/30; no random shuffle; decisions at 13m and 12m remaining, plus 4m and 2m remaining" },
   outcomes: { UP: results.filter(r=>r.outcome==="UP").length, DOWN: results.filter(r=>r.outcome==="DOWN").length, FLAT: results.filter(r=>r.outcome==="FLAT").length },
   candidates: Object.fromEntries(candidates.map(key => [key, {
     all: stats(results,key), training: stats(train,key), untouched_holdout: stats(holdout,key)
