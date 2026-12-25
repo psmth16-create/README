@@ -63,8 +63,24 @@ for (let i = 0; i + 15 < candles.length; ) {
     ? at13.forecast.bias
     : at13.forecast?.short_term_bias === "UP" || at13.forecast?.short_term_bias === "DOWN"
       ? at13.forecast.short_term_bias : momentum13Direction;
+  const timingFields = {};
+  for (const [remaining, elapsed] of [[10,5],[8,7],[6,9],[4,11],[2,13]]) {
+    const read = evaluateAt(i, elapsed);
+    const lastIndex = i + elapsed - 1;
+    const momentumPct = (candles[lastIndex].close / candles[lastIndex - 5].close - 1) * 100;
+    const momentumDir = Math.abs(momentumPct) < 0.005 ? "WAIT" : momentumPct > 0 ? "UP" : "DOWN";
+    const spotOpenDir = candles[lastIndex].close >= startPrice ? "UP" : "DOWN";
+    const forecastDir = ["UP","DOWN"].includes(read.forecast?.bias) ? read.forecast.bias : "NEUTRAL";
+    const hybridDir = forecastDir !== "NEUTRAL" ? forecastDir :
+      ["UP","DOWN"].includes(read.forecast?.short_term_bias) ? read.forecast.short_term_bias : momentumDir;
+    timingFields["strict_r"+remaining] = read.direction;
+    timingFields["forecast_r"+remaining] = forecastDir;
+    timingFields["hybrid_r"+remaining] = hybridDir;
+    timingFields["spot_open_r"+remaining] = spotOpenDir;
+    timingFields["momentum_r"+remaining] = momentumDir;
+  }
   results.push({
-    time: new Date(start).toISOString(), outcome, move_pct: Number(pct.toFixed(5)),
+    time: new Date(start).toISOString(), outcome, move_pct: Number(pct.toFixed(5)), ...timingFields,
     at13: at13.direction, forecast13: at13.forecast?.bias || "NEUTRAL", short13: at13.forecast?.short_term_bias || "NEUTRAL",
     hybrid13: hybrid, forced13: hybrid === "WAIT" ? (at13.forecast?.score >= 0 ? "UP" : "DOWN") : hybrid, momentum13: momentum13Direction, spotOpen13, majority13, at12: at12.direction,
     forecast12: at12.forecast?.bias || "NEUTRAL", short12: at12.forecast?.short_term_bias || "NEUTRAL",
@@ -80,7 +96,7 @@ for (let i = 0; i + 15 < candles.length; ) {
 }
 const split = Math.floor(results.length * 0.7);
 const train = results.slice(0, split), holdout = results.slice(split);
-const candidates = ["at13","forecast13","short13","hybrid13","forced13","momentum13","spotOpen13","majority13","at12","forecast12","short12","hybrid12","forced12","momentum12","spotOpen12","majority12"];
+const candidates = ["at13","forecast13","short13","hybrid13","forced13","momentum13","spotOpen13","majority13","at12","forecast12","short12","hybrid12","forced12","momentum12","spotOpen12","majority12",[...Array(5).keys()].flatMap((_,n)=>{const r=[10,8,6,4,2][n];return ["strict_r"+r,"forecast_r"+r,"hybrid_r"+r,"spot_open_r"+r,"momentum_r"+r];})].flat();
 const report = {
   source: fixture.source, retrieved_at: fixture.retrieved_at, range_start: fixture.range_start,
   range_end: fixture.range_end, candle_count: candles.length, total_windows: results.length,
