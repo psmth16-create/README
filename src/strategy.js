@@ -23,7 +23,7 @@ function predictiveRead(input,now=Date.now(),closeTime=null){
  if(last.close>one.ema9)score+=.35;else if(last.close<one.ema9)score-=.35;
  if(r!==null&&r>=50&&r<=70)score+=.2;else if(r!==null&&r>=30&&r<50)score-=.2;else if(r!==null&&r>=85)score-=.25;else if(r!==null&&r<=15)score+=.25;
  if(vol>=.55){if(last.close>last.open)score+=.2;else if(last.close<last.open)score-=.2;}
- const directionalScore=score!==0?score:(r5!==0?r5:(r3!==0?r3:(last.close>=one.ema21?1:-1)));const bias=directionalScore>=0?"UP":"DOWN";const strength=Math.abs(score)>=2?"HIGH":Math.abs(score)>=1?"MODERATE":"LOW";
+ const directionalScore=score!==0?score:(r5!==0?r5:(r3!==0?r3:(last.close>=one.ema21?1:-1)));const bias=directionalScore>=0?"UP":"DOWN";const momentumAligned=score>0?mac?.histogram>0:score<0?mac?.histogram<0:false;const strength=Math.abs(score)>=2&&aligned>=3&&momentumAligned&&vol>=.55?"HIGH":Math.abs(score)>=1&&aligned>=2&&(momentumAligned||vol>=.85)?"MODERATE":"LOW";
  const remaining=Number.isFinite(closeTime)?Math.floor((closeTime-now)/1000):null;
  const aligned=score>0?alignedUp:alignedDown;
  const direction=Math.abs(score)>=1.65&&aligned>=2&&r!==null&&vol>=.55&&(remaining!==null&&remaining>120)?(score>0?"UP":"DOWN"):null;
