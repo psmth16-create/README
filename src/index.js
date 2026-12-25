@@ -405,7 +405,7 @@ export default {async fetch(request,env,ctx){
     }catch(e){return json({ok:false,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/health"){
-    if(healthCache&&Date.now()-healthCacheAt<15000)return json({...healthCache,cached:true});
+    if(healthCache&&Date.now()-healthCacheAt<30000)return json({...healthCache,cached:true});
     let database=false,database_error=null,tracking=null,database_usage=null,latestRun=null;
     try{
       if(!env.DB)throw new Error("D1 database binding DB is unavailable.");
@@ -426,7 +426,7 @@ export default {async fetch(request,env,ctx){
   }
   if(url.pathname==="/api/performance"){
     try{
-      if(performanceCache&&Date.now()-performanceCacheAt<900000)return json({...performanceCache,cache_age_ms:Date.now()-performanceCacheAt});
+      if(performanceCache&&Date.now()-performanceCacheAt<30000)return json({...performanceCache,cache_age_ms:Date.now()-performanceCacheAt});
       if(performanceInFlight)return json(await performanceInFlight);
       performanceInFlight=(async()=>{await ensureSettlementFresh(env);return await performance(env);})();
       try{const data=await performanceInFlight;if(data?.ok){performanceCache=data;performanceCacheAt=Date.now();}return json(data);}
