@@ -21,7 +21,7 @@ function stats(rows, key) {
     wins, losses: calls.length - wins, accuracy: calls.length ? wins / calls.length : null,
     up_calls: ups.length, up_accuracy: ups.length ? ups.filter(r => r.outcome === "UP").length / ups.length : null,
     down_calls: downs.length, down_accuracy: downs.length ? downs.filter(r => r.outcome === "DOWN").length / downs.length : null,
-    missed_directional: rows.filter(r => r[key] === "WAIT" && r.outcome !== "FLAT").length,
+    missed_directional: rows.filter(r => (r[key] === "WAIT" || r[key] === "NEUTRAL") && r.outcome !== "FLAT").length,
     directional_windows: directional.length
   };
 }
@@ -54,7 +54,7 @@ for (let i = 0; i + 15 < candles.length; ) {
   results.push({
     time: new Date(start).toISOString(), outcome, move_pct: Number(pct.toFixed(5)),
     at13: at13.direction, forecast13: at13.forecast?.bias || "NEUTRAL", short13: at13.forecast?.short_term_bias || "NEUTRAL",
-    hybrid13: hybrid, momentum13: momentumDirection, at12: at12.direction,
+    hybrid13: hybrid, forced13: hybrid === "WAIT" ? (at13.forecast?.score >= 0 ? "UP" : "DOWN") : hybrid, momentum13: momentumDirection, at12: at12.direction,
     forecast12: at12.forecast?.bias || "NEUTRAL", short12: at12.forecast?.short_term_bias || "NEUTRAL",
     hybrid12: at12.forecast?.bias === "UP" || at12.forecast?.bias === "DOWN" ? at12.forecast.bias :
       at12.forecast?.short_term_bias === "UP" || at12.forecast?.short_term_bias === "DOWN" ? at12.forecast.short_term_bias :
@@ -64,7 +64,7 @@ for (let i = 0; i + 15 < candles.length; ) {
 }
 const split = Math.floor(results.length * 0.7);
 const train = results.slice(0, split), holdout = results.slice(split);
-const candidates = ["at13","forecast13","short13","hybrid13","momentum13","at12","forecast12","short12","hybrid12"];
+const candidates = ["at13","forecast13","short13","hybrid13","forced13","momentum13","at12","forecast12","short12","hybrid12"];
 const report = {
   source: fixture.source, retrieved_at: fixture.retrieved_at, range_start: fixture.range_start,
   range_end: fixture.range_end, candle_count: candles.length, total_windows: results.length,
