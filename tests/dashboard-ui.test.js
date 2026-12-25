@@ -294,7 +294,7 @@ test('intermittent HTTP and explicit stale snapshots preserve last verified char
  const nodes=new Proxy({}, {get:(o,k)=>o[k]??=({textContent:"",style:{},setAttribute(){},getBoundingClientRect(){return{width:700};}})});
  const fixtureMarket={...market,floor_strike:90000};
  const ctx=vm.createContext({Date,Math,Number,Map,JSON,money:String,chartDollarLabel:String,$:k=>nodes[k],window:{},liveSpotState:null,liveSpotMarket:null,snapshotDisplayStale:false,chartDisplayStale:false,manualMarket:null,manualOrderBook:null,manualQuoteAt:null,closeMs:null,openMs:null,localStorage:{setItem(){throw Error("Private source must never persist");}},renderManualSimulator(){nodes.manualOpenTrade.disabled=true;nodes.chartBuyUp.disabled=true;},renderResearchCandidate(){},tick(){nodes.countdown.textContent="11:00";}});
- vm.runInContext(extract('function verifiedChartSpot(','function lightweightFeedDescription('),ctx);
+ vm.runInContext(extract('function compactForecastState(','function renderSimpleOverview(')+extract('function verifiedChartSpot(','function lightweightFeedDescription('),ctx);
  const fresh={timestamp:new Date(now).toISOString(),kalshi:{ok:true,market:fixtureMarket},kalshi_reference:{ok:true,kind:'KALSHI_PERPS_REFERENCE',symbol:'BRTI',price:90123,time_ms:now,resolution_usd:1}};
  assert.equal(ctx.snapshotFresh(fresh,now),true);
  assert.equal(ctx.snapshotFresh({...fresh,snapshot_stale:true},now),false);
@@ -316,4 +316,17 @@ test('intermittent HTTP and explicit stale snapshots preserve last verified char
  assert.equal(ctx.liveSpotState.points.length,2);
  ctx.markSnapshotUnavailable('Snapshot stale',null,Date.parse(fixtureMarket.close_time)+1);
  assert.equal(ctx.manualMarket,null);assert.match(nodes.countdownCaption.textContent,/Previous window/);
+});
+
+test('forecast summary uses actual directional status, hides unset levels, and regresses to pending on stale data',()=>{
+ const nodes=new Proxy({}, {get:(o,k)=>o[k]??={textContent:"",hidden:false}});
+ const ctx=vm.createContext({Date,Number,Math,money:String,$:k=>nodes[k]});
+ vm.runInContext(extract('function compactForecastState(','function renderSimpleOverview('),ctx);
+ ctx.renderCompactForecast({bias:'NEUTRAL',reason:'Conflicting live pressure',trigger:null,invalidation:null,strength:'LOW'});
+ assert.equal(nodes.simpleForecastDirection.textContent,'Awaiting confirmation');assert.equal(nodes.simpleForecastScore.textContent,'Conflicting live pressure');assert.equal(nodes.forecastLevels.hidden,true);
+ ctx.renderCompactForecast({bias:'UP',reason:'Verified directional alignment',trigger:90100,invalidation:89900,strength:'MODERATE'});
+ assert.equal(nodes.simpleForecastDirection.textContent,'UP forecast');assert.equal(nodes.forecastLevels.hidden,false);assert.equal(nodes.forecastTriggerLevel.hidden,false);assert.equal(nodes.simpleTrigger.textContent,'90100');assert.equal(nodes.forecastInvalidationLevel.hidden,false);
+ ctx.renderCompactForecast({bias:'DOWN',trigger:null,invalidation:89900});assert.equal(nodes.forecastTriggerLevel.hidden,true);assert.equal(nodes.forecastInvalidationLevel.hidden,false);
+ ctx.renderCompactForecast({bias:'UP',trigger:90100,invalidation:89900},'Snapshot stale');assert.equal(nodes.simpleForecastDirection.textContent,'Data temporarily unavailable');assert.equal(nodes.forecastLevels.hidden,true);
+ assert.match(html,/forecastLevels" hidden/);assert.match(html,/@media\(max-width:850px\)\{#forecastWorkspace/);assert.match(html,/opacity:\.40!important;filter:brightness\(\.84\)/);
 });
