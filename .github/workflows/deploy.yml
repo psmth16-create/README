@@ -21,6 +21,23 @@ jobs:
         run: npm test
       - name: Install Wrangler
         run: npm install --global wrangler
+      - name: Ensure persistent D1 database exists
+        run: |
+          set -e
+          npx wrangler d1 list --json > /tmp/d1-list.json
+          DB_ID=$(python -c "import json; d=json.load(open('/tmp/d1-list.json')); d=d if isinstance(d,list) else d.get('result',d.get('databases',[])); print(next((x.get('uuid') or x.get('database_id') for x in d if x.get('name')=='btc-kalshi-trades'),''))")
+          if [ -z "$DB_ID" ]; then
+            npx wrangler d1 create btc-kalshi-trades
+            npx wrangler d1 list --json > /tmp/d1-list.json
+            DB_ID=$(python -c "import json; d=json.load(open('/tmp/d1-list.json')); d=d if isinstance(d,list) else d.get('result',d.get('databases',[])); print(next((x.get('uuid') or x.get('database_id') for x in d if x.get('name')=='btc-kalshi-trades'),''))")
+          fi
+          test -n "$DB_ID"
+          python -c "p='wrangler.toml'; s=open(p).read(); s=s.replace('00000000-0000-0000-0000-000000000000', '$DB_ID'); open(p,'w').write(s)"
+      - name: Apply database migrations
+        run: wrangler d1 migrations apply btc-kalshi-trades --remote
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy Worker and static assets
         run: wrangler deploy
         env:
