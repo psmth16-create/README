@@ -160,7 +160,7 @@ export default {async fetch(request,env,ctx){
   if(url.pathname==="/api/visitors/stats"){
     if(!env.DB)return json({ok:false,error:"Visitor database is not configured."},503);
     try{
-      const now=new Date(),activeSince=new Date(now.getTime()-90000).toISOString();
+      const now=new Date(),activeSince=new Date(now.getTime()-60000).toISOString();
       const dayStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate())).toISOString();
       const [active,total,today]=await Promise.all([
         env.DB.prepare("SELECT COUNT(*) AS n FROM site_visitors WHERE last_seen>=?").bind(activeSince).first(),
