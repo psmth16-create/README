@@ -49,6 +49,8 @@ async function scenario(owner, viewport) {
         coreReads++;coreQueries.push(url.search);
         if(coreMode==="processed-delay"){const d=withResearch(coreSnapshot(market)),started=d.request_received_ms;await new Promise(resolve=>setTimeout(resolve,5200));d.server_time_ms=Date.now();d.snapshot_age_ms=d.server_time_ms-started;return route.fulfill({json:d});}
         if(coreMode==="stall"){await new Promise(resolve=>setTimeout(resolve,6500));return route.fulfill({status:502,body:"{}"}).catch(()=>{});}
+        if(coreMode==="flip-invalidated"){const d=coreSnapshot(market),reason="Kalshi reversed from UP to DOWN on a completed minute; BTC movement and current quote agree. Opposite entries are invalidated. This is not an automatic BUY.";d.signal={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No live UP or DOWN entry setup is available."},forecast:{bias:"UP",live_bias:"DOWN",reason:"Full-window spot proxy still UP",up_timeframes:3,down_timeframes:1},market_flip:{status:"CONFIRMED",confirmed_direction:"DOWN",reason},reasons:[reason,"Provisional UP setup"],metrics:{up_early:{eligible:false,reason:"Requires 5m/15m bullish alignment and volume."}}};return route.fulfill({json:d});}
+        if(coreMode==="neutral-eligible"){const d=coreSnapshot(market);d.signal.forecast={bias:"NEUTRAL",reason:"Mixed higher-timeframe evidence",up_timeframes:2,down_timeframes:2,directional_lean:{direction:"DOWN",basis:"UNCONFIRMED_CONTEXT_ONLY",reason:"Synthetic unconfirmed lean"}};return route.fulfill({json:d});}
         if(coreMode==="neutral"){const d=coreSnapshot(market);d.signal={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No confirmed technical setup"},forecast:{bias:"NEUTRAL",reason:"Mixed technical evidence"},metrics:{}};return route.fulfill({json:d});}
         if(coreMode==="research-disabled"){const d=withResearch(coreSnapshot(market));delete d.experimental_volatility_research;return route.fulfill({json:d});}
         if(coreMode==="explicit-stale"){const d=coreSnapshot(market);d.snapshot_stale=true;d.kalshi.ok=false;d.kalshi.orderbook=null;return route.fulfill({json:d});}
@@ -144,6 +146,19 @@ async function scenario(owner, viewport) {
     }else{
       // An approved visitor is never sent to the owner-only price endpoint.
       await page.waitForTimeout(3300);assert.equal(refReads,0);
+      // Existing qualifying UP -> confirmed reversal invalidation; display never turns flip into a DOWN BUY.
+      coreMode="flip-invalidated";await page.evaluate(()=>{refresh();});
+      await page.waitForFunction(()=>document.querySelector("#entryHint").textContent.includes("Confirmed reversal invalidated"));
+      assert.equal(await page.locator("#signalDirection").textContent(),"NO ENTRY");
+      assert.equal(await page.locator("#simpleAction").textContent(),"WATCH DOWN");
+      assert.equal(await page.locator("#simpleDirection").textContent(),"UP");
+      assert.match(await page.locator("#entryHint").getAttribute("title"),/reversed from UP to DOWN/);
+      coreMode="neutral-eligible";await page.evaluate(()=>{refresh();});
+      await page.waitForFunction(()=>document.querySelector("#signalDirection").textContent==="ENTER NOW"&&!document.querySelector("#marketOutlookLine").hidden);
+      assert.equal(await page.locator("#simpleDirection").textContent(),"UNCLEAR");assert.equal(await page.locator("#simpleAction").textContent(),"BUY UP");
+      assert.match(await page.locator("#forecastHint").textContent(),/2\/4 UP, 2\/4 DOWN/);
+      assert.match(await page.locator("#marketOutlookLine").textContent(),/Market leans UP · 60.5% midpoint/);
+      assert.match(await page.locator("#marketOutlookLine").getAttribute("title"),/not a calibrated probability/);
       coreMode="neutral";await page.evaluate(()=>{refresh();});
       await page.waitForFunction(()=>!document.querySelector("#marketOutlookLine").hidden);
       assert.equal(await page.locator("#simpleDirection").textContent(),"UNCLEAR");
