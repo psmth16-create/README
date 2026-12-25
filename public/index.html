@@ -738,6 +738,13 @@ async function refreshTrackingHealth(){
   const r=await fetch("/api/health",{cache:"no-store"}),d=await r.json();
   if(!r.ok||!d.ok)throw new Error(d.database_error||"Tracking health unavailable");
   if(!d.database)throw new Error(d.database_error||"D1 database is unavailable");
+  if(!d.tracking_schema_ready){
+   $("trackingHealth").textContent="Background collector: SCHEMA PENDING · core paper tracking continues; health tables await D1 migration.";
+   $("trackingSources").textContent="Source freshness: detailed monitoring starts after the tracking migration.";
+   $("trackingLastRun").textContent="Last background run: health ledger pending migration.";
+   $("trackingDbUsage").textContent="Database usage: daily row-count snapshot starts after migration.";
+   return;
+  }
   const t=d.tracking||{},status=t.status||"UNKNOWN";
   $("trackingHealth").textContent="Background collector: "+status+(t.last_run_age_seconds===null?"":" · last run "+t.last_run_age_seconds+"s ago");
   $("trackingSources").textContent="Source freshness: "+(t.sources||[]).map(x=>x.source+" "+x.status+(x.age_seconds===null?"":" ("+x.age_seconds+"s)")).join(" · ");
