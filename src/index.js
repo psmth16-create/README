@@ -52,7 +52,7 @@ function depthSize(levels,n=5){if(!Array.isArray(levels))return 0;return levels.
 function topLevels(levels,side="bid",n=5){if(!Array.isArray(levels))return[];return levels.map(row=>[priceDollars(row[0]),Number(row[1]||0)]).filter(row=>row[0]!==null&&row[0]>=0&&row[0]<=1).sort((a,b)=>side==="ask"?a[0]-b[0]:b[0]-a[0]).slice(0,n);}
 function asksFromBids(levels,n=5){return topLevels(levels,"bid",100).map(([p,q])=>[Number((1-p).toFixed(4)),q]).sort((a,b)=>a[0]-b[0]).slice(0,n);}
 async function getBinanceJson(path){
-  const hosts=["https://data-api.binance.vision","https://api.binance.com","https://api1.binance.com","https://api2.binance.com","https://api3.binance.com"];
+  const hosts=["https://api.binance.us","https://data-api.binance.vision","https://api.binance.com","https://api1.binance.com","https://api2.binance.com","https://api3.binance.com"];
   const attempts=hosts.map(async host=>{
     const response=await fetch(host+path,{headers:{"Accept":"application/json","User-Agent":"BTC-Kalshi-PaperBot/1.1"},signal:AbortSignal.timeout(6500),cache:"no-store"});
     if(!response.ok)throw new Error(host+" returned HTTP "+response.status);
