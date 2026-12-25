@@ -46,6 +46,7 @@ async function scenario(owner, viewport) {
         coreReads++;coreQueries.push(url.search);
         if(coreMode==="processed-delay"){const d=coreSnapshot(market),started=d.request_received_ms;await new Promise(resolve=>setTimeout(resolve,5200));d.server_time_ms=Date.now();d.snapshot_age_ms=d.server_time_ms-started;return route.fulfill({json:d});}
         if(coreMode==="stall"){await new Promise(resolve=>setTimeout(resolve,6500));return route.fulfill({status:502,body:"{}"}).catch(()=>{});}
+        if(coreMode==="neutral"){const d=coreSnapshot(market);d.signal={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No confirmed technical setup"},forecast:{bias:"NEUTRAL",reason:"Mixed technical evidence"},metrics:{}};return route.fulfill({json:d});}
         if(coreMode==="explicit-stale"){const d=coreSnapshot(market);d.snapshot_stale=true;d.kalshi.ok=false;d.kalshi.orderbook=null;return route.fulfill({json:d});}
         return route.fulfill({json:coreSnapshot(market)});
       }
@@ -76,6 +77,8 @@ async function scenario(owner, viewport) {
     assert.ok(await page.locator("#priceChart").evaluate(node=>node.innerHTML.includes("pricePlotClip")));
     const dimensions=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,viewport:innerWidth}));
     assert.ok(dimensions.scroll<=dimensions.viewport+2,"horizontal overflow");
+    assert.equal(await page.locator("#simpleDirection").locator("..").locator("span").first().textContent(),"Forecast Outlook");
+    assert.equal(await page.locator("#forecastWorkspace").isVisible(),true);assert.equal(await page.locator("#simpleForecastDirection").isVisible(),true);
     await page.click("#chartBuyUp");
     await page.waitForFunction(()=>!document.querySelector("#manualOpenTrade").disabled);
     if(owner){
@@ -120,11 +123,19 @@ async function scenario(owner, viewport) {
     }else{
       // An approved visitor is never sent to the owner-only price endpoint.
       await page.waitForTimeout(3300);assert.equal(refReads,0);
+      coreMode="neutral";await page.evaluate(()=>{refresh();});
+      await page.waitForFunction(()=>!document.querySelector("#marketOutlookLine").hidden);
+      assert.equal(await page.locator("#simpleDirection").textContent(),"UNCLEAR");
+      assert.equal(await page.locator("#signalDirection").textContent(),"NO ENTRY");
+      assert.match(await page.locator("#marketOutlookLine").textContent(),/Market leans UP · 60.5% midpoint/);
+      assert.match(await page.locator("#marketOutlookLine").getAttribute("title"),/not a calibrated probability/);
+      assert.equal(refReads,0);
       coreMode="explicit-stale";await page.evaluate(()=>{refresh();});
       await page.waitForFunction(()=>document.querySelector("#simpleAction").textContent==="WAIT");
       assert.equal(await page.locator("#chartBuyUp").isDisabled(),true);
       assert.equal(await page.locator("#manualOpenTrade").isDisabled(),true);
       assert.equal(await page.locator("#chartNowLabel").textContent(),"Last · proxy");
+      assert.equal(await page.locator("#marketOutlookLine").isHidden(),true);
       assert.equal(refReads,0);
     }
     assert.ok(coreQueries.every(q=>q===""),"core API must not fetch index");
