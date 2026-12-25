@@ -136,6 +136,7 @@ h2{font-size:11px;letter-spacing:.13em;color:#e4e8eb}.eyebrow{font-size:10px;let
 <div class="card span-12 advanced"><div class="cardhead"><h2>Trade call performance tracker</h2><span class="pill warn">Settlement-verified record</span></div><div class="metricgrid"><div class="metric"><span>Recorded trade calls</span><b id="paperCount">0</b></div><div class="metric"><span>Settled outcomes</span><b id="paperSettled">0</b></div><div class="metric"><span>Directional accuracy</span><b id="paperAccuracy">—</b></div><div class="metric"><span>Net P/L (est.)</span><b id="paperPnl">—</b></div><div class="metric"><span>Total correct calls</span><b id="paperCorrect">0</b></div><div class="metric"><span>Correct UP calls</span><b id="paperUpCorrect">0</b></div><div class="metric"><span>Correct DOWN calls</span><b id="paperDownCorrect">0</b></div><div class="metric"><span>Incorrect calls</span><b id="paperWrong">0</b></div></div><div class="small" id="paperNote">Waiting for the first UP or DOWN call. Each UP/DOWN call is checked against settlement. Keep dashboard open.</div><div class="row" style="margin-top:12px"><span class="sectionnote">Recent signal history</span><button class="button" id="exportPaper">Export CSV</button></div><pre id="paperHistory">No signals recorded yet.</pre></div>
 <div class="card span-12 advanced"><div class="cardhead"><h2>15-minute strategy backtest</h2><span class="pill warn" id="btStatus">PROXY TEST</span></div><div class="metricgrid"><div class="metric"><span>Test signals</span><b id="btSamples">—</b></div><div class="metric"><span>Overall accuracy</span><b id="btAccuracy">—</b></div><div class="metric"><span>UP accuracy</span><b id="btUp">—</b></div><div class="metric"><span>DOWN accuracy</span><b id="btDown">—</b></div><div class="metric"><span>Out-of-sample accuracy</span><b id="btOosAccuracy">—</b></div><div class="metric"><span>Holdout signals</span><b id="btOosSamples">—</b></div></div><div class="small" id="btCaveat">Loading historical 15-minute spot-direction test. This is not Kalshi P/L.</div></div><div class="card span-12 advanced"><div class="cardhead"><h2>Order book details</h2><span class="sectionnote">Raw top-of-book snapshot</span></div><pre id="book">Waiting for Kalshi data…</pre></div>
 </section>
+<div class="card span-12" id="visitorStats"><div class="cardhead"><h2>Website audience</h2><span class="pill live">LIVE</span></div><div class="metricgrid"><div class="metric"><span>Currently online</span><b id="visitorActive">—</b></div><div class="metric"><span>Unique visitors</span><b id="visitorTotal">—</b></div><div class="metric"><span>Visitors today (UTC)</span><b id="visitorToday">—</b></div><div class="metric"><span>Last updated</span><b id="visitorUpdated">—</b></div></div><div class="small" id="visitorNote">Anonymous browser counts; active means a heartbeat within the last 90 seconds.</div></div>
 <div id="internalDiagnostics" hidden><span id="settlementRules"></span><span id="referencePrice"></span><span id="settlementForecast"></span><span id="buckoSignal"></span><span id="last"></span><span id="volume"></span><span id="openInterest"></span><span id="strikeDistance"></span></div>
 </main>
 <script>
@@ -213,4 +214,23 @@ await refreshPerformance();updateEdge(d);let s=d.signal||{};let f=s.forecast||{}
 let errs=[];if(!d.coinbase?.ok)errs.push("Coinbase: "+(d.coinbase?.error||"unavailable"));if(!d.kraken?.ok)errs.push("Kraken: "+(d.kraken?.error||"unavailable"));if(!d.candles?.ok)errs.push("Candles: "+(d.candles?.error||"unavailable"));if(!k.ok)errs.push("Kalshi: "+(k.error||"unavailable"));$("feederrors").textContent=errs.join(" · ")||"All requested feeds responded.";let health=[["Coinbase",d.coinbase?.ok],["Kraken",d.kraken?.ok],["Candles",d.candles?.ok],["Kalshi",k.ok],["Order book",!!k.orderbook]];$("healthChips").innerHTML=health.map(([n,ok])=>"<span class=\"healthchip\">"+(ok?"● ":"○ ")+n+": "+(ok?"OK":"ISSUE")+"</span>").join("");
 }catch(e){$("connection").className="status bad";$("connection").innerHTML='<i class="dot"></i><span>Connection error</span>';$("feederrors").textContent=String(e.message||e)}finally{busy=false;$("refresh").disabled=false}}
 $("advancedToggle").addEventListener("click",()=>{const open=document.body.classList.toggle("show-advanced");$("advancedToggle").textContent=open?"Hide details":"More details"});$("refresh").addEventListener("click",refresh);refresh();refreshBacktest();setInterval(refresh,5000);setInterval(refreshPerformance,30000);setInterval(refreshBacktest,60000);setInterval(()=>{tick();if(lastUpdate){let age=Math.floor((Date.now()-lastUpdate)/1000);$("age").textContent=age+"s";if(age>15){$("connection").className="status bad";$("connection").innerHTML='<i class="dot"></i><span>Stale data</span>'}}},1000);
+
+async function visitorHeartbeat(){
+ try{
+  let id=localStorage.getItem("kalshi_dashboard_visitor_id");
+  if(!id){id=crypto.randomUUID();localStorage.setItem("kalshi_dashboard_visitor_id",id)}
+  await fetch("/api/visitors/heartbeat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({visitor_id:id}),cache:"no-store"});
+ }catch(e){const n=$("visitorNote");if(n)n.textContent="Visitor tracking is unavailable until the database is connected."}
+}
+async function refreshVisitorStats(){
+ try{
+  const r=await fetch("/api/visitors/stats",{cache:"no-store"}),d=await r.json();
+  if(!r.ok||!d.ok)throw new Error(d.error||"Stats unavailable");
+  $("visitorActive").textContent=d.active.toLocaleString();
+  $("visitorTotal").textContent=d.total.toLocaleString();
+  $("visitorToday").textContent=d.today.toLocaleString();
+  $("visitorUpdated").textContent=new Date(d.as_of).toLocaleTimeString([], {hour:"numeric",minute:"2-digit",second:"2-digit"});
+ }catch(e){$("visitorActive").textContent="—";$("visitorTotal").textContent="—";$("visitorToday").textContent="—";$("visitorUpdated").textContent="Offline"}
+}
+visitorHeartbeat();refreshVisitorStats();setInterval(visitorHeartbeat,30000);setInterval(refreshVisitorStats,15000);
 </script></body></html>
