@@ -70,6 +70,9 @@ test("dashboard script parses and premium forecast-first layout with reduced pol
  assert.match(html,/id="mainTarget"/);
  assert.match(html,/id="scalpTarget"/);
  assert.match(html,/id="settlementForecast"/);
+ assert.match(html,/const forecastDirection=\["UP","DOWN"\]\.includes\(f\.bias\)\?f\.bias:"WAIT"/);
+ assert.match(html,/FIRST FORECAST RECORDED · REFERENCE ONLY/);
+
  assert.match(html,/STAGE 4/);
  assert.match(html,/id="windowOpen"/);
  assert.match(html,/id="demandZone"/);
