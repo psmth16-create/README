@@ -59,7 +59,9 @@ test("early forecast is independent from strict breakout confirmation",()=>{
  for(let i=0;i<500;i++){const close=65000+i*1.8+Math.sin(i/5)*2;candles.push({time:start+i*60000,open:close-.5,high:close+.9,low:close-1,close,volume:30+(i%5)});}
  const result=analyzeMarket({candles,market:{close_time:new Date(Date.now()+600000).toISOString()}});
  assert.ok(result.forecast&&["UP","DOWN","NEUTRAL"].includes(result.forecast.bias));
- assert.ok("score" in result.forecast);\n  assert.ok(["UP","DOWN",null].includes(result.forecast.watch_direction));\n  assert.ok("trigger_rule" in result.forecast);
+ assert.ok("score" in result.forecast);
+  assert.ok(["UP","DOWN",null].includes(result.forecast.watch_direction));
+  assert.ok("trigger_rule" in result.forecast);
 });
 test("15-minute proxy backtest reports explicit sample and limitations",()=>{
  const candles=[],start=Date.now()-1000*60000;
@@ -68,5 +70,7 @@ test("15-minute proxy backtest reports explicit sample and limitations",()=>{
  assert.equal(result.lookahead_minutes,15);
  assert.ok(Array.isArray(result.trades));
  assert.ok(result.sample_size>0,"synthetic trend should produce testable early-entry samples");
- assert.ok(result.limitations.some(x=>x.includes("Kalshi")));\n assert.ok(result.out_of_sample&&"accuracy" in result.out_of_sample);\n assert.ok(result.in_sample&&"sample_size" in result.in_sample);
+ assert.ok(result.limitations.some(x=>x.includes("Kalshi")));
+ assert.ok(result.out_of_sample&&"accuracy" in result.out_of_sample);
+ assert.ok(result.in_sample&&"sample_size" in result.in_sample);
 });
