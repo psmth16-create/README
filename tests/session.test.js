@@ -169,6 +169,8 @@ test("owner UI keeps success and failure messages, re-enables actions, separates
  get("admissionApproved").children[0].querySelectorAll("button").find(b=>b.textContent==="Kick device").listeners.click();await wait(()=>get("admissionApprovedCount").textContent==="(0)");
  assert.equal((await s.fetch("/api/snapshot",{headers:{Cookie:visitor}})).status,401);
  assert.match(get("admissionFeedback").textContent,/Device kicked/);
+ assert.equal(get("visitorSlots").textContent,"0 / 200");assert.equal(get("visitorOnline").textContent,"0 / 200");
+ s.env.VISITOR_ADMISSIONS={idFromName(){throw Error("unavailable");}};get("admissionRefresh").listeners.click();await wait(()=>get("visitorOnline").textContent==="— / 200");assert.match(get("visitorCapacityStatus").textContent,/unavailable/);
 });
 
 test("version metadata is injected only into authenticated dashboard HTML; release binding can be unavailable",async()=>{
@@ -245,5 +247,47 @@ test("approved visitors get exactly 48 hours from approval, can be renewed, and 
    Date.now=()=>renewed.expiresAt;
    assert.equal((await s.fetch("/api/snapshot",{headers:{Cookie:visitor}})).status,401);
  }finally{Date.now=realNow;}
+ assert.match(await (await s.fetch("/",{headers:{Cookie:owner}})).text(),/PRIVATE_DASHBOARD/);
+});
+
+test("200 explicit approval slots enforce 199/200/201 boundary, with independent pending and heartbeat counts",async()=>{
+ const s=setup(),owner=await s.login(),p="separate visitor password",now=Date.now();
+ await s.ownerAction(owner,{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:p});await s.ownerAction(owner,{action:"enable"});
+ const stored=s.state.get("admissions");
+ const make=(n,status="approved",extra={})=>({id:n.toString(16).padStart(32,"0"),ticketHash:n.toString(16).padStart(64,"0"),label:"Fixture device "+n,status,requestedAt:now-100,expiresAt:now+60*60*1000,...extra});
+ stored.records=Array.from({length:199},(_,n)=>make(n+1,"approved",n===0||n===1?{heartbeatAt:now-1000}:n===2?{heartbeatAt:now-121000}:{}));
+ const p1=make(200,"pending",{heartbeatAt:now}),p2=make(201,"pending");
+ stored.records.push(p1,p2,make(202,"approved",{expiresAt:now-1,heartbeatAt:now}));
+ s.state.set("admissions",stored);
+ let d=await s.getOwner(owner);assert.equal(d.capacity,200);assert.equal(d.approved_count,199);assert.equal(d.pending_count,2);assert.equal(d.online_count,2);assert.equal(d.online_window_seconds,120);
+ assert.equal((await s.ownerAction(owner,{action:"approve",id:p1.id})).status,200);
+ d=await s.getOwner(owner);assert.equal(d.approved_count,200);assert.equal(d.pending_count,1);assert.equal(d.online_count,2);
+ assert.equal((await s.ownerAction(owner,{action:"approve",id:p2.id})).status,409);
+ assert.equal((await s.getOwner(owner)).approved_count,200);
+ await s.ownerAction(owner,{action:"revoke",id:stored.records[0].id});
+ d=await s.getOwner(owner);assert.equal(d.approved_count,199);assert.equal(d.online_count,1);
+ assert.equal((await s.ownerAction(owner,{action:"approve",id:p2.id})).status,200);
+ d=await s.getOwner(owner);assert.equal(d.approved_count,200);assert.equal(d.pending_count,0);assert.equal(d.online_count,1);
+ const fresh=d.records.find(r=>r.id===p2.id);assert.equal(fresh.expiresAt-fresh.approvedAt,48*60*60*1000);
+ assert.equal(JSON.stringify(s.state.get("admissions")).length<128*1024,true);
+ assert.equal((await s.fetch("/api/admission/owner")).status,401);
+ assert.equal((await s.fetch("/api/admission/owner",{headers:{Authorization:"Bearer "+s.env.MONITOR_TOKEN}})).status,401);
+});
+test("visitor presence counts distinct approved devices with heartbeat, works with no D1 or exhausted D1, and immediately drops on expiry or kick",async()=>{
+ const s=setup(),owner=await s.login(),p="separate visitor password";
+ await s.ownerAction(owner,{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:p});await s.ownerAction(owner,{action:"enable"});
+ const guest=s.cookies(await s.form("/auth/login",{password:p,label:"Browser 1"})),headers={Cookie:guest,Origin:origin,"Content-Type":"application/json"};
+ const beat=()=>s.fetch("/api/visitors/heartbeat",{method:"POST",headers,body:JSON.stringify({visitor_id:"fake-id"})});
+ assert.equal((await beat()).status,401);assert.equal((await s.getOwner(owner)).online_count,0);
+ const pending=(await s.getOwner(owner)).records[0];await s.ownerAction(owner,{action:"approve",id:pending.id});
+ assert.equal((await s.getOwner(owner)).online_count,0);
+ assert.equal((await beat()).status,200);assert.equal((await beat()).status,200);
+ let d=await s.getOwner(owner);assert.equal(d.online_count,1);assert.equal(d.approved_count,1);assert.equal(d.records[0].online,true);assert.equal(d.records[0].heartbeatAt,undefined);
+ assert.equal((await s.fetch("/api/admission/owner",{headers:{Cookie:guest}})).status,401);
+ assert.equal((await s.fetch("/api/visitors/heartbeat",{method:"POST",headers:{...headers,Origin:"https://evil.example"},body:"{}"})).status,403);
+ const stale=s.state.get("admissions");stale.records[0].heartbeatAt=Date.now()-120001;s.state.set("admissions",stale);
+ assert.equal((await s.getOwner(owner)).online_count,0);
+ s.env.DB={prepare(){throw Error("daily database quota exhausted");}};assert.equal((await beat()).status,200);assert.equal((await s.getOwner(owner)).online_count,1);
+ await s.ownerAction(owner,{action:"revoke",id:pending.id});assert.equal((await s.getOwner(owner)).online_count,0);assert.equal((await beat()).status,401);
  assert.match(await (await s.fetch("/",{headers:{Cookie:owner}})).text(),/PRIVATE_DASHBOARD/);
 });
