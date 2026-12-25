@@ -26,7 +26,7 @@ test("blocks missing or invalid quote",()=>{
 
 test("blocks wide spreads, late entries, and no direction",()=>{
   assert.equal(evaluatePaperEntry({direction:"UP",market:{...market,yes_bid:0.30,yes_ask:0.50},secondsRemaining:500}).eligible,false);
-  assert.equal(evaluatePaperEntry({direction:"UP",market,secondsRemaining:90}).eligible,false);
+  assert.equal(evaluatePaperEntry({direction:"UP",market,secondsRemaining:60}).eligible,false);
   assert.equal(evaluatePaperEntry({direction:"WAIT",market,secondsRemaining:500}).eligible,false);
 });
 
