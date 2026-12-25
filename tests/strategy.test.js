@@ -9,7 +9,7 @@ test("insufficient candle history returns WAIT and cannot execute",()=>{
   assert.equal(result.mode,"PAPER_ONLY");
 });
 test("500 candles provide completed 1m/5m/15m analysis and paper-only output",()=>{
-  const candles=[],start=Math.floor((Date.now()-510*60000)/60000)*60000;
+  const candles=[],start=Math.floor((Date.now()-500*60000)/60000)*60000;
   for(let i=0;i<500;i++){
     const close=65000+i*0.7+Math.sin(i/3)*4;
     candles.push({time:start+i*60000,open:close-0.4,high:close+1.2,low:close-1.1,close,volume:20+(i%9)});
@@ -27,7 +27,7 @@ test("500 candles provide completed 1m/5m/15m analysis and paper-only output",()
 });
 
 test("analysis exposes MACD, divergence, supply-demand and contract-stage context",()=>{
-  const candles=[],start=Math.floor((Date.now()-510*60000)/60000)*60000;
+  const candles=[],start=Math.floor((Date.now()-500*60000)/60000)*60000;
   for(let i=0;i<500;i++){
     const close=65000+Math.sin(i/8)*18+i*0.05;
     candles.push({time:start+i*60000,open:close-0.3,high:close+2,low:close-2,close,volume:25+(i%7)});
@@ -37,4 +37,19 @@ test("analysis exposes MACD, divergence, supply-demand and contract-stage contex
   assert.ok("divergence" in result.metrics);
   assert.ok(Array.isArray(result.metrics.nearest_demand===null?[]:[result.metrics.nearest_demand]));
   assert.ok(["MINUTES_1_3","MINUTES_4_7","MINUTES_8_11","MINUTES_12_15","UNKNOWN"].includes(result.metrics.stage));
+});
+
+test("stale candles suppress directional output",()=>{
+  const now=Date.now(),start=Math.floor((now-600*60000)/60000)*60000,candles=[];
+  for(let i=0;i<500;i++){const close=65000+i*.2;candles.push({time:start+i*60000,open:close,high:close+2,low:close-2,close,volume:20});}
+  const result=analyzeMarket({candles,now});
+  assert.equal(result.direction,"WAIT");
+  assert.match(result.reasons[0],/stale/i);
+});
+test("malformed OHLC candles are excluded from analysis",()=>{
+  const now=Date.now(),start=Math.floor((now-500*60000)/60000)*60000,candles=[];
+  for(let i=0;i<500;i++){const close=65000+i*.1;candles.push({time:start+i*60000,open:close,high:close+1,low:close-1,close,volume:20});}
+  candles[499]={...candles[499],low:candles[499].high+10};
+  const result=analyzeMarket({candles,now});
+  assert.equal(result.data_points,499);
 });
