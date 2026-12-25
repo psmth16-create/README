@@ -49,6 +49,13 @@ test("analysis exposes MACD, divergence, supply-demand and contract-stage contex
   assert.ok(["MINUTES_1_3","MINUTES_4_7","MINUTES_8_11","MINUTES_12_15","UNKNOWN"].includes(result.metrics.stage));
 });
 
+test("one-sided Kalshi orderbook is treated as unavailable, not extreme opposing pressure",()=>{
+ const now=Date.now(),start=Math.floor((now-500*60000)/60000)*60000,candles=[];
+ for(let i=0;i<500;i++){const close=65000+i*.7+Math.sin(i/3)*4;candles.push({time:start+i*60000,open:close-.4,high:close+1.2,low:close-1.1,close,volume:20+(i%9)});}
+ const result=analyzeMarket({candles,now,market:{ticker:"KXBTC15M-ONE-SIDED-BOOK",close_time:new Date(now+600000).toISOString()},orderbook:{yes_bid_size:0,no_bid_size:100}});
+ assert.equal(result.metrics.orderbook_imbalance,null);
+ assert.equal(result.reasons.some(x=>/order-book pressure strongly conflicts/i.test(x)),false);
+});
 test("stale candles suppress directional output",()=>{
   const now=Date.now(),start=Math.floor((now-600*60000)/60000)*60000,candles=[];
   for(let i=0;i<500;i++){const close=65000+i*.2;candles.push({time:start+i*60000,open:close,high:close+2,low:close-2,close,volume:20});}
