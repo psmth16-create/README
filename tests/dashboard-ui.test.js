@@ -262,3 +262,18 @@ test('release banner only appears for a confirmed differing nonempty release, ne
  assert.ok(script.includes('addEventListener("click",refreshUpdatedDashboard)'));
  assert.ok(script.includes('manualTrades.length&&!saveManualTrades()'));
 });
+test('strict WAIT displays its actual concise abstention reason without fabricating a side or changing entry',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(extract('function directionalContextDisplay(','function renderSimpleOverview('),ctx);
+ const actual={bias:'NEUTRAL',directional_lean:{direction:null,basis:'UNCONFIRMED_CONTEXT_ONLY',strength:'LOW',reason:"Short-term or live spot pressure conflicts with the chart's signed evidence."}};
+ const result=ctx.directionalContextDisplay(actual,{direction:'WAIT',paper_entry:{eligible:false}});
+ assert.equal(result.direction,null);assert.equal(result.line,'Conflicting live pressure');assert.match(result.detail,/live spot pressure conflicts/);
+ assert.equal(ctx.directionalContextDisplay(actual,{direction:'UP',paper_entry:{eligible:true}}),null);
+ assert.equal(ctx.directionalContextDisplay({...actual,bias:'UP'},{}),null);
+ assert.equal(ctx.directionalContextDisplay({bias:'NEUTRAL'},{}),null);
+ assert.equal(ctx.directionalContextDisplay({bias:'NEUTRAL',directional_lean:{direction:'INVALID',basis:'UNCONFIRMED_CONTEXT_ONLY',reason:'invalid'}},{}),null);
+ assert.equal(ctx.directionalContextDisplay({bias:'NEUTRAL',directional_lean:{direction:null,basis:'UNCONFIRMED_CONTEXT_ONLY',reason:{}}},{}),null);
+ const lean=ctx.directionalContextDisplay({bias:'NEUTRAL',directional_lean:{direction:'DOWN',basis:'UNCONFIRMED_CONTEXT_ONLY',reason:'Actual evidence',strength:'LOW'}},{});
+ assert.equal(lean.line,'DOWN LEAN · unconfirmed');assert.match(lean.detail,/Not a confirmed forecast or BUY/);
+ assert.ok(script.includes('$("forecastHint").textContent=context.line'));
+});
