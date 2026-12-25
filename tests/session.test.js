@@ -192,25 +192,33 @@ test("optional BRTI is never requested nor exposed to approved visitors, monitor
  const {generateKeyPairSync}=await import("node:crypto");
  s.env.KALSHI_CF_BRTI_ENABLED="true";s.env.KALSHI_CF_READ_KEY_ID="fixture-owner-only";
  s.env.KALSHI_CF_READ_PRIVATE_KEY=generateKeyPairSync("ed25519").privateKey.export({format:"pem",type:"pkcs8"}).toString();
- let cfCalls=0;const original=globalThis.fetch;
+ let cfCalls=0,coreCalls=0,dbCalls=0;const original=globalThis.fetch;
+ s.env.DB={prepare(){dbCalls++;throw Error("DB must not be called by chart reference");}};
  globalThis.fetch=async(url,opts)=>{
   if(String(url).includes("/cfbenchmarks/latest_values")){cfCalls++;return Response.json({data:{payload:{latest_values:{BRTI:{time:Date.now(),value:"90123.45"}}}}});}
-  return new Response("fixture offline",{status:404});
+  coreCalls++;return new Response("fixture offline",{status:404});
  };
  try{
-  const visible="/api/snapshot?chart_index=1";
-  for(const [path,headers] of [[visible,{Cookie:visitor}],[visible,{Authorization:"Bearer "+s.env.MONITOR_TOKEN}],["/api/snapshot",{Cookie:owner}],["/api/signal?chart_index=1",{Cookie:owner}]]){
+  const visible="/api/chart-reference",old="/api/snapshot?chart_index=1";
+  assert.match(await (await s.fetch("/",{headers:{Cookie:owner}})).text(),/btc-owner-chart-reference/);
+  assert.doesNotMatch(await (await s.fetch("/",{headers:{Cookie:visitor}})).text(),/btc-owner-chart-reference/);
+  assert.doesNotMatch(await (await s.fetch("/")).text(),/btc-owner-chart-reference/);
+  for(const headers of [{},{Cookie:visitor},{Authorization:"Bearer "+s.env.MONITOR_TOKEN}]){const denied=await s.fetch(visible,{headers});assert.equal(denied.status,401);assert.equal((await denied.json()).official_index,undefined);}
+  assert.equal((await s.fetch(visible,{method:"POST",headers:{Cookie:owner}})).status,405);assert.equal(cfCalls,0);assert.equal(coreCalls,0);assert.equal(dbCalls,0);
+  for(const [path,headers] of [[old,{Cookie:visitor}],[old,{Authorization:"Bearer "+s.env.MONITOR_TOKEN}],[old,{Cookie:owner}],["/api/snapshot",{Cookie:owner}],["/api/signal?chart_index=1",{Cookie:owner}]]){
    const r=await s.fetch(path,{headers});assert.equal(r.status,200);assert.equal((await r.json()).official_index,undefined);assert.equal(cfCalls,0);
   }
+  const beforeCore=coreCalls,beforeDB=dbCalls;
   const allowed=await s.fetch(visible,{headers:{Cookie:owner}});assert.equal(allowed.status,200);assert.match(allowed.headers.get("Cache-Control"),/private, no-store/);
-  assert.equal(allowed.headers.get("Access-Control-Allow-Origin"),null);assert.equal((await allowed.json()).official_index.price,90123.45);assert.equal(cfCalls,1);
-  const later=await s.fetch(visible,{headers:{Cookie:visitor}});assert.equal((await later.json()).official_index,undefined);assert.equal(cfCalls,1);
+  assert.equal(allowed.headers.get("Access-Control-Allow-Origin"),null);const refData=await allowed.json();assert.equal(refData.official_index.price,90123.45);assert.ok(Number.isSafeInteger(refData.server_time_ms));assert.equal(cfCalls,1);assert.equal(coreCalls,beforeCore);assert.equal(dbCalls,beforeDB);
+  const later=await s.fetch(old,{headers:{Cookie:visitor}});assert.equal((await later.json()).official_index,undefined);assert.equal(cfCalls,1);
   s.env.KALSHI_CF_BRTI_ENABLED="false";s.env.KALSHI_PUBLIC_REFERENCE_ENABLED="true";
   let perpsCalls=0;
   globalThis.fetch=async(url)=>{if(String(url).endsWith("/margin/markets/KXBTCPERP")){perpsCalls++;return Response.json({market:{ticker:"KXBTCPERP",contract_size:"0.0001",underlying_multiplier:"1",reference_price:{price:"9.0123",ts_ms:Date.now()}}});}return new Response("fixture offline",{status:404});};
-  const v=await s.fetch(visible,{headers:{Cookie:visitor}});assert.equal((await v.json()).kalshi_reference,undefined);assert.equal(perpsCalls,0);
+  const v=await s.fetch(visible,{headers:{Cookie:visitor}});assert.equal(v.status,401);assert.equal((await v.json()).kalshi_reference,undefined);assert.equal(perpsCalls,0);
   const o=await s.fetch(visible,{headers:{Cookie:owner}});assert.equal((await o.json()).kalshi_reference.price,90123);assert.equal(perpsCalls,1);
-  const monitor=await s.fetch(visible,{headers:{Authorization:"Bearer "+s.env.MONITOR_TOKEN}});assert.equal((await monitor.json()).kalshi_reference,undefined);assert.equal(perpsCalls,1);
+  const monitor=await s.fetch(visible,{headers:{Authorization:"Bearer "+s.env.MONITOR_TOKEN}});assert.equal(monitor.status,401);assert.equal((await monitor.json()).kalshi_reference,undefined);assert.equal(perpsCalls,1);
+  const cached=await s.fetch(visible,{headers:{Cookie:owner}});assert.equal((await cached.json()).kalshi_reference.price,90123);assert.equal(perpsCalls,1);
 
  }finally{globalThis.fetch=original;}
 });

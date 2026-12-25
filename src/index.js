@@ -570,6 +570,19 @@ export default {async fetch(request,env,ctx){
     if(hasVisitor)await admissionCall(env,"/end",{ticketHash:await digestVisitorTicket(session.ticket)});
     return authRedirect("/login");
   }
+  // The owner chart reference is independent of snapshot/D1/strategy work.
+  // It has its own existing rate-limited readers and never enters the shared cache.
+  if(url.pathname==="/api/chart-reference"){
+    const privateJson=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json","Cache-Control":"private, no-store","Vary":"Cookie"}});
+    if(!isOwner)return privateJson({ok:false,error:"Owner sign-in required."},401);
+    if(request.method!=="GET")return privateJson({ok:false,error:"Read-only reference."},405);
+    const fields=await within((async()=>{
+      const official_index=await readOwnerBrti(env,true);
+      const kalshi_reference=official_index?.status==="DISABLED"?await readOwnerKalshiReference(env,true):null;
+      return {official_index,kalshi_reference};
+    })(),1800,{official_index:{ok:false,status:"UNAVAILABLE"},kalshi_reference:null},ctx);
+    return privateJson({ok:true,...fields,server_time_ms:Date.now()});
+  }
   if(url.pathname==="/api/paper-tape"){
     if(!isOwner)return json({ok:false,error:"Owner sign-in required."},401);
     if(request.method!=="GET")return json({ok:false,error:"Read-only report."},405);
@@ -760,33 +773,26 @@ ${ownerAdmissionScript}
     try{
       const core=await getCachedSnapshot(ctx);
       const noExit={ok:false,reason:"Exit history temporarily unavailable; wait for a verified quote.",positions:[],advisory_only:true,automatic_exit:false};
-      // Optional history and display-only owner index never gate the core price data.
+      // Optional history is bounded; owner reference has its own independent path.
       // Don't do D1 advisory reads on stale/unavailable data.
       const advisory=core.snapshot_status==="LIVE"?within(Promise.resolve().then(()=>readExitAdvisor(env,core)),650,noExit,ctx):Promise.resolve(noExit);
-      const ownerIndex=isOwner&&!monitorAuth&&request.method==="GET"&&url.pathname==="/api/snapshot"&&url.searchParams.get("chart_index")==="1";
-      const index=ownerIndex?within((async()=>{
-        const official_index=await readOwnerBrti(env,true);
-        const kalshi_reference=official_index?.status==="DISABLED"?await readOwnerKalshiReference(env,true):null;
-        return {official_index,kalshi_reference};
-      })(),1800,{official_index:{ok:false,status:"UNAVAILABLE"},kalshi_reference:null},ctx):Promise.resolve(null);
-      const [exit_advisor,ownerFields]=await Promise.all([advisory,index]);
+      const exit_advisor=await advisory;
       // The optional read delay can cross expiry or freshness limits. Never
       // label a now-expired core as executable (next poll retries normally).
       const live=core.snapshot_status==="LIVE"&&coherentSnapshot(core,Date.now());
       const freshCore=live||core.snapshot_status!=="LIVE"?core:staleSnapshot(core,Date.now());
       const d={...freshCore,exit_advisor:live?exit_advisor:noExit,...(!exit_advisor.ok?{database_status:"DEGRADED",database_warning:noExit.reason}:{})};
-      if(ownerIndex)return new Response(JSON.stringify({...d,release_version:releaseVersion(env),...ownerFields}),{headers:{"Content-Type":"application/json","Cache-Control":"private, no-store","Vary":"Cookie"}});
-      return await refreshApprovedCookie(json({...d,release_version:releaseVersion(env)}));
+      return await refreshApprovedCookie(json({...d,release_version:releaseVersion(env),server_time_ms:Date.now()}));
     }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString(),release_version:releaseVersion(env)},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   const asset=await env.ASSETS.fetch(request);
   const headers=new Headers(asset.headers);headers.set("Cache-Control","private, no-store");headers.set("Vary","Cookie");
-  const version=releaseVersion(env);
-  if(request.method==="GET"&&asset.status===200&&headers.get("Content-Type")?.includes("text/html")&&(approvedVisitor||version)){
+  const version=releaseVersion(env),ownerChart=isOwner&&(env.KALSHI_CF_BRTI_ENABLED==="true"||env.KALSHI_PUBLIC_REFERENCE_ENABLED==="true");
+  if(request.method==="GET"&&asset.status===200&&headers.get("Content-Type")?.includes("text/html")&&(approvedVisitor||version||ownerChart)){
     // Stamp the version that served the HTML, not the first market snapshot.
     // Existing visitor revocation remains active; only authenticated HTML is reached.
-    const meta=version?'<meta name="btc-release-version" content="'+version+'">':"";
+    const meta=(version?'<meta name="btc-release-version" content="'+version+'">':"")+(ownerChart?'<meta name="btc-owner-chart-reference" content="enabled">':"");
     const page=(await asset.text()).replace(/<head([^>]*)>/i,(_m,attrs)=>"<head"+attrs+">"+meta+(approvedVisitor?revokeRedirectScript:""));
     headers.delete("Content-Length");headers.delete("ETag");
     return await refreshApprovedCookie(new Response(page,{status:asset.status,headers}));
