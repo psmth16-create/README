@@ -10,10 +10,9 @@ const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GE
 // Reuse the latest exchange snapshot between rapid browser polls.
 let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
 let settlementCheckAt=0,settlementCheckInFlight=null;
-// Persist tracking data at a bounded cadence; live market snapshots remain fast.
-let trackingPersistAt=0,trackingPersistInFlight=null;
-// Avoid repeatedly scanning large D1 history tables when the dashboard polls.
+// Dashboard reads are cached; the scheduled collector is the single persistence writer.
 let performanceCache=null,performanceCacheAt=0,performanceInFlight=null;
+let exitAdvisorCache=null,exitAdvisorCacheAt=0,exitAdvisorInFlight=null;
 let healthCache=null,healthCacheAt=0;
 let lastRetentionPruneAt=0,usageSnapshotCheckAt=0;
 async function getCachedSnapshot(){
@@ -370,8 +369,14 @@ async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new D
 }
 async function readExitAdvisor(env,d){
  if(!env.DB)return {ok:false,reason:"Persistent paper-position database is unavailable.",positions:[],advisory_only:true,automatic_exit:false};
- const {results=[]}=await env.DB.prepare("SELECT ticker,direction,status,entry_ask,fee_per_contract,diagnostic_json FROM trade_calls WHERE status='PENDING' AND created_at>=? ORDER BY created_at DESC LIMIT 100").bind(TRACKING_START).all();
- return {ok:true,...buildExitAdvisor({positions:results,market:d?.kalshi?.market,signal:d?.signal})};
+ if(exitAdvisorCache&&Date.now()-exitAdvisorCacheAt<15000)return exitAdvisorCache;
+ if(exitAdvisorInFlight)return exitAdvisorInFlight;
+ exitAdvisorInFlight=(async()=>{
+  const {results=[]}=await env.DB.prepare("SELECT ticker,direction,status,entry_ask,fee_per_contract,diagnostic_json FROM trade_calls WHERE status='PENDING' AND created_at>=? ORDER BY created_at DESC LIMIT 50").bind(TRACKING_START).all();
+  const result={ok:true,...buildExitAdvisor({positions:results,market:d?.kalshi?.market,signal:d?.signal})};
+  exitAdvisorCache=result;exitAdvisorCacheAt=Date.now();return result;
+ })();
+ try{return await exitAdvisorInFlight;}finally{exitAdvisorInFlight=null;}
 }
 async function performance(env){
  if(!env.DB)return {ok:false,error:"Persistent database is not configured.",calls:[],summary:{}};
@@ -379,6 +384,7 @@ async function performance(env){
  const usageSnapshot=await env.DB.prepare("SELECT market_observations FROM database_usage_snapshots ORDER BY snapshot_at DESC LIMIT 1").first();
  const observationCount=Number(usageSnapshot?.market_observations||0);
  const eligibleScans=(await env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT diagnostic_json FROM market_observations WHERE observed_at>=? ORDER BY observed_at DESC LIMIT 1000) WHERE diagnostic_json LIKE '%\"paper_executable\":true%'").bind(TRACKING_START).first())?.n||0;
+ const observationSampleSize=Math.min(observationCount,1000);
  const {results:forecasts=[]}=await env.DB.prepare("SELECT ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,status,result,won,settled_at FROM session_forecasts WHERE locked_at>=? ORDER BY locked_at DESC LIMIT 300").bind(TRACKING_START).all();
  const done=results.filter(x=>x.status==="RESOLVED"),wins=done.filter(x=>Number(x.won)===1).length,losses=done.filter(x=>Number(x.won)===0).length;
  const forecastDone=forecasts.filter(x=>x.status==="RESOLVED"),forecastWins=forecastDone.filter(x=>Number(x.won)===1).length;
@@ -395,7 +401,7 @@ async function performance(env){
  let latestObservation=null;
  if(latestRow){let detail={};try{detail=JSON.parse(latestRow.diagnostic_json||"{}")}catch{}latestObservation={observed_at:latestRow.observed_at,direction:latestRow.direction,setup:latestRow.setup,paper_entry:detail.paper_entry||null,paper_executable:!!detail.paper_executable,reasons:detail.reasons||[]};}
  const byDirection=direction=>{const rows=done.filter(x=>x.direction===direction),pnl=pnlRows.filter(x=>x.direction===direction).map(x=>x.pnl),profit=pnl.filter(x=>x>0).reduce((a,x)=>a+x,0),loss=Math.abs(pnl.filter(x=>x<0).reduce((a,x)=>a+x,0)),w=rows.filter(x=>Number(x.won)===1).length;return {settled:rows.length,wins:w,losses:rows.filter(x=>Number(x.won)===0).length,accuracy:rows.length?w/rows.length:null,net_pnl:pnl.reduce((a,x)=>a+x,0),profit_factor:loss>0?profit/loss:null,priced_trades:pnl.length};};
- return {ok:true,calls:results,forecasts,signal_lifecycle:lifecycleRows,signal_lifecycle_summary:lifecycleSummary,learning:buildLearningReport(results),summary:{total:results.length,observations:observationCount,eligible_scans:eligibleScans,blocked_scans:Math.max(0,observationCount-eligibleScans),settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:netPnl,profit_factor:grossLoss>0?grossProfit/grossLoss:null,max_drawdown:maxDrawdown,average_net_per_trade:pnlRows.length?netPnl/pnlRows.length:null,by_direction:{UP:byDirection("UP"),DOWN:byDirection("DOWN")},session_forecasts:forecasts.length,forecast_settled:forecastDone.length,forecast_wins:forecastWins,forecast_losses:forecastDone.length-forecastWins,forecast_accuracy:forecastDone.length?forecastWins/forecastDone.length:null,tracking_start:TRACKING_START,latest_observation:latestObservation}};
+ return {ok:true,calls:results,forecasts,signal_lifecycle:lifecycleRows,signal_lifecycle_summary:{...lifecycleSummary,sample_size:lifecycleSummary.total},learning:buildLearningReport(results),summary:{total:results.length,observations:observationCount,eligible_scans:eligibleScans,eligible_scans_sample_size:observationSampleSize,blocked_scans:Math.max(0,observationSampleSize-eligibleScans),settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:netPnl,profit_factor:grossLoss>0?grossProfit/grossLoss:null,max_drawdown:maxDrawdown,average_net_per_trade:pnlRows.length?netPnl/pnlRows.length:null,by_direction:{UP:byDirection("UP"),DOWN:byDirection("DOWN")},session_forecasts:forecasts.length,forecast_settled:forecastDone.length,forecast_wins:forecastWins,forecast_losses:forecastDone.length-forecastWins,forecast_accuracy:forecastDone.length?forecastWins/forecastDone.length:null,tracking_start:TRACKING_START,latest_observation:latestObservation}};
 }
 
 export default {async fetch(request,env,ctx){
@@ -472,7 +478,7 @@ export default {async fetch(request,env,ctx){
     try{
       if(performanceCache&&Date.now()-performanceCacheAt<60000)return json({...performanceCache,cache_age_ms:Date.now()-performanceCacheAt});
       if(performanceInFlight)return json(await performanceInFlight);
-      performanceInFlight=(async()=>{await ensureSettlementFresh(env);return await performance(env);})();
+      performanceInFlight=performance(env);
       try{const data=await performanceInFlight;if(data?.ok){performanceCache=data;performanceCacheAt=Date.now();}return json(data);}
       finally{performanceInFlight=null;}
     }catch(e){
@@ -490,19 +496,6 @@ export default {async fetch(request,env,ctx){
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
     try{
       const cached=await getCachedSnapshot(),d=cached.data;
-      if(cached.fresh){
-        // One persistence pass per minute prevents 3-second UI polling from exhausting D1 reads.
-        if(Date.now()-trackingPersistAt>=60000&&!trackingPersistInFlight){
-          trackingPersistInFlight=(async()=>{
-            try{
-              const result=await runTrackingCycle(env,d,{runId:"request-"+crypto.randomUUID(),startedAt:new Date().toISOString()});
-              if(!result.ok)d.database_warning=result.trackingErrors.join("; ")||"Background tracking is degraded.";
-              trackingPersistAt=Date.now();
-            }finally{trackingPersistInFlight=null;}
-          })();
-        }
-        if(ctx?.waitUntil)ctx.waitUntil((trackingPersistInFlight||Promise.resolve()).catch(e=>console.error("background tracking failed",String(e))));
-      }
       try{d.exit_advisor=await readExitAdvisor(env,d);}
       catch(e){d.exit_advisor={ok:false,reason:"Exit history temporarily unavailable because the database is restricted.",positions:[],advisory_only:true,automatic_exit:false};d.database_warning=String(e.message||e);}
       if(d.database_warning)d.database_status="DEGRADED";
