@@ -1,5 +1,6 @@
 import {ownerVolatilityResearch} from "./owner-volatility-research.js";
 import {ownerExperimentalPriceForecast} from "./owner-experimental-forecast.js";
+import {OWNER_LATE_PREVIEW,captureOwnerLatePreview,ownerLatePreview} from "./owner-late-preview.js";
 import { analyzeMarket, backtest15m } from "./strategy.js";
 import {createSnapshotReader,within,coherentSnapshot,staleSnapshot} from "./snapshot-cache.js";
 import {createOwnerBrtiReader} from "./owner-brti.js";
@@ -209,6 +210,8 @@ async function snapshot(includeHistory=false){
   out.signal=analyzeMarket({candles,market:out.kalshi.market,orderbook:out.kalshi.orderbook,spotFeeds:{coinbase:out.coinbase,kraken:out.kraken,binance:out.binance},now:Date.now()});
   if(!includeHistory){
     const quoteCandles=await (flipQuotesPromise||Promise.resolve([])),evaluatedAt=Date.now();
+    // Reuse existing market-flip quote candles; no additional provider call or entry dependency.
+    out[OWNER_LATE_PREVIEW]=captureOwnerLatePreview(out,quoteCandles,evaluatedAt);
     const healthySpotFeeds=[out.coinbase,out.kraken,out.binance].filter(x=>x?.ok&&Number.isFinite(x.price)).length;
     const flip=detectMarketFlip({market:out.kalshi.market,candles,quoteCandles,now:evaluatedAt,healthySpotFeeds});
     out.signal=applyMarketFlipProtection(out.signal,flip);
@@ -817,7 +820,8 @@ el("admissionRefreshTop").addEventListener("click",()=>el("admissionRefresh").cl
       const ownerExperiment=isOwner&&!monitorAuth&&request.method==="GET"&&url.pathname==="/api/snapshot";
       const experimental=ownerExperiment?{experimental_price_forecast:ownerExperimentalPriceForecast(freshCore,Date.now())}:{};
       const volatility=ownerExperiment&&env.OWNER_VOLATILITY_RESEARCH_ENABLED!=="false"?{experimental_volatility_research:ownerVolatilityResearch(freshCore,Date.now())}:{};
-      return await refreshApprovedCookie(json({...d,...experimental,...volatility,release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()}));
+      const late=ownerExperiment&&env.OWNER_LATE_PREVIEW_ENABLED!=="false"?{experimental_late_preview:ownerLatePreview(freshCore,Date.now())}:{};
+      return await refreshApprovedCookie(json({...d,...experimental,...volatility,...late,release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()}));
     }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString(),release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
