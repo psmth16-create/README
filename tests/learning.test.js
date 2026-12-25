@@ -73,3 +73,18 @@ test("learning report does not claim candidate promotion before evidence thresho
   assert.equal(report.learning_status, "COLLECTING_EVIDENCE");
   assert.equal(report.recommendations.length, 0);
 });
+
+
+test("repeated entries in one contract window count as one independent learning sample", () => {
+  const rows = [
+    { ...trade("DOWN", false, 31, -.28), ticker: "KXBTC15M-DUP", created_at: "2026-01-01T00:00:00Z", settled_at: "2026-01-01T00:15:00Z" },
+    { ...trade("DOWN", false, 45, -.33), ticker: "KXBTC15M-DUP", created_at: "2026-01-01T00:05:00Z", settled_at: "2026-01-01T00:15:00Z" },
+    { ...trade("UP", true, 55, .2), ticker: "KXBTC15M-NEXT", created_at: "2026-01-01T00:15:00Z", settled_at: "2026-01-01T00:30:00Z" }
+  ];
+  const report = buildLearningReport(rows);
+  assert.equal(report.settled_trade_entries, 3);
+  assert.equal(report.independent_market_windows, 2);
+  assert.equal(report.settled_sample, 2);
+  assert.equal(report.directions.DOWN.trades, 1);
+  assert.equal(report.recent_feedback.find(x => x.ticker === "KXBTC15M-DUP").entry_count, 2);
+});
