@@ -522,3 +522,20 @@ test("specific terminal reversal, feed and order-book blockers take precedence o
  const n=ctx.renderDecisionFields(entry,neutral,{...opts,marketOutlook:mid});assert.equal(n.forecastLabel,"UNCLEAR");assert.equal(n.entryLabel,"ENTER NOW");assert.equal(n.marketOutlook.side,"UP");assert.match(n.forecastHint,/2\/4 UP, 2\/4 DOWN/);assert.match(nodes.marketOutlookLine.title,/not a calibrated probability/);
  ctx.renderDecisionFields(entry,neutral,{...opts,fresh:false,marketOutlook:mid});assert.equal(nodes.marketOutlookLine.hidden,true);assert.equal(nodes.signalDirection.textContent,"NO ENTRY");assert.match(nodes.forecastHint.title,/stale/);
 });
+
+ test("owner exact 5m preview is separately labelled, never current or executable, clears on stale and visitor",()=>{
+ const nodes=new Proxy({}, {get:(o,k)=>o[k]??={hidden:false,textContent:"",title:""}});
+ const ctx=vm.createContext({Date,Number,Math,$:k=>nodes[k]});
+ vm.runInContext(extract("function latePreviewPresentation(","// Retain only a verified fixed result"),ctx);
+ const open=Math.floor(now/1000)*1000-660000,end=open+900000,m={ticker:"KXBTC15M-FIXTURE",open_time:new Date(open).toISOString(),close_time:new Date(end).toISOString()},opts={owner:true,fresh:true,now};
+ const c={side:"DOWN",confidence:.87,ask:.74,estimated_fee:.02,estimated_cost:.76};
+ const field={model:"LATE_5M_ENTRY_CONVERSION_V1",mode:"OWNER_PAPER_RESEARCH_ONLY",source:"Binance.US BTCUSDT",ticker:m.ticker,decision_ts:(end-300000)/1000,status:"AVAILABLE",available:true,executable:false,forecast:"DOWN",confidence:.87,all_high:c,cost_cap_80:c};
+ ctx.renderLatePreview(field,m,opts);assert.match(nodes.latePreviewLine.textContent,/DOWN · both cohorts match/);assert.match(nodes.latePreviewMeta.textContent,/as-of cost 76.0¢ · not live/);assert.match(nodes.latePreviewLine.title,/Not current price, BUY/);
+ ctx.renderLatePreview({...field,cost_cap_80:null},m,opts);assert.match(nodes.latePreviewLine.textContent,/all-high match · ≤80¢ no match/);
+ ctx.renderLatePreview({...field,confidence:.75,all_high:null,cost_cap_80:null},m,opts);assert.match(nodes.latePreviewLine.textContent,/no strong forecast/);
+ for(const x of [{...opts,fresh:false},{...opts,owner:false},{...opts,now:end}]){ctx.renderLatePreview(field,m,x);assert.equal(nodes.latePreviewLine.hidden,true);assert.equal(nodes.latePreviewMeta.textContent,"");}
+ assert.equal(ctx.latePreviewPresentation({...field,executable:true},m,opts),null);assert.equal(ctx.latePreviewPresentation({...field,ticker:"KXBTC15M-OTHER"},m,opts),null);
+ const pending={...field,status:"WAIT_FOR_WINDOW",available:false,forecast:null,confidence:null,all_high:null,cost_cap_80:null};
+ assert.match(ctx.latePreviewPresentation(pending,m,{...opts,now:(end-300000)-1000}).line,/pending/);
+ assert.match(ctx.latePreviewPresentation({...pending,status:"UNAVAILABLE",reason:"MISSING_EXACT_QUOTE"},m,opts).meta,/Exact quote not available/);
+ });
