@@ -43,8 +43,8 @@ function analyzeMarket({candles=[],market=null,now=Date.now()}={}){
   const priorHigh=Math.max(...prior.map(x=>x.high)),priorLow=Math.min(...prior.map(x=>x.low));
   const volBase=mean(one.candles.slice(-21,-1).map(x=>x.volume));
   const volRatio=volBase>0?last.volume/volBase:null;
-  const upTrend=one.ema9>one.ema21 && five.ema9>five.ema21 && fifteen.ema9>fifteen.ema21;
-  const downTrend=one.ema9<one.ema21 && five.ema9<five.ema21 && fifteen.ema9<fifteen.ema21;
+  const upTrend=one.ema9>one.ema21 && five.ema9>five.ema21 && fifteen.last.close>fifteen.ema9;
+  const downTrend=one.ema9<one.ema21 && five.ema9<five.ema21 && fifteen.last.close<fifteen.ema9;
   const upBreak=last.close>priorHigh && last.close>last.open && volRatio!==null && volRatio>=1.2;
   const downBreak=last.close<priorLow && last.close<last.open && volRatio!==null && volRatio>=1.2;
   const upSweep=last.low<priorLow && last.close>priorLow && last.close>last.open;
