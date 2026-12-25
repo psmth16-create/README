@@ -50,3 +50,5 @@ CREATE INDEX IF NOT EXISTS idx_session_forecasts_locked_at ON session_forecasts(
 CREATE INDEX IF NOT EXISTS idx_signal_lifecycle_status_time ON signal_lifecycle(status,started_at);
 
 -- Tracking health schema is applied before the Worker that reads these tables is deployed.
+
+-- Re-run migration detection alongside the final collector retention changes.
