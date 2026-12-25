@@ -80,13 +80,15 @@ async function scenario(owner, viewport) {
     await page.waitForFunction(()=>!document.querySelector("#manualOpenTrade").disabled);
     if(owner){
       // A 5.2-second coherent server computation must not be charged as transport again.
-      coreMode="processed-delay";await page.evaluate(()=>{refresh();});
+      coreMode="processed-delay";const initialCoreReads=coreReads;await page.evaluate(()=>{refresh();});
+      for(let n=0;n<30&&coreReads===initialCoreReads;n++)await new Promise(resolve=>setTimeout(resolve,100));
+      assert.ok(coreReads>initialCoreReads,"delayed core fixture not requested");
       await page.waitForFunction(()=>!document.querySelector("#refresh").disabled,{}, {timeout:12000});
       assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
     assert.match(await page.locator("#entryHint").textContent(),/UP · paper at 62¢/);
     assert.equal(await page.locator("#simpleDirection").textContent(),"UP");
       assert.equal(await page.locator("#manualOpenTrade").isDisabled(),false);
-      assert.match(await page.locator("#updated").textContent(),/verified age [56]\\d{3}ms/);
+      const age=Number((await page.locator("#updated").textContent()).match(/verified age ([0-9]+)ms/)?.[1]);assert.ok(age>=5000&&age<10000,"coherent slow server age should stay verified");
       coreMode="good";
       // Exercise actual paper fill and sell button, with synthetic quotes only.
       await page.click("#manualOpenTrade");
