@@ -12,5 +12,10 @@ test("dashboard script parses and silver trading layout is present",async()=>{
  assert.match(html,/--red:#ff5267/);
  assert.match(html,/id="priceChart"/);
  assert.match(html,/id="biasDirection"/);
- assert.match(html,/id="btAccuracy"/);\n assert.match(html,/id="chartZoomIn"/);\n assert.match(html,/id="chartZoomOut"/);\n assert.match(html,/id="chartReset"/);\n assert.match(html,/WATCH /);\n assert.match(html,/btOosAccuracy/);
+ assert.match(html,/id="btAccuracy"/);
+ assert.match(html,/id="chartZoomIn"/);
+ assert.match(html,/id="chartZoomOut"/);
+ assert.match(html,/id="chartReset"/);
+ assert.match(html,/WATCH /);
+ assert.match(html,/btOosAccuracy/);
 });
