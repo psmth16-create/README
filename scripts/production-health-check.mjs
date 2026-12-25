@@ -1,5 +1,6 @@
 import {createHmac} from "node:crypto";
 import {classifyResearchHealth,safeHistoryIssue,classifyTapeHealth} from "./health-status.mjs";
+import {sanitizeWindowAudit} from "../src/paper-tape.js";
 const base = process.env.DASHBOARD_URL || "https://autumn-dawn-7169.psmth16.workers.dev";
 const timeoutMs = 45000;
 const monitorToken=process.env.CLOUDFLARE_API_TOKEN?createHmac("sha256",process.env.CLOUDFLARE_API_TOKEN).update("btc-dashboard-health-monitor-v1").digest("hex"):null;
@@ -36,6 +37,11 @@ try {
   const tape=classifyTapeHealth(health.paper_tape);
   if(tape.status==="WARN")warn("Independent paper decision tape",tape.detail);
   else check("Independent paper decision tape",tape.status==="PASS",tape.detail);
+
+  // The existing one-row health call carries only model-only sample metadata.
+  // Do not copy arbitrary payloads, raw market/quote data or user records.
+  const recentModel=sanitizeWindowAudit(health.paper_tape?.recent_finalized_model_window);
+  report.recent_finalized_model_window=recentModel&&recentModel.verified_at<=Date.now()&&Date.now()-recentModel.close_at<=3*86400000?recentModel:null;
 
   const snapshot = await read("/api/snapshot");
   check("Snapshot response", !!snapshot.timestamp && !!snapshot.signal && !!snapshot.kalshi, "Snapshot structure returned");
