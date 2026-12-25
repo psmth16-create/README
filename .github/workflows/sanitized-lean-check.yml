@@ -1,0 +1,64 @@
+name: Sanitized directional status check (isolated)
+on:
+  push:
+    branches: ['cherry/sanitized-lean-check-20261225']
+    paths: ['.github/workflows/sanitized-lean-check.yml']
+permissions:
+  contents: read
+jobs:
+  sanitized-lean-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Read one scoped dashboard snapshot and report only categorical status
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import {createHmac} from 'node:crypto';
+          const key=process.env.CLOUDFLARE_API_TOKEN;
+          if(!key){console.log('MONITOR_CREDENTIAL_UNAVAILABLE');process.exit(0);}
+          const token=createHmac('sha256',key).update('btc-dashboard-health-monitor-v1').digest('hex');
+          const allowed=x=>['UP','DOWN','WAIT','NEUTRAL','UNAVAILABLE'].includes(x)?x:null;
+          const direction=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)?a>b?'UP':a<b?'DOWN':'EQUAL':null;
+          const codes=[
+            ['Confirmed technical forecast','CONFIRMED_FORECAST_SHOWN'],
+            ['No verified active','NO_ACTIVE_CONTRACT'],
+            ['Fresh completed candles','STALE_OR_FEED_DISAGREEMENT'],
+            ['Chart evidence is mixed','CHART_SCORE_TOO_WEAK'],
+            ['Short-term or live spot','CONFLICTING_LIVE_PRESSURE'],
+            ['Completed and current independent spot','STRIKE_SIDE_CONFLICT'],
+            ['A fresh two-sided Kalshi','BOOK_MISSING'],
+            ['The live Kalshi book is crossed','BOOK_CROSSED'],
+            ["Kalshi's quote does not","BOOK_SIDE_NOT_CONFIRMED"],
+            ['UP has stronger','UP_LEAN_SUPPORTED'],['DOWN has stronger','DOWN_LEAN_SUPPORTED'],
+            ['Insufficient clean candle','INSUFFICIENT_CANDLES'],['Latest completed candle is stale','STALE_CANDLES'],
+            ['Candle history contains','CANDLE_GAPS'],['Insufficient completed candles','INSUFFICIENT_FRAMES']
+          ];
+          try{
+            const r=await fetch('https://autumn-dawn-7169.psmth16.workers.dev/api/snapshot',{headers:{authorization:'Bearer '+token,accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(40000)});
+            if(!r.ok){console.log(JSON.stringify({http_status:r.status,snapshot_present:false}));process.exit(0);}
+            const d=await r.json(),s=d.signal||{},f=s.forecast||{},l=f.directional_lean,m=d.kalshi?.market,b=d.kalshi?.orderbook||{},v=s.metrics||{},now=Date.now(),at=Date.parse(d.timestamp),op=Date.parse(m?.open_time),cl=Date.parse(m?.close_time),score=f.score;
+            const mac=v.macd_1m,macValue=Number.isFinite(mac?.line)&&Math.abs(mac.line)>1e-10?mac.line:mac?.histogram;
+            const reason=typeof l?.reason==='string'?l.reason:'';
+            const bookAsk=b.yes_ask,noAsk=b.no_ask;
+            const bookValid=Number.isFinite(bookAsk)&&Number.isFinite(noAsk)&&bookAsk>0&&bookAsk<1&&noAsk>0&&noAsk<1&&Number.isFinite(b.yes_bid_size)&&Number.isFinite(b.no_bid_size)&&b.yes_bid_size>0&&b.no_bid_size>0;
+            const releaseVersionValid=typeof d.release_version==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(d.release_version);
+            const elapsed=Number.isFinite(op)?(now-op)/60000:null;
+            console.log(JSON.stringify({
+              http_status:r.status,snapshot_present:true,fresh:Number.isFinite(at)&&at<=now+2000&&now-at<=10000,active:Number.isFinite(cl)&&cl>now&&Number.isFinite(op)&&now>=op,
+              elapsed_bucket:elapsed===null?null:elapsed<3?'0_TO_3_MIN':elapsed<7?'3_TO_7_MIN':elapsed<10?'7_TO_10_MIN':elapsed<15?'10_TO_15_MIN':'OUTSIDE_WINDOW',
+              release_version_valid:releaseVersionValid,forecast_present:!!s.forecast,forecast_bias:allowed(f.bias),entry_direction:allowed(s.direction),
+              lean_field_present:!!l,lean_direction:allowed(l?.direction),
+              lean_reason_code:codes.find(([start])=>reason.startsWith(start))?.[1]||'UNRECOGNIZED_OR_MISSING_REASON',
+              score_sign:direction(score,0),score_threshold_met:Number.isFinite(score)&&Math.abs(score)>=1.45,
+              five_minute_trend:direction(v.ema9_5m,v.ema21_5m),fifteen_minute_trend:direction(v.ema9_15m,v.ema21_15m),
+              macd_direction:direction(macValue,0),completed_close_vs_ema:direction(v.price,v.ema21_1m),
+              three_or_more_up:Number.isFinite(v.up_timeframes)&&v.up_timeframes>=3,three_or_more_down:Number.isFinite(v.down_timeframes)&&v.down_timeframes>=3,
+              short_term_bias:allowed(f.short_term_bias),live_pressure:allowed(f.live_bias),
+              candle_fresh:Number.isFinite(s.candle_age_seconds)&&s.candle_age_seconds<=90,independent_feeds_ready:Number.isFinite(v.healthy_spot_feeds)&&v.healthy_spot_feeds>=2&&Number.isFinite(v.spot_spread_pct)&&v.spot_spread_pct<=.35,
+              strike_side:direction(v.strike_distance_pct,0),book_valid:bookValid,book_side:!bookValid?null:1-noAsk>bookAsk+1e-9?'CROSSED':1-noAsk>.5?'UP':bookAsk<.5?'DOWN':'MIXED'
+            }));
+          }catch{console.log(JSON.stringify({snapshot_present:false,status:'REQUEST_OR_PARSE_FAILED'}));}
+          NODE
