@@ -206,6 +206,34 @@ h2{letter-spacing:.15em}
 .button:focus-visible,.chartbtn:focus-visible{outline:2px solid #d6e8f8;outline-offset:3px}
 @media(prefers-reduced-motion:reduce){body::before,body::after{animation:none}.card,.button,.chartbtn{transition:none}}
 
+
+/* Stronger visible rain — brighter streaks and glass droplets, still behind UI */
+body::before{
+  opacity:.68;
+  background-image:
+    repeating-linear-gradient(103deg,transparent 0 15px,#d8edff55 16px,#eff8ff30 17px,transparent 19px 39px),
+    repeating-linear-gradient(98deg,transparent 0 48px,#c9e5ff42 49px,#eaf6ff24 50px,transparent 52px 91px),
+    repeating-linear-gradient(105deg,transparent 0 112px,#d9edff38 113px,#ffffff20 114px,transparent 116px 166px);
+  background-size:170px 230px,270px 340px,410px 470px;
+  animation:rainFall .82s linear infinite;
+  filter:blur(.18px) drop-shadow(0 0 3px #b8dcff55);
+}
+body::after{
+  opacity:.48;
+  background-image:
+    radial-gradient(ellipse 3px 13px at 12% 18%,#eff8ffdd 0 38%,#a9d6ff66 58%,transparent 78%),
+    radial-gradient(ellipse 2.5px 11px at 33% 64%,#e5f4ffcc 0 38%,#a9d6ff55 58%,transparent 78%),
+    radial-gradient(ellipse 3px 15px at 57% 31%,#eff8ffdd 0 38%,#a9d6ff66 58%,transparent 78%),
+    radial-gradient(ellipse 2.5px 12px at 79% 73%,#e5f4ffcc 0 38%,#a9d6ff55 58%,transparent 78%),
+    radial-gradient(ellipse 3px 14px at 91% 12%,#eff8ffdd 0 38%,#a9d6ff66 58%,transparent 78%);
+  background-size:220px 280px,290px 360px,330px 410px,270px 330px,370px 450px;
+  animation:rainDrops 1.75s linear infinite;
+  filter:blur(.25px) drop-shadow(0 0 5px #c7e7ff88);
+}
+.top{background:linear-gradient(115deg,#202a34c9,#10161cc9)}
+.card{background:linear-gradient(145deg,#1a1f23df,#0b0e10e8 82%);backdrop-filter:blur(9px) saturate(135%);-webkit-backdrop-filter:blur(9px) saturate(135%)}
+@media(prefers-reduced-motion:reduce){body::before,body::after{animation:none;opacity:.3}}
+
 </style></head>
 <body><main>
 <header class="top"><div class="brand"><div class="logo">₿</div><div><h1>BTC / Kalshi Intelligence</h1><div class="sub">Live BTC market intelligence</div></div></div><a class="button admin-link" href="/admin">Owner admin</a><a class="button" href="/auth/logout">Sign out</a><button class="button" id="advancedToggle" type="button">More details</button><div id="connection" class="status"><i class="dot"></i><span>Connecting</span></div></header>
