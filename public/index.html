@@ -162,6 +162,50 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;bac
 @keyframes rain-fall{from{transform:translate3d(2%,-8%,0)}to{transform:translate3d(-2%,8%,0)}}
 @media(prefers-reduced-motion:reduce){body::before{animation:none;opacity:.12}}
 
+
+/* Atmospheric rain-glass layer — behind all dashboard content */
+html{background:#070b11}
+body{position:relative;isolation:isolate;overflow-x:hidden;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-optical-sizing:auto;letter-spacing:.005em}
+body::before,body::after{content:"";position:fixed;inset:-35vh -12vw;pointer-events:none;z-index:-1;will-change:transform}
+body::before{
+  opacity:.27;
+  background-image:
+    repeating-linear-gradient(103deg,transparent 0 17px,#b9d8f01a 18px,transparent 19px 42px),
+    repeating-linear-gradient(98deg,transparent 0 61px,#d7eaff12 62px,transparent 63px 107px),
+    repeating-linear-gradient(105deg,transparent 0 133px,#a8c9e811 134px,transparent 135px 190px);
+  background-size:190px 260px,310px 390px,470px 520px;
+  animation:rainFall 1.15s linear infinite;
+  filter:blur(.35px);
+}
+body::after{
+  opacity:.19;
+  background-image:
+    radial-gradient(ellipse 2px 8px at 12% 18%,#d9edff88 0 45%,transparent 75%),
+    radial-gradient(ellipse 1.5px 7px at 33% 64%,#c7e2ff77 0 45%,transparent 75%),
+    radial-gradient(ellipse 2px 10px at 57% 31%,#d9edff88 0 45%,transparent 75%),
+    radial-gradient(ellipse 1.5px 8px at 79% 73%,#c7e2ff77 0 45%,transparent 75%),
+    radial-gradient(ellipse 2px 9px at 91% 12%,#d9edff88 0 45%,transparent 75%);
+  background-size:270px 330px,340px 410px,390px 470px,310px 370px,430px 510px;
+  animation:rainDrops 2.7s linear infinite;
+  filter:blur(.7px);
+}
+@keyframes rainFall{from{transform:translate3d(0,-7%,0)}to{transform:translate3d(-2%,7%,0)}}
+@keyframes rainDrops{from{transform:translate3d(0,-4%,0)}to{transform:translate3d(1%,8%,0)}}
+main{position:relative;z-index:1}
+.top,.card{backdrop-filter:blur(13px) saturate(125%);-webkit-backdrop-filter:blur(13px) saturate(125%)}
+.top{background:linear-gradient(115deg,#202a34d9,#10161cdb);border-color:#8999a866;box-shadow:0 18px 50px #0009,inset 0 1px 0 #ffffff18}
+.card{border-color:#78879466;box-shadow:0 14px 36px #0009,inset 0 1px 0 #ffffff12,inset 0 -1px 0 #ffffff06;transition:border-color .22s,transform .22s,box-shadow .22s,background .22s}
+.card:before{height:1px;background:linear-gradient(90deg,transparent,#e1efff70,transparent)}
+.card:hover{border-color:#b5c7d5a8;box-shadow:0 18px 42px #000b,0 0 24px #b8d8f012,inset 0 1px 0 #ffffff1a}
+h1,h2,.eyebrow,.value,.metric b,.quote strong{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-feature-settings:"ss01" on,"cv11" on}
+h1{letter-spacing:-.045em;font-weight:780}
+h2{letter-spacing:.15em}
+.value,.metric b,.quote strong,.contractprice{font-variant-numeric:tabular-nums lining-nums}
+.button,.chartbtn{border-radius:10px;transition:transform .18s ease,filter .18s ease,box-shadow .18s ease}
+.button:hover,.chartbtn:hover{filter:brightness(1.12);box-shadow:0 9px 26px #b8c8d522;transform:translateY(-1px)}
+.button:focus-visible,.chartbtn:focus-visible{outline:2px solid #d6e8f8;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){body::before,body::after{animation:none}.card,.button,.chartbtn{transition:none}}
+
 </style></head>
 <body><main>
 <header class="top"><div class="brand"><div class="logo">₿</div><div><h1>BTC / Kalshi Intelligence</h1><div class="sub">Live BTC market intelligence</div></div></div><a class="button admin-link" href="/admin">Owner admin</a><a class="button" href="/auth/logout">Sign out</a><button class="button" id="advancedToggle" type="button">More details</button><div id="connection" class="status"><i class="dot"></i><span>Connecting</span></div></header>
