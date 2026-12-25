@@ -14,7 +14,7 @@ function fixtureMarket(now) {
 const book = {yes_bids_top:[[.59,100]],yes_asks_top:[[.62,100]],no_bids_top:[[.38,100]],no_asks_top:[[.41,100]]};
 function coreSnapshot(market) {
   const now=Date.now();
-  return {timestamp:new Date(now).toISOString(),server_time_ms:now,snapshot_age_ms:0,snapshot_stale:false,
+  return {timestamp:new Date(now).toISOString(),request_received_ms:now,server_time_ms:now,snapshot_age_ms:0,snapshot_stale:false,
     kalshi:{ok:true,market,orderbook:book},coinbase:{ok:true,price:90123,observed_at:new Date(now).toISOString()},
     kraken:{ok:true,price:90120,observed_at:new Date(now).toISOString()},binance:{ok:true,price:90121,observed_at:new Date(now).toISOString()},
     candles:{ok:true,series:Array.from({length:40},(_,i)=>({time:now-(41-i)*60_000,open:90100+i,high:90105+i,low:90095+i,close:90101+i,volume:2})),source:"Synthetic offline fixture"},
@@ -44,6 +44,7 @@ async function scenario(owner, viewport) {
       }
       if(url.pathname==="/api/snapshot"){
         coreReads++;coreQueries.push(url.search);
+        if(coreMode==="processed-delay"){const d=coreSnapshot(market),started=d.request_received_ms;await new Promise(resolve=>setTimeout(resolve,5200));d.server_time_ms=Date.now();d.snapshot_age_ms=d.server_time_ms-started;return route.fulfill({json:d});}
         if(coreMode==="stall"){await new Promise(resolve=>setTimeout(resolve,6500));return route.fulfill({status:502,body:"{}"}).catch(()=>{});}
         if(coreMode==="explicit-stale"){const d=coreSnapshot(market);d.snapshot_stale=true;d.kalshi.ok=false;d.kalshi.orderbook=null;return route.fulfill({json:d});}
         return route.fulfill({json:coreSnapshot(market)});
@@ -51,7 +52,7 @@ async function scenario(owner, viewport) {
       if(url.pathname==="/api/chart-reference"){
         refReads++;if(!owner)return route.fulfill({status:403,json:{ok:false}});
         const now=Date.now();
-        return route.fulfill({json:{ok:true,server_time_ms:now,kalshi_reference:{ok:true,kind:"KALSHI_PERPS_REFERENCE",symbol:"BRTI",price:90124+refReads,time_ms:now,resolution_usd:1}}});
+        return route.fulfill({json:{ok:true,request_received_ms:now,server_time_ms:now,kalshi_reference:{ok:true,kind:"KALSHI_PERPS_REFERENCE",symbol:"BRTI",price:90124+refReads,time_ms:now,resolution_usd:1}}});
       }
       if(url.pathname.startsWith("/api/"))return route.fulfill({json:{ok:false}});
       const file=path.resolve(root,url.pathname==="/"? "index.html":url.pathname.slice(1));
@@ -76,6 +77,13 @@ async function scenario(owner, viewport) {
     await page.click("#chartBuyUp");
     await page.waitForFunction(()=>!document.querySelector("#manualOpenTrade").disabled);
     if(owner){
+      // A 5.2-second coherent server computation must not be charged as transport again.
+      coreMode="processed-delay";await page.evaluate(()=>{refresh();});
+      await page.waitForFunction(()=>!document.querySelector("#refresh").disabled,{}, {timeout:12000});
+      assert.equal(await page.locator("#simpleAction").textContent(),"BUY UP");
+      assert.equal(await page.locator("#manualOpenTrade").isDisabled(),false);
+      assert.match(await page.locator("#updated").textContent(),/verified age [56]\\d{3}ms/);
+      coreMode="good";
       // Exercise actual paper fill and sell button, with synthetic quotes only.
       await page.click("#manualOpenTrade");
       await page.waitForFunction(()=>!document.querySelector("#manualFocusSell").disabled);
