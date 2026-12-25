@@ -651,7 +651,7 @@ function renderSimpleOverview(signal={},forecast={},exitReport={}){ if(Object.ke
  const direction=$("simpleDirection"),action=$("simpleAction"),connected=$("simpleConnection");
  direction.textContent=bias==="WAIT"?"WAIT":bias+" BIAS";
  direction.className=bias==="UP"?"up":bias==="DOWN"?"down":"neutral";
- $("simpleDirectionWhy").textContent=(forecast.live_pressure?forecast.live_pressure+" ":"")+(forecast.reason||"Best-estimate direction: "+bias+". Signal strength: "+(forecast.strength||"LOW")+".";
+ $("simpleDirectionWhy").textContent=(forecast.live_pressure?forecast.live_pressure+" ":"")+(forecast.reason||"Best-estimate direction: "+bias+". Signal strength: "+(forecast.strength||"LOW")+".");
  const eligible=signal.paper_entry?.eligible===true;
  const entryDirection=["UP","DOWN"].includes(signal.direction)?signal.direction:null;
  const watchDirection=["UP","DOWN"].includes(forecast.live_bias)?forecast.live_bias:(["UP","DOWN"].includes(forecast.bias)?forecast.bias:null);const nextCheck=forecast.next_check_at?new Date(forecast.next_check_at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit",second:"2-digit"}):null;
