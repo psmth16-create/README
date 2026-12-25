@@ -40,3 +40,14 @@ The GitHub Actions workflow tests the signal engine and then deploys the Worker 
 ## Reliability limits
 
 The dashboard refreshes while the browser page is active. Mobile browsers may suspend background work, and public market-data endpoints may rate-limit or become unavailable. Every signal must be treated as stale when its data timestamp is old.
+
+
+## Background tracking, health, and signal lifecycle
+
+The Cloudflare Worker runs a scheduled collector every minute independently of whether the dashboard is open. Each cycle retries transient database operations up to three times with backoff, then records the run and source health in D1. Repeated browser requests do not create duplicate trade calls or candle rows; the existing market/ticker keys and unique indexes keep writes idempotent.
+
+The health panel reports Kalshi market and order-book status, Coinbase/Binance/Kraken spot feeds, completed candle freshness, settlement verification, D1 connectivity, and tracking-write status. A source is marked stale when its last successful update is more than 150 seconds old. The panel also reports per-table row counts and the last scheduled run. Exact D1 storage consumption and account-level read/write quota usage must be checked in Cloudflare account analytics; SQL row counts are not a substitute for those account metrics.
+
+Signal lifecycle rows record when an UP or DOWN setup first becomes active, when it is last observed, and whether it is invalidated, expires with its contract window, or is later settlement-verified. The performance endpoint refreshes every 30 seconds and reports active, invalidated, expired, and settled signal counts alongside the existing paper-trade statistics.
+
+All trading remains paper-only. The collector does not submit Kalshi orders, and the technical signal is not treated as the official settlement reference.
