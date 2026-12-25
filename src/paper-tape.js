@@ -36,7 +36,7 @@ export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(n
   reasons:(Array.isArray(s.reasons)?s.reasons:[]).slice(0,6).map(r=>bounded(r,140)).filter(Boolean),
   score:num(f.score),strike:num(m.floor_strike??m.cap_strike),spot:num(s.metrics?.price),
   candle_source:bounded(snapshot.candles?.source,100),flip:bounded(s.market_flip?.status,40),
-  ...(HORIZONS.includes(Math.floor((scheduledAt-open)/MIN))?{attribution:captureDecisionAttribution(snapshot,quoteValid)}:{})};
+  ...(HORIZONS.includes(Math.floor((scheduledAt-open)/MIN))?{attribution:captureDecisionAttribution(snapshot,quoteValid,now)}:{})};
 }
 
 function summarize(rows){
