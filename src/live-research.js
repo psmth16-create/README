@@ -59,7 +59,7 @@ export function createLiveResearchReader({fetchJson,now=()=>Date.now()}={}){
    const selection=evaluateLiveResearch({market,candles,quoteCandles:quoteData?.candlesticks||[],now:at});
    if(key===ticker&&["SHADOW_ENTRY","SHADOW_WAIT","SHADOW_CONFLICT"].includes(selection.status))cached=selection;
    return selection;
-  }catch{return status("COLLECTING","Research source is temporarily unavailable; no decision invented.",{ticker,decision_ts:d});}
+  }catch(error){return status("COLLECTING","Research source unavailable; no decision invented.",{ticker,decision_ts:d,source_error:String(error?.message||error).slice(0,240)});}
   finally{if(key===ticker){inFlight=null;lastAttempt=now();}}})();
   inFlight=request;return request;
  };

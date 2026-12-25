@@ -45,7 +45,7 @@ test("only admin owns browser counts; active interval, anonymous UUID and heartb
  const counts=[],DB={prepare(sql){counts.push(sql);return {bind(){return this},async first(){return {n:7}},async run(){return {success:true}}};}};
  const env={ADMIN_PASSWORD:"test-admin-password",AUTH_SECRET:"test-owner-session-secret",DB};
  const anon=await worker.fetch(new Request("https://dashboard.test/api/visitors/stats"),env,{});
- assert.equal(anon.status,403);assert.equal(counts.length,0);
+ assert.equal(anon.status,401);assert.equal(counts.length,0);
  const login=await worker.fetch(new Request("https://dashboard.test/auth/admin",{method:"POST",body:new URLSearchParams({password:env.ADMIN_PASSWORD})}),env,{});
  assert.equal(login.status,303);const Cookie=login.headers.get("Set-Cookie").split(";")[0];
  const response=await worker.fetch(new Request("https://dashboard.test/api/visitors/stats",{headers:{Cookie}}),env,{});
@@ -55,7 +55,7 @@ test("only admin owns browser counts; active interval, anonymous UUID and heartb
  const html=await adminPage.text();assert.match(html,/Owner-only audience analytics/);assert.match(html,/\/api\/visitors\/stats/);
  const page=await worker.fetch(new Request("https://dashboard.test/admin"),env,{});assert.doesNotMatch(await page.text(),/Live audience/);
  assert.equal(validVisitorId("not-a-visitor"),false);assert.equal(validVisitorId("12345678-1234-4abc-8abc-123456789abc"),true);
- const heartbeat=await worker.fetch(new Request("https://dashboard.test/api/visitors/heartbeat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({visitor_id:"12345678-1234-4abc-8abc-123456789abc"})}),env,{});
+ const heartbeat=await worker.fetch(new Request("https://dashboard.test/api/visitors/heartbeat",{method:"POST",headers:{Cookie,"Content-Type":"application/json"},body:JSON.stringify({visitor_id:"12345678-1234-4abc-8abc-123456789abc"})}),env,{});
  assert.equal(heartbeat.status,200);assert.match(counts.at(-1),/WHERE site_visitors.last_seen<=/);
 });
 test("heavy reads are behind scheduled report builders, retention uses date guard, and settlement lifecycle is direction-aware",async()=>{
