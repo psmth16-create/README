@@ -1,0 +1,45 @@
+name: One-time sanitized paper quote diagnostic
+on:
+  push:
+    branches: ["cherry/quote-diagnostic-20261225"]
+permissions:
+  contents: read
+jobs:
+  sanitized-quote-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out exact dashboard
+        uses: actions/checkout@v4
+      - name: Inspect paper quote compatibility (no sensitive values logged)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {createHmac} from 'node:crypto';
+          const key=process.env.CLOUDFLARE_API_TOKEN;
+          if(!key){console.log('MONITOR_CREDENTIAL_UNAVAILABLE');process.exit(0);}
+          const token=createHmac('sha256',key).update('btc-dashboard-health-monitor-v1').digest('hex');
+          try {
+            const r=await fetch('https://autumn-dawn-7169.psmth16.workers.dev/api/snapshot',{headers:{authorization:'Bearer '+token,accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(40000)});
+            if(!r.ok){console.log('SNAPSHOT_HTTP_STATUS_'+r.status);process.exit(0);}
+            const d=await r.json(),m=d.kalshi?.market,b=d.kalshi?.orderbook,at=Date.parse(d.timestamp),now=Date.now();
+            const type=v=>v===null?'null':Array.isArray(v)?'array':typeof v;
+            const normalize=v=>v==null||v===''?null:Number.isFinite(Number(v))?(Number(v)>1?Number(v)/100:Number(v)):null;
+            const report={snapshot_present:!!d,kalshi_ok:d.kalshi?.ok===true,market_present:!!m?.ticker,book_present:!!b,fresh:Number.isFinite(at)&&at<=now+2000&&now-at<=10000,active:Number.isFinite(Date.parse(m?.close_time))&&Date.parse(m.close_time)>now};
+            for(const [key,side] of [['yes','UP'],['no','DOWN']]){
+              const bid=m?.[key+'_bid_dollars']??m?.[key+'_bid'],ask=m?.[key+'_ask_dollars']??m?.[key+'_ask'];
+              const bids=b?.[key+'_bids_top'],asks=b?.[key+'_asks_top'],a=normalize(ask),bb=normalize(bid);
+              const bestAsk=Array.isArray(asks)?asks[0]:null,bestBid=Array.isArray(bids)?bids[0]:null;
+              const exact=Array.isArray(asks)?asks.find(x=>Array.isArray(x)&&Math.abs((normalize(x[0])??-1)-a)<.00001):null;
+              const aq=normalize(bestAsk?.[0]),bq=normalize(bestBid?.[0]),depth=Number(bestAsk?.[1]);
+              const bookValid=Number.isFinite(aq)&&Number.isFinite(bq)&&aq>0&&aq<1&&bq>=0&&bq<aq&&Number.isFinite(depth)&&depth>=1;
+              const listingValid=a!==null&&bb!==null&&a>0&&a<1&&bb>=0&&bb<a;
+              const fee=listingValid?Math.ceil((.07*a*(1-a)-1e-10)*100)/100:null;
+              const qty=listingValid?Math.floor(10/(a+fee)):0;
+              const gate=!report.active?'NO_ACTIVE':!report.fresh?'STALE':!listingValid?'LISTING_INVALID':!exact||Number(exact[1])<1?'EXACT_ASK_MISSING':qty<1?'AMOUNT_TOO_SMALL':qty>Math.floor(Number(exact[1]))?'INSUFFICIENT_EXACT_DEPTH':'DEFAULT_BUY_PASS';
+              report[side]={listing_bid_type:type(bid),listing_ask_type:type(ask),best_ask_row_type:type(bestAsk),best_ask_price_type:type(bestAsk?.[0]),best_ask_size_type:type(bestAsk?.[1]),best_bid_row_type:type(bestBid),listing_ask_matches_book_best:listingValid&&Math.abs(a-aq)<.00001,listing_bid_matches_book_best:listingValid&&Math.abs(bb-bq)<.00001,book_best_executable:bookValid,old_default_buy_gate:gate,book_default_budget_possible:bookValid&&Math.floor(10/(aq+Math.ceil((.07*aq*(1-aq)-1e-10)*100)/100))<=Math.floor(depth)};
+            }
+            console.log(JSON.stringify(report));
+          } catch { console.log('SANITIZED_SNAPSHOT_UNAVAILABLE'); }
+          NODE
