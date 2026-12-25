@@ -21,8 +21,12 @@ migrations_dir = "migrations"
 crons = ["* * * * *"]
 
 [durable_objects]
-bindings = [{ name = "VISITOR_ADMISSIONS", class_name = "VisitorAdmissions" }]
+bindings = [{ name = "VISITOR_ADMISSIONS", class_name = "VisitorAdmissions" }, { name = "PAPER_DECISION_TAPE", class_name = "PaperDecisionTape" }]
 
 [[migrations]]
 tag = "visitor-admission-v1"
 new_sqlite_classes = ["VisitorAdmissions"]
+
+[[migrations]]
+tag = "paper-decision-tape-v1"
+new_sqlite_classes = ["PaperDecisionTape"]

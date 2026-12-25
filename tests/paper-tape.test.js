@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {PaperDecisionTape,tapeObservation,collectPaperTape,readPaperTape} from "../src/paper-tape.js";
+import {evaluatePaperEntry} from "../src/trade-decision.js";
+import worker from "../src/index.js";
+const MIN=60000,ticker="KXBTC15M-26DEC251345-45";
+const makeSnapshot=(time,open,direction="UP",forecast="DOWN")=>{
+ const market={ticker,open_time:new Date(open).toISOString(),close_time:new Date(open+15*MIN).toISOString(),yes_bid:"0.41",yes_ask:"0.42",no_bid:"0.57",no_ask:"0.58",floor_strike:87500};
+ return {timestamp:new Date(time).toISOString(),kalshi:{ok:true,market},candles:{source:"Binance BTCUSDT 1-minute klines"},signal:{direction,forecast:{bias:forecast,score:5,short_term_bias:"UP",reason:"15m evidence"},paper_entry:evaluatePaperEntry({direction,market,secondsRemaining:(open+15*MIN-time)/1000}),reasons:["Completed candles"],metrics:{price:87600}}};
+};
+function envFor(){
+ const map=new Map(),storage={async get(k){return structuredClone(map.get(k))},async put(k,v){map.set(k,structuredClone(v))},async delete(k){map.delete(k)},async transaction(fn){return fn(storage)},async list({prefix="",start="",end="\uffff",reverse=false,limit=1000}={}){
+  const keys=[...map.keys()].filter(k=>k.startsWith(prefix)&&k>=start&&k<end).sort();if(reverse)keys.reverse();return new Map(keys.slice(0,limit).map(k=>[k,structuredClone(map.get(k))]));
+ }};
+ const tape=new PaperDecisionTape({storage});
+ return {map,env:{PAPER_DECISION_TAPE:{idFromName:n=>n,get:()=>({fetch:(url,init)=>tape.fetch(new Request(url,init))})}}};
+}
+test("real snapshot shape: forecast separate from eligible BUY, actual dashboard watch priority, expired/absent quotes fail closed",()=>{
+ const open=Math.floor(Date.now()/MIN)*MIN,now=open+3*MIN,s=makeSnapshot(now,open);
+ const o=tapeObservation(s,now);assert.equal(o.forecast,"DOWN");assert.equal(o.decision,"BUY UP");assert.equal(o.quote_eligible,true);assert.equal(o.quote.ask,.42);assert.equal(o.quote.estimated_fee,.02);assert.equal(o.close,open+15*MIN);
+ let w=makeSnapshot(now,open,"WAIT");assert.equal(tapeObservation(w,now).decision,"WATCH DOWN");
+ w.signal.market_flip={status:"WATCH",watch_direction:"UP"};assert.equal(tapeObservation(w,now).decision,"WATCH UP");
+ s.signal.paper_entry.ask=null;assert.equal(tapeObservation(s,now).quote_eligible,false);
+ assert.equal(tapeObservation(s,open+15*MIN),null);assert.equal(tapeObservation({},now),null);
+});
+test("independent DO records minute once, settles by exact official ticker, counts first eligible quote once and preserves forecast accuracy",async()=>{
+ const {env,map}=envFor(),realNow=Date.now;let now=Math.floor(realNow()/MIN)*MIN;
+ const open=now;Date.now=()=>now;
+ try{
+  const lookup=async()=>{throw Error("no lookup before close")};
+  let s=makeSnapshot(now,open);
+  assert.equal((await collectPaperTape(env,s,lookup)).ok,true);
+  assert.equal((await collectPaperTape(env,makeSnapshot(now,open,"DOWN"),lookup)).ok,true);
+  now+=MIN;assert.equal((await collectPaperTape(env,makeSnapshot(now,open,"DOWN","UP"),lookup)).ok,true);
+  now+=14*MIN;
+  await collectPaperTape(env,null,async()=>({market:{ticker:"WRONG",result:"yes"}}));
+  let r=await readPaperTape(env);assert.equal(r.summary.pending_contracts,1);assert.equal(r.summary.first_quote_eligible_buy_per_contract.hypothetical_net,null);
+  now+=5*MIN;
+  await collectPaperTape(env,null,async()=>({market:{ticker,result:"no"}}));
+  r=await readPaperTape(env);
+  assert.equal(r.summary.settled_contracts,1);assert.equal(r.summary.forecast_minutes.correct,1);assert.equal(r.summary.forecast_minutes.wrong,1);
+  assert.equal(r.summary.first_forecast_per_contract.correct,1);assert.equal(r.summary.first_quote_eligible_buy_per_contract.wrong,1);
+  assert.equal(r.summary.first_quote_eligible_buy_per_contract.hypothetical_net,-.44);assert.equal(r.summary.quote_eligible_minutes,2);
+  assert.equal(r.recent_contracts[0].observations.length,2);assert.equal(r.recent_contracts[0].first_quote_eligible_buy.correct,false);
+  assert.equal(r.gap_minutes,2);assert.equal([...map.keys()].filter(k=>k.startsWith("p:")).length,0);
+ }finally{Date.now=realNow;}
+});
+test("retention prunes contracts and pending keys; unavailable storage cannot invent outcomes",async()=>{
+ const {env,map}=envFor(),realNow=Date.now;let now=Math.floor(realNow()/MIN)*MIN,open=now;Date.now=()=>now;
+ try{
+  await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));
+  assert.equal(map.size,2);now+=4*86400000;await collectPaperTape(env,null,async()=>({}));
+  assert.equal((await readPaperTape(env)).summary.contracts,0);assert.equal([...map.keys()].filter(k=>k.startsWith("p:")).length,0);
+  assert.equal((await collectPaperTape({},null,async()=>({}))).ok,false);
+  assert.equal((await readPaperTape({})).ok,false);
+ }finally{Date.now=realNow;}
+});
+test("owner-only read route: no public/monitor access, owner can read with no D1 and no new secrets",async()=>{
+ const {env}=envFor();
+ Object.assign(env,{AUTH_SECRET:"unit-test-long-secret",ADMIN_PASSWORD:"test-admin-password",MONITOR_TOKEN:"test-monitor-secret"});
+ const origin="https://dashboard.example",fetch=(p,init)=>worker.fetch(new Request(origin+p,init),env,{});
+ assert.equal((await fetch("/api/paper-tape")).status,401);
+ assert.equal((await fetch("/api/paper-tape",{headers:{Authorization:"Bearer "+env.MONITOR_TOKEN}})).status,401);
+ const login=await fetch("/auth/admin",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({password:env.ADMIN_PASSWORD})});
+ assert.equal(login.status,303);const headers={Cookie:login.headers.get("Set-Cookie").split(";")[0]};
+ const r=await fetch("/api/paper-tape",{headers});assert.equal(r.status,200);assert.equal(r.headers.get("Cache-Control"),"private, no-store");assert.equal((await r.json()).mode,"PAPER_OBSERVATION_ONLY");
+ assert.equal((await fetch("/api/paper-tape",{headers,method:"POST"})).status,405);
+ delete env.PAPER_DECISION_TAPE;assert.equal((await fetch("/api/paper-tape",{headers})).status,503);
+});
