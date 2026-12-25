@@ -1,6 +1,6 @@
 // The browsing cache is deliberately separate from the scheduled collector.
 // A partial/failed refresh never replaces the last coherent market snapshot.
-const TTL_MS=1800,STALE_LIMIT_MS=120000,FRESH_LIMIT_MS=12000,FAIL_RETRY_MS=3000;
+const TTL_MS=1800,STALE_LIMIT_MS=120000,FRESH_LIMIT_MS=12000,REUSE_LIMIT_MS=7000,FAIL_RETRY_MS=3000;
 const age=(data,now)=>{
  const at=Date.parse(data?.snapshot_started_at||data?.timestamp);
  return Number.isFinite(at)&&at<=now?now-at:null;
@@ -20,7 +20,7 @@ function blocked(data,now,status){
  // even if a client ignores the explicit freshness field.
  const m=d.kalshi?.market,c=d.candles||{};
  const market=m?{ticker:m.ticker,title:m.title,open_time:m.open_time,close_time:m.close_time,floor_strike:m.floor_strike??null,cap_strike:m.cap_strike??null}:null;
- return {ok:false,snapshot_status:status,snapshot_stale:stale,snapshot_age_ms:age(d,now),snapshot_warning:reason,
+ return {ok:false,snapshot_status:status,snapshot_stale:stale,snapshot_refreshing:false,snapshot_age_ms:age(d,now),snapshot_warning:reason,
   timestamp:d.timestamp||null,snapshot_started_at:d.snapshot_started_at||null,
   kalshi:{market,ok:false,orderbook:null,error:reason,stale},
   coinbase:markFeed(),kraken:markFeed(),binance:markFeed(),
@@ -42,8 +42,10 @@ export async function within(promise,ms,fallback,ctx){
 }
 export function createSnapshotReader({read,clock=()=>Date.now(),ttlMs=TTL_MS,failRetryMs=FAIL_RETRY_MS,warmBudgetMs=2200,coldBudgetMs=8000}={}){
  let lastGood=null,latestPartial=null,finishedAt=-Infinity,inFlight=null,lastFailed=false;
+ const live=(now,refreshing=false)=>({...lastGood,snapshot_status:"LIVE",snapshot_stale:false,snapshot_refreshing:refreshing,snapshot_age_ms:age(lastGood,now)});
+ const reusable=now=>!lastFailed&&coherentSnapshot(lastGood,now)&&age(lastGood,now)<REUSE_LIMIT_MS;
  const render=now=>{
-  if(lastGood&&coherentSnapshot(lastGood,now)&&!lastFailed)return {...lastGood,snapshot_status:"LIVE",snapshot_stale:false,snapshot_age_ms:age(lastGood,now)};
+  if(lastGood&&coherentSnapshot(lastGood,now)&&!lastFailed)return live(now);
   const oldAge=age(lastGood,now);
   if(lastGood&&oldAge!==null&&oldAge<=STALE_LIMIT_MS)return blocked(lastGood,now,"STALE");
   return blocked(latestPartial,now,"UNAVAILABLE");
@@ -58,12 +60,19 @@ export function createSnapshotReader({read,clock=()=>Date.now(),ttlMs=TTL_MS,fai
     if(!lastFailed)lastGood=d;
    }).catch(()=>{lastFailed=true;latestPartial=null;}).finally(()=>{finishedAt=clock();if(inFlight===task)inFlight=null;});
    inFlight=task;
+   // Keep the one existing refresh alive on its initiating request; other
+   // requests do not enqueue another upstream operation or wait on a stale quote.
+   if(ctx?.waitUntil)ctx.waitUntil(task);
   }
+  // A refresh in flight is not evidence that the last verified snapshot is
+  // invalid. Serve it immediately only with a stricter age bound than the
+  // existing UI execution freshness limit (10s), and original timestamps.
+  if(ctx?.waitUntil&&reusable(clock()))return live(clock(),true);
   const pending=inFlight,timeoutMarker={timeout:true};
   const result=await within(pending,lastGood?warmBudgetMs:coldBudgetMs,timeoutMarker,ctx);
   if(result===timeoutMarker){
    const at=clock(),oldAge=age(lastGood,at);
-   // An in-progress refresh does not make the previous data current.
+   // No eligible cached quote remains: a timeout must fail closed explicitly.
    return lastGood&&oldAge!==null&&oldAge<=STALE_LIMIT_MS?blocked(lastGood,at,"STALE"):blocked(latestPartial,at,"UNAVAILABLE");
   }
   return render(clock());

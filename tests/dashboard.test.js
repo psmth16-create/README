@@ -58,7 +58,7 @@ test("dashboard script parses and premium forecast-first layout with reduced pol
  assert.match(html,/id="paperDrawdown"/);
  assert.match(html,/id="paperAverageTrade"/);
  assert.match(html,/VWAP/);
- assert.match(html,/market snapshot refresh ~1\.8s/);
+ assert.match(html,/verified age/);assert.match(html,/transport ≤/);
  assert.match(html,/id="marketWorkspace"/);
  assert.match(html,/id="forecastWorkspace"/);
  assert.match(html,/id="manualBuyUp"/);
