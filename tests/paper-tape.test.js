@@ -22,6 +22,8 @@ test("real snapshot shape: forecast separate from eligible BUY, actual dashboard
  w.signal.market_flip={status:"WATCH",watch_direction:"UP"};assert.equal(tapeObservation(w,now).decision,"WATCH UP");
  s.signal.paper_entry.ask=null;assert.equal(tapeObservation(s,now).quote_eligible,false);
  assert.equal(tapeObservation(s,open+15*MIN),null);assert.equal(tapeObservation({},now),null);
+ const stale=makeSnapshot(now,open);assert.equal(tapeObservation(stale,now+MIN+1),null);assert.equal(tapeObservation(stale,now-1),null);
+ const mismatch=makeSnapshot(now,open);mismatch.signal.paper_entry.ask=.43;assert.equal(tapeObservation(mismatch,now).quote_eligible,false);
 });
 test("independent DO records minute once, settles by exact official ticker, counts first eligible quote once and preserves forecast accuracy",async()=>{
  const {env,map}=envFor(),realNow=Date.now;let now=Math.floor(realNow()/MIN)*MIN;
@@ -33,16 +35,21 @@ test("independent DO records minute once, settles by exact official ticker, coun
   assert.equal((await collectPaperTape(env,makeSnapshot(now,open,"DOWN"),lookup)).ok,true);
   now+=MIN;assert.equal((await collectPaperTape(env,makeSnapshot(now,open,"DOWN","UP"),lookup)).ok,true);
   now+=14*MIN;
-  await collectPaperTape(env,null,async()=>({market:{ticker:"WRONG",result:"yes"}}));
+  await collectPaperTape(env,null,async()=>({market:{ticker:"WRONG",status:"finalized",result:"yes"}}));
   let r=await readPaperTape(env);assert.equal(r.summary.pending_contracts,1);assert.equal(r.summary.first_quote_eligible_buy_per_contract.hypothetical_net,null);
+  for(const status of ["determined","disputed","amended"]){
+   now+=5*MIN;
+   await collectPaperTape(env,null,async()=>({market:{ticker,status,result:"yes"}}));
+   const interim=await readPaperTape(env);assert.equal(interim.summary.pending_contracts,1);assert.equal(interim.summary.first_quote_eligible_buy_per_contract.hypothetical_net,null);
+  }
   now+=5*MIN;
-  await collectPaperTape(env,null,async()=>({market:{ticker,result:"no"}}));
+  await collectPaperTape(env,null,async()=>({market:{ticker,status:"finalized",result:"no"}}));
   r=await readPaperTape(env);
   assert.equal(r.summary.settled_contracts,1);assert.equal(r.summary.forecast_minutes.correct,1);assert.equal(r.summary.forecast_minutes.wrong,1);
   assert.equal(r.summary.first_forecast_per_contract.correct,1);assert.equal(r.summary.first_quote_eligible_buy_per_contract.wrong,1);
   assert.equal(r.summary.first_quote_eligible_buy_per_contract.hypothetical_net,-.44);assert.equal(r.summary.quote_eligible_minutes,2);
   assert.equal(r.recent_contracts[0].observations.length,2);assert.equal(r.recent_contracts[0].first_quote_eligible_buy.correct,false);
-  assert.equal(r.gap_minutes,2);assert.equal([...map.keys()].filter(k=>k.startsWith("p:")).length,0);
+  assert.equal(r.gap_minutes,5);assert.equal(r.recent_contracts[0].official_status,"finalized");assert.equal([...map.keys()].filter(k=>k.startsWith("p:")).length,0);
  }finally{Date.now=realNow;}
 });
 test("retention prunes contracts and pending keys; unavailable storage cannot invent outcomes",async()=>{

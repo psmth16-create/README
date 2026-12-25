@@ -1,3 +1,5 @@
+import {evaluatePaperEntry} from "./trade-decision.js";
+
 // Independent, bounded, paper-only record of the scheduled dashboard decision.
 // This is NOT a position ledger; it observes the pre-D1 strategy/quote gate.
 // No user data, orders, fills, balance or post-D1 learning/risk state are stored.
@@ -13,17 +15,18 @@ const response=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Con
 
 export function tapeObservation(snapshot,now=Date.now()){
  const m=snapshot?.kalshi?.market,s=snapshot?.signal||{},f=s.forecast||{},e=s.paper_entry||{};
- const open=Date.parse(m?.open_time),close=Date.parse(m?.close_time);
+ const open=Date.parse(m?.open_time),close=Date.parse(m?.close_time),snapshotAt=Date.parse(snapshot?.timestamp);
  // Never assign a missing or expired market to an invented contract.
- if(!snapshot?.kalshi?.ok||!validTicker(m?.ticker)||!Number.isFinite(open)||!Number.isFinite(close)||close-open!==15*MIN||now<open||now>=close)
+ if(!snapshot?.kalshi?.ok||!validTicker(m?.ticker)||!Number.isFinite(open)||!Number.isFinite(close)||close-open!==15*MIN||now<open||now>=close||!Number.isFinite(snapshotAt)||snapshotAt>now||now-snapshotAt>MIN)
   return null;
  const forecast=dir(f.bias),strategy=dir(s.direction),entry=dir(e.direction);
  const watch=strategy||(s.market_flip?.status==="CONFIRMED"?dir(s.market_flip.confirmed_direction):null)||(s.market_flip?.status==="WATCH"?dir(s.market_flip.watch_direction):null)||forecast||dir(f.short_term_bias)||dir(f.live_bias);
  // Preserve the actual dashboard eligibility, and independently fail closed when
  // recorded evidence cannot support a hypothetical one-unit quote at this time.
  const buy=Boolean(e.eligible===true&&entry&&entry===strategy);
- const quoteValid=buy&&[e.bid,e.ask,e.fee].every(Number.isFinite)&&e.bid>0&&e.bid<e.ask&&e.ask<1&&e.fee>=0&&e.ask+e.fee<1&&e.ask-e.bid<=.120000001&&close-now>MIN;
- return {ticker:m.ticker,open,close,observed_at:now,minute:Math.floor(now/MIN)*MIN,
+ const verified=evaluatePaperEntry({direction:entry,market:m,secondsRemaining:(close-now)/1000});
+ const quoteValid=buy&&verified.eligible===true&&[e.bid,e.ask,e.fee].every(Number.isFinite)&&e.bid===verified.bid&&e.ask===verified.ask&&e.fee===verified.fee;
+ return {ticker:m.ticker,open,close,observed_at:now,snapshot_at:snapshotAt,minute:Math.floor(now/MIN)*MIN,
   forecast:forecast||"WAIT",strategy:strategy||"WAIT",decision:buy?"BUY "+entry:watch?"WATCH "+watch:"WAIT",
   eligible:buy,quote_eligible:quoteValid,quote:quoteValid?{bid:e.bid,ask:e.ask,estimated_fee:e.fee}:null,
   reason:bounded(e.reason),forecast_reason:bounded(f.reason),setup:bounded(s.setup,80),entry_status:bounded(e.status,60),
@@ -104,8 +107,8 @@ export class PaperDecisionTape{
       if(k!==item.key)continue;
       const r=await tx.get(k);if(!r||r.result!==null||r.pending_key!==item.pending_key||now<r.close)continue;
       await tx.delete(item.pending_key);
-      if(["UP","DOWN","VOID"].includes(item.result)){
-       r.result=item.result;r.settled_verified_at=now;r.official_settlement_time=bounded(item.settlement_time,80);r.pending_key=null;
+      if(item.status==="finalized"&&["UP","DOWN","VOID"].includes(item.result)){
+       r.result=item.result;r.official_status=item.status;r.settled_verified_at=now;r.official_settlement_time=bounded(item.settlement_time,80);r.pending_key=null;
       }else{
        // Retry unresolved official results later; stale/unavailable contracts
        // never block newer windows or acquire fabricated outcomes.
@@ -136,9 +139,11 @@ export async function collectPaperTape(env,snapshot,lookup,now=Date.now()){
    const results=await Promise.all(data.due.map(async item=>{
     try{
      const m=(await lookup(item.ticker))?.market;
-     const raw=String(m?.result||"").toLowerCase();
-     // Only official result for the exact ticker, never spot inference.
-     return {...item,result:m?.ticker===item.ticker?({yes:"UP",no:"DOWN",void:"VOID"}[raw]||null):null,settlement_time:m?.settlement_ts||m?.settled_time||null};
+     const raw=String(m?.result||"").toLowerCase(),status=String(m?.status||"").toLowerCase();
+     // REST finalized is terminal. The preceding determined, disputed and amended
+     // statuses can expose a result before payout, and must remain pending.
+     // https://docs.kalshi.com/getting_started/market_lifecycle
+     return {...item,status,result:m?.ticker===item.ticker&&status==="finalized"?({yes:"UP",no:"DOWN",void:"VOID"}[raw]||null):null,settlement_time:m?.settlement_ts||m?.settled_time||null};
     }catch{return {...item,result:null};}
    }));
    await call(env,"/resolve",{results});
