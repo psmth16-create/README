@@ -8,6 +8,40 @@ function frame(cs,slowPeriod=21){const c=cs.slice().sort((a,b)=>a.time-b.time),c
 function macd(xs){if(xs.length<35)return null;const fast=[],slow=[];for(let i=0;i<xs.length;i++){fast.push(ema(xs.slice(0,i+1),12));slow.push(ema(xs.slice(0,i+1),26));}const line=fast.map((v,i)=>v===null||slow[i]===null?null:v-slow[i]),valid=line.filter(Number.isFinite),signal=ema(valid,9),value=line.at(-1);return value===null||signal===null?null:{line:value,signal,histogram:value-signal};}
 function zones(cs){const out=[];for(let i=Math.max(2,cs.length-40);i<cs.length-2;i++){const c=cs[i],p=cs[i-1],n=cs[i+1],body=Math.abs(c.close-c.open),range=Math.max(c.high-c.low,1e-9),bull=c.close>c.open&&body/range>.6&&c.close>p.high&&c.close>n.high,bear=c.close<c.open&&body/range>.6&&c.close<p.low&&c.close<n.low;if(bull)out.push({type:"DEMAND",low:c.low,high:Math.min(c.open,c.close),time:c.time});if(bear)out.push({type:"SUPPLY",low:Math.max(c.open,c.close),high:c.high,time:c.time});}return out.slice(-8);}
 function divergence(cs,period=24){if(cs.length<period)return {bullish:false,bearish:false};const mid=Math.floor(period/2),a=cs.slice(-period,-mid),b=cs.slice(-mid),lo=x=>Math.min(...x.map(c=>c.low)),hi=x=>Math.max(...x.map(c=>c.high)),ra=rsi(a.map(c=>c.close)),rb=rsi(b.map(c=>c.close));return {bullish:lo(b)<lo(a)&&ra!==null&&rb!==null&&rb>ra+3,bearish:hi(b)>hi(a)&&ra!==null&&rb!==null&&rb<ra-3};}
+function predictiveRead(input,now=Date.now(),closeTime=null){
+ const cs=input.slice(-240),one=frame(cs),three=frame(aggregate(cs,3,now)),five=frame(aggregate(cs,5,now)),fifteen=frame(aggregate(cs,15,now),10);
+ if(!one.last||!three.last||!five.last||!one.ema9||!three.ema9||!five.ema9)return {bias:"NEUTRAL",score:0,entry:null,reason:"Not enough completed candles for the early forecast."};
+ const closes=one.candles.map(c=>c.close),last=one.last,roc=n=>closes.length>n?(last.close/closes[closes.length-1-n]-1)*100:0;
+ const mac=macd(closes),r=one.rsi,volBase=mean(one.candles.slice(-21,-1).map(c=>c.volume)),vol=volBase>0?last.volume/volBase:0;
+ const frames=[one,three,five,fifteen].filter(f=>f.last&&Number.isFinite(f.ema9)&&Number.isFinite(f.ema21));
+ let score=0,alignedUp=0,alignedDown=0;
+ for(const f of frames){if(f.ema9>f.ema21){score+=.55;alignedUp++;}else if(f.ema9<f.ema21){score-=.55;alignedDown++;}}
+ const r3=roc(3),r5=roc(5);
+ if(r3>.015)score+=.65;else if(r3<-.015)score-=.65;
+ if(r5>.035)score+=.65;else if(r5<-.035)score-=.65;
+ if(mac?.histogram>0)score+=.35;else if(mac?.histogram<0)score-=.35;
+ if(last.close>one.ema9)score+=.35;else if(last.close<one.ema9)score-=.35;
+ if(r!==null&&r>=50&&r<=70)score+=.2;else if(r!==null&&r>=30&&r<50)score-=.2;
+ if(vol>=.55){if(last.close>last.open)score+=.2;else if(last.close<last.open)score-=.2;}
+ const bias=score>=.55?"UP":score<=-.55?"DOWN":"NEUTRAL";
+ const remaining=Number.isFinite(closeTime)?Math.floor((closeTime-now)/1000):null;
+ const aligned=score>0?alignedUp:alignedDown;
+ const direction=Math.abs(score)>=1.65&&aligned>=2&&r!==null&&r>25&&r<78&&vol>=.55&&(remaining===null||remaining>120)?(score>0?"UP":"DOWN"):null;
+ return {bias,score:Number(score.toFixed(2)),entry:direction,setup:direction?"EARLY MOMENTUM FORECAST":"NO EARLY ENTRY TRIGGER",trigger:direction?last.close:null,invalidation:direction?(direction==="UP"?Math.min(last.low,one.candles.at(-2)?.low??last.low):Math.max(last.high,one.candles.at(-2)?.high??last.high)):null,remaining_seconds:remaining,roc_3m_pct:r3,roc_5m_pct:r5,aligned_timeframes:aligned,up_timeframes:alignedUp,down_timeframes:alignedDown,rsi:r,volume_ratio:vol,reason:direction?(direction+" forecast: multi-timeframe structure and short-term momentum agree before requiring a completed range breakout."):bias==="NEUTRAL"?"Directional evidence is mixed; no early entry trigger.":bias+" bias exists, but entry filters are not yet aligned."};
+}
+function backtest15m(candles=[]){
+ const clean=candles.filter(c=>[c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)&&c.high>=Math.max(c.open,c.close)&&c.low<=Math.min(c.open,c.close)).sort((a,b)=>a.time-b.time);
+ const trades=[];const start=Math.max(160,clean.length-960);
+ for(let i=start;i<clean.length-15;i+=15){
+  const prefix=clean.slice(Math.max(0,i-239),i+1),now=clean[i].time+60000,read=predictiveRead(prefix,now,null);
+  if(!read.entry)continue;
+  const entry=clean[i].close,exit=clean[i+15].close,movePct=(exit/entry-1)*100,won=read.entry==="UP"?movePct>0:movePct<0;
+  if(Math.abs(movePct)<1e-9)continue;
+  trades.push({direction:read.entry,entry_time:new Date(clean[i].time).toISOString(),entry_price:entry,exit_price:exit,move_pct:Number(movePct.toFixed(5)),won});
+ }
+ const wins=trades.filter(t=>t.won).length,up=trades.filter(t=>t.direction==="UP"),down=trades.filter(t=>t.direction==="DOWN");
+ return {type:"15-minute BTC spot-direction proxy",sample_size:trades.length,wins,losses:trades.length-wins,accuracy:trades.length?wins/trades.length:null,average_move_pct:trades.length?mean(trades.map(t=>t.move_pct)):null,average_directional_move_pct:trades.length?mean(trades.map(t=>t.won?Math.abs(t.move_pct):-Math.abs(t.move_pct))):null,up_calls:up.length,down_calls:down.length,up_accuracy:up.length?up.filter(t=>t.won).length/up.length:null,down_accuracy:down.length?down.filter(t=>t.won).length/down.length:null,lookahead_minutes:15,overlap:"Non-overlapping 15-minute test windows",trades,limitations:["Spot-price direction only; not Kalshi contract settlement or payout P/L.","No historical Kalshi entry quotes, spreads, fees, slippage, or fill simulation.","Recent candle sample only; not enough by itself to establish a durable edge."]};
+}
 function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spotFeeds=null}={}){
  const sorted=candles.filter(c=>[c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)&&c.time+60000<=now&&c.high>=Math.max(c.open,c.close)&&c.low<=Math.min(c.open,c.close)&&c.low>0&&c.volume>=0).sort((a,b)=>a.time-b.time);
  const clean=sorted.filter((c,i)=>i===0||c.time>sorted[i-1].time);
@@ -27,6 +61,7 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  const upSweep=last.low<priorLow&&last.close>priorLow&&last.close>last.open&&closePosition>=.65;
  const downSweep=last.high>priorHigh&&last.close<priorHigh&&last.close<last.open&&closePosition<=.35;
  const closeTime=market?.close_time?Date.parse(market.close_time):null,seconds=Number.isFinite(closeTime)?Math.max(0,Math.floor((closeTime-now)/1000)):null;
+ const forecast=predictiveRead(clean,now,Number.isFinite(closeTime)?closeTime:null);
  const reasons=[],bull=[],bear=[];let direction="WAIT",setup="NONE",score=0;
  if(upTrend)bull.push("All four completed timeframes (1m/3m/5m/15m) have EMA9 above EMA21.");
  if(downTrend)bear.push("All four completed timeframes (1m/3m/5m/15m) have EMA9 below EMA21.");
@@ -48,6 +83,7 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  else if(earlyBull){direction="UP";setup="EARLY CONTINUATION";score=55+(upFrames===4?5:0)+(r5>50?5:0);reasons.push("Provisional UP setup: 3+ timeframe alignment, positive MACD and price holding above 1m EMA9; breakout confirmation is not present.");}
  else if(earlyBear){direction="DOWN";setup="EARLY CONTINUATION";score=55+(downFrames===4?5:0)+(r5<50?5:0);reasons.push("Provisional DOWN setup: 3+ timeframe alignment, negative MACD and price holding below 1m EMA9; breakdown confirmation is not present.");}
  else reasons.push("No setup passed directional and momentum checks.");
+ if(forecast.entry){direction=forecast.entry;setup=forecast.setup;score=Math.min(90,55+Math.round(Math.abs(forecast.score)*7));reasons.push(forecast.reason);}
  if(seconds!==null&&seconds<90){direction="WAIT";setup="NONE";score=0;reasons.push("Main entry blocked: less than 90 seconds remain.");}
  const nearestDemand=supplyDemand.filter(z=>z.type==="DEMAND").at(-1)||null,nearestSupply=supplyDemand.filter(z=>z.type==="SUPPLY").at(-1)||null;
  let scalpDirection=upBreak&&mac?.histogram>0?"UP":downBreak&&mac?.histogram<0?"DOWN":"WAIT";
@@ -61,6 +97,6 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  if(spotSpreadPct!==null&&spotSpreadPct>.35){direction="WAIT";setup="NONE";score=0;reasons.push("Coinbase and Kraken spot feeds disagree by more than 0.35%; signals are suppressed.");}
  if(bookImbalance!==null&&direction==="UP"&&bookImbalance<-.45){direction="WAIT";setup="NONE";score=0;reasons.push("Kalshi order-book pressure strongly conflicts with UP.");}
  if(bookImbalance!==null&&direction==="DOWN"&&bookImbalance>.45){direction="WAIT";setup="NONE";score=0;reasons.push("Kalshi order-book pressure strongly conflicts with DOWN.");}
- return {direction,setup,confidence:direction==="WAIT"?null:Math.min(95,score),confidence_type:"confluence_score_not_probability",reasons:[...bull,...bear,...reasons],bullish_evidence:bull,bearish_evidence:bear,main:{direction,setup,invalidation,entry_reference:last.close,decision:"Evidence-based technical direction only; it does not establish the official Kalshi settlement outcome."},scalp,metrics:{price:last.close,ema9_1m:one.ema9,ema21_1m:one.ema21,ema9_3m:three.ema9,ema21_3m:three.ema21,ema9_5m:five.ema9,ema21_5m:five.ema21,ema9_15m:fifteen.ema9,ema21_15m:fifteen.ema21,rsi_1m:r1,rsi_5m:r5,macd_1m:mac,divergence:div,nearest_demand:nearestDemand,nearest_supply:nearestSupply,stage:seconds===null?"UNKNOWN":seconds>11*60?"MINUTES_1_3":seconds>8*60?"MINUTES_4_7":seconds>4*60?"MINUTES_8_11":"MINUTES_12_15",volume_ratio:volRatio,atr_1m:one.atr,prior_10_high:priorHigh,prior_10_low:priorLow,up_timeframes:upFrames,down_timeframes:downFrames,orderbook_imbalance:bookImbalance,spot_spread_pct:spotSpreadPct,strike_distance_pct:strikeDistancePct},invalidation,data_points:clean.length,candle_age_seconds:Math.round(ageMs/1000),missing_intervals:gaps,candle_source_time:new Date(last.time).toISOString(),seconds_remaining:seconds,contract_value_status:"UNVALIDATED_NO_CALIBRATED_PROBABILITY_OR_VERIFIED_FEE_MODEL",trade_ev:null,executable:false,mode:"PAPER_ONLY"};
+ return {direction,setup,forecast,confidence:direction==="WAIT"?null:Math.min(95,score),confidence_type:"confluence_score_not_probability",reasons:[...bull,...bear,...reasons],bullish_evidence:bull,bearish_evidence:bear,main:{direction,setup,invalidation,entry_reference:last.close,decision:"Evidence-based technical direction only; it does not establish the official Kalshi settlement outcome."},scalp,metrics:{price:last.close,ema9_1m:one.ema9,ema21_1m:one.ema21,ema9_3m:three.ema9,ema21_3m:three.ema21,ema9_5m:five.ema9,ema21_5m:five.ema21,ema9_15m:fifteen.ema9,ema21_15m:fifteen.ema21,rsi_1m:r1,rsi_5m:r5,macd_1m:mac,divergence:div,nearest_demand:nearestDemand,nearest_supply:nearestSupply,stage:seconds===null?"UNKNOWN":seconds>11*60?"MINUTES_1_3":seconds>8*60?"MINUTES_4_7":seconds>4*60?"MINUTES_8_11":"MINUTES_12_15",volume_ratio:volRatio,atr_1m:one.atr,prior_10_high:priorHigh,prior_10_low:priorLow,up_timeframes:upFrames,down_timeframes:downFrames,orderbook_imbalance:bookImbalance,spot_spread_pct:spotSpreadPct,strike_distance_pct:strikeDistancePct},invalidation,data_points:clean.length,candle_age_seconds:Math.round(ageMs/1000),missing_intervals:gaps,candle_source_time:new Date(last.time).toISOString(),seconds_remaining:seconds,contract_value_status:"UNVALIDATED_NO_CALIBRATED_PROBABILITY_OR_VERIFIED_FEE_MODEL",trade_ev:null,executable:false,mode:"PAPER_ONLY"};
 }
-export {analyzeMarket};
+export {analyzeMarket,backtest15m,predictiveRead};
