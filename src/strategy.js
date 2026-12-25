@@ -26,7 +26,7 @@ function predictiveRead(input,now=Date.now(),closeTime=null){
  const bias=score>=.55?"UP":score<=-.55?"DOWN":"NEUTRAL";
  const remaining=Number.isFinite(closeTime)?Math.floor((closeTime-now)/1000):null;
  const aligned=score>0?alignedUp:alignedDown;
- const direction=Math.abs(score)>=1.65&&aligned>=2&&r!==null&&r>25&&r<78&&vol>=.55&&(remaining!==null&&remaining>120)?(score>0?"UP":"DOWN"):null;
+ const direction=Math.abs(score)>=1.65&&aligned>=2&&r!==null&&r>15&&r<85&&vol>=.55&&(remaining!==null&&remaining>120)?(score>0?"UP":"DOWN"):null;
  return {bias,score:Number(score.toFixed(2)),entry:direction,setup:direction?"EARLY MOMENTUM FORECAST":"NO EARLY ENTRY TRIGGER",trigger:direction?last.close:null,invalidation:direction?(direction==="UP"?Math.min(last.low,one.candles.at(-2)?.low??last.low):Math.max(last.high,one.candles.at(-2)?.high??last.high)):null,remaining_seconds:remaining,roc_3m_pct:r3,roc_5m_pct:r5,aligned_timeframes:aligned,up_timeframes:alignedUp,down_timeframes:alignedDown,rsi:r,volume_ratio:vol,reason:direction?(direction+" forecast: multi-timeframe structure and short-term momentum agree before requiring a completed range breakout."):bias==="NEUTRAL"?"Directional evidence is mixed; no early entry trigger.":bias+" bias exists, but entry filters are not yet aligned."};
 }
 function backtest15m(candles=[]){
