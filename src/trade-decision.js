@@ -1,7 +1,7 @@
 export function evaluatePaperEntry({direction,market,secondsRemaining,maximumSpread=0.10,blockedReason=null}={}) {
   const side = direction === "UP" || direction === "DOWN" ? direction : null;
   const result = (status,reason,extra={}) => ({status,eligible:false,direction:side,reason,...extra});
-  if (!side) return result("NO_DIRECTION","No UP or DOWN full-window forecast is available.");
+  if (!side) return result("NO_DIRECTION","No live UP or DOWN entry setup is available.");
   if (blockedReason) return result("BLOCKED",String(blockedReason));
   if (!market?.ticker) return result("BLOCKED","No verified active Kalshi contract is available.");
   if (!Number.isFinite(Number(secondsRemaining)) || Number(secondsRemaining) <= 90)
