@@ -237,3 +237,12 @@ test('market pills label executable book midpoint and gross ask payout, not bot 
  assert.equal(ctx.marketQuoteDisplay({valid:false}),null);
  assert.ok(html.includes('not bot probability'));assert.ok(html.includes('inputmode="decimal"'));
 });
+test('paper ticket hides routine visible depth and fee breakdown while retaining fee-aware total and blocked reason',()=>{
+ assert.ok(!html.includes('Fees &amp; net outcomes'));
+ assert.ok(!script.includes('contracts visible at this best ask'));
+ assert.ok(html.includes('Total cost (incl. fees)'));
+ assert.ok(html.includes('id="manualFeeBreakdown" hidden'));
+ assert.ok(script.includes('entryEstimate.hidden=plan.valid&&!plan.limitedByDepth'));
+ assert.ok(script.includes('plan.fee*plan.qty'));
+ assert.ok(script.includes('Liquidity-limited order'));
+});
