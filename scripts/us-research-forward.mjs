@@ -6,6 +6,7 @@ import {evaluateMarketMidpoint,scoreMarketMidpoint,summarizeMarketMidpoint,MIDPO
 import {evaluateIndependentPrice,scoreIndependentPrice,summarizeIndependentPrice,INDEPENDENT_PRICE_ID,INDEPENDENT_PRICE_OPEN_LOCK} from "../src/independent-price-v1.js";
 import {evaluateFlow,scoreFlow,summarizeFlow,FLOW_ID,FLOW_OPEN_LOCK} from "../src/aggregate-flow-diagnostics-v1.js";
 import {evaluateRegime,scoreRegime,summarizeRegime,REGIME_ID,REGIME_OPEN_LOCK} from "../src/volatility-regime-diagnostics-v1.js";
+import {evaluateSequential,scoreSequential,summarizeSequential,SEQUENTIAL_ID,SEQUENTIAL_OPEN_LOCK} from "../src/sequential-first-eligible-v1.js";
 const kalshi="https://external-api.kalshi.com/trade-api/v2",binance="https://api.binance.us/api/v3/klines";
 const limit=Math.min(20,Math.max(1,Number(process.env.US_REPLAY_LIMIT)||8));
 async function get(base,params){
@@ -15,7 +16,7 @@ async function get(base,params){
 }
 const list=await get(kalshi+"/markets",{series_ticker:"KXBTC15M",status:"settled",limit});
 const settled=(list.markets||[]).filter(m=>["yes","no"].includes(m.result)).map(m=>({ticker:m.ticker,open_ts:Date.parse(m.open_time)/1000,close_ts:Date.parse(m.close_time)/1000,strike:m.floor_strike,result:m.result==="yes"?"UP":"DOWN"})).filter(m=>m.close_ts-m.open_ts===900&&m.close_ts>US_RESEARCH_CUTOFF).sort((a,b)=>a.open_ts-b.open_ts);
-const records=[],watchRecords=[],midpointRecords=[],independentPriceRecords=[],flowRecords=[],regimeRecords=[];
+const records=[],watchRecords=[],midpointRecords=[],independentPriceRecords=[],flowRecords=[],regimeRecords=[],sequentialRecords=[];
 if(settled.length){
  const start=settled[0].open_ts,end=settled.at(-1).close_ts;
  const span=(end-start)/60,lookback=boundedForwardLookback(span);
@@ -30,6 +31,7 @@ if(settled.length){
   if(market.open_ts>=REGIME_OPEN_LOCK){const regime=evaluateRegime({market,rawKlines:k,quoteCandles:input.quoteCandles,source:US_RESEARCH_SOURCE});regimeRecords.push({ticker:market.ticker,close_ts:market.close_ts,...scoreRegime(regime,market.result)});}
   if(market.open_ts>=FLOW_OPEN_LOCK){const flow=evaluateFlow({market,rawKlines:k,quoteCandles:input.quoteCandles,source:US_RESEARCH_SOURCE});flowRecords.push({ticker:market.ticker,close_ts:market.close_ts,...scoreFlow(flow,market.result)});}
   if(market.open_ts>=INDEPENDENT_PRICE_OPEN_LOCK){const independent=evaluateIndependentPrice({market,candles,source:US_RESEARCH_SOURCE});independentPriceRecords.push({ticker:market.ticker,close_ts:market.close_ts,...scoreIndependentPrice(independent,market.result)});}
+  if(market.open_ts>=SEQUENTIAL_OPEN_LOCK){const sequential=evaluateSequential(input);sequentialRecords.push({ticker:market.ticker,close_ts:market.close_ts,...scoreSequential(sequential,market.result)});}
  }
 }
 function summarize(side){
@@ -44,4 +46,5 @@ console.log("MARKET_MIDPOINT_OUTLOOK_FORWARD_ONLY "+JSON.stringify({model:MIDPOI
 console.log("INDEPENDENT_PRICE_FORECAST_FORWARD_ONLY "+JSON.stringify({model:INDEPENDENT_PRICE_ID,mode:"FORECAST_RESEARCH_ONLY",locked_open_start:new Date(INDEPENDENT_PRICE_OPEN_LOCK*1000).toISOString(),status:independentPriceRecords.length?"FORWARD_REPLAY":"NO_POST_LOCK_SETTLEMENTS",horizon_minutes_remaining:12,source:"Existing source-matched Binance.US completed candles and official Kalshi strike/settlement only; no quote features or additional requests",limitations:"Frozen post-settlement deterministic replay, not live advice, paper entry, fills, P&L or orders. Deduplicate by ticker/model/horizon; no production promotion.",summary:summarizeIndependentPrice(independentPriceRecords),records:independentPriceRecords}));
 console.log("AGGREGATE_FLOW_DIAGNOSTICS_FORWARD_ONLY "+JSON.stringify({model:FLOW_ID,mode:"DESCRIPTIVE_RESEARCH_ONLY",locked_open_start:new Date(FLOW_OPEN_LOCK*1000).toISOString(),status:flowRecords.length?"FORWARD_REPLAY":"NO_POST_LOCK_SETTLEMENTS",horizon_minutes_remaining:12,source:"Existing Binance.US raw completed klines and exact Kalshi quote/settlement, no additional requests",limitations:"Aggregate taker activity and mean trade size only; not whale identity, individual prints, prediction, fills or orders. Historical close ask and estimated fee only when quote gate passes, no edge established. Deduplicate ticker/model/horizon. No promotion.",summary:summarizeFlow(flowRecords),records:flowRecords}));
 console.log("VOLATILITY_REGIME_DIAGNOSTICS_FORWARD_ONLY "+JSON.stringify({model:REGIME_ID,mode:"DESCRIPTIVE_RESEARCH_ONLY",locked_open_start:new Date(REGIME_OPEN_LOCK*1000).toISOString(),status:regimeRecords.length?"FORWARD_REPLAY":"NO_POST_LOCK_SETTLEMENTS",horizon_minutes_remaining:12,source:"Existing Binance.US completed candle and exact Kalshi quote/settlement inputs only; same request count",limitations:"Historical reconstruction of unchanged candle technical direction only, missing live spot/depth/risk/position conditions. NORMAL DOWN subgroup is not a gate or proven predictor. Estimated one-contract payout less historical quote ask and fee, no actual fills or orders. Deduplicate ticker/model/horizon; no promotion.",summary:summarizeRegime(regimeRecords),records:regimeRecords}));
+console.log("SEQUENTIAL_FIRST_ELIGIBLE_FORWARD_ONLY "+JSON.stringify({model:SEQUENTIAL_ID,mode:"SEQUENTIAL_ENTRY_RESEARCH_ONLY",locked_open_start:new Date(SEQUENTIAL_OPEN_LOCK*1000).toISOString(),status:sequentialRecords.length?"FORWARD_REPLAY":"NO_POST_LOCK_SETTLEMENTS",horizon_minutes_remaining:[13,12,11],source:"Same exact source-matched Binance.US completed candles, Kalshi quotes and official settlements; no additional requests",limitations:"Rejected development hypothesis observed prospectively for research only. After-settlement deterministic hypothetical one-unit replay at recorded ask plus estimated fee; no actual orders, fills, advice or promotion. Complete paired observations required; missing is not WAIT. Deduplicate ticker/model across overlapping runs; interim comparison requires >=30 entries per side for both policies.",summary:summarizeSequential(sequentialRecords),records:sequentialRecords}));
 if(unavailable)process.exitCode=1;
