@@ -33,7 +33,7 @@ function backtest15m(candles=[]){
  const clean=candles.filter(c=>[c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)&&c.high>=Math.max(c.open,c.close)&&c.low<=Math.min(c.open,c.close)).sort((a,b)=>a.time-b.time);
  const trades=[],strictDownTrades=[],start=240;
  for(let i=start;i<clean.length-15;i+=15){
-  const prefix=clean.slice(Math.max(0,i-239),i+1),now=clean[i].time+60000,read=predictiveRead(prefix,now,now+900000),strictRead=analyzeMarket({candles:prefix,now,market:{close_time:new Date(now+900000).toISOString()}});
+  const prefix=clean.slice(Math.max(0,i-239),i+1),now=clean[i].time+60000,read=predictiveRead(prefix,now,now+900000),strictRead=analyzeMarket({candles:prefix,now,market:{ticker:"KXBTC15M-BACKTEST",close_time:new Date(now+900000).toISOString()}});
   const entry=clean[i].close,exit=clean[i+15].close,movePct=(exit/entry-1)*100;
   if(strictRead.direction==="DOWN"&&Math.abs(movePct)>=1e-9)strictDownTrades.push({direction:"DOWN",entry_time:new Date(clean[i].time).toISOString(),entry_price:entry,exit_price:exit,move_pct:Number(movePct.toFixed(5)),won:movePct<0});
   if(!["UP","DOWN"].includes(read.bias))continue;
