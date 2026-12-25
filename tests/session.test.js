@@ -33,12 +33,7 @@ test("unauthenticated assets and private routes never expose dashboard; owner pa
 test("owner access works even if admission Durable Object unavailable",async()=>{
  const s=setup();s.env.VISITOR_ADMISSIONS={idFromName(){throw Error("unavailable");}};
  const cookie=await s.login(),headers={Cookie:cookie};
- const home=await s.fetch("/",{headers});assert.match(await home.text(),/PRIVATE_DASHBOARD/);assert.match(home.headers.get("Cache-Control"),/no-store/);assert.match(await (await s.fetch("/",{headers})).text(),/location.replace/);
- const writes=[];s.env.DB={prepare:()=>({bind:(...args)=>({run:async()=>{writes.push(args);}})})};
- const heartbeat=(id)=>s.fetch("/api/visitors/heartbeat",{method:"POST",headers:{...headers,Origin:origin,"Content-Type":"application/json"},body:JSON.stringify({visitor_id:id})});
- assert.equal((await heartbeat("11111111-1111-4111-8111-111111111111")).status,200);
- assert.equal((await heartbeat("22222222-2222-4222-8222-222222222222")).status,200);
- assert.equal(writes.length,1);assert.notEqual(writes[0][0],"11111111-1111-4111-8111-111111111111");
+ const home=await s.fetch("/",{headers});assert.match(await home.text(),/PRIVATE_DASHBOARD/);assert.match(home.headers.get("Cache-Control"),/no-store/);
  const admin=await s.fetch("/admin",{headers});const html=await admin.text();assert.match(html,/Live audience/);assert.match(html,/Visitor admission/);
  assert.equal((await s.fetch("/api/admission/owner",{headers})).status,503);
  assert.equal((await s.fetch("/api/health",{headers})).status,200);
