@@ -50,11 +50,11 @@ export function buildLearningReport(trades = []) {
     const values = [...new Set(rows.map(x => x[dimension]))].filter(x => x !== "UNKNOWN");
     for (const value of values) {
       const group = rows.filter(x => x[dimension] === value);
-      if (group.length >= 5) cohorts.push({ dimension, value, ...summarize(group) });
+      if (group.length >= 25) cohorts.push({ dimension, value, ...summarize(group) });
     }
   }
   const recommendations = cohorts
-    .filter(x => x.trades >= 8 && (x.average_net_per_contract ?? 0) < 0 && (x.profit_factor ?? 0) < 1)
+    .filter(x => x.trades >= 25 && (x.average_net_per_contract ?? 0) < 0 && (x.profit_factor ?? 0) < 1)
     .sort((a, b) => (a.average_net_per_contract ?? 0) - (b.average_net_per_contract ?? 0))
     .slice(0, 5)
     .map(x => ({ ...x, action: "WATCH_AND_VALIDATE", note: "Losing historical cohort; do not change the strategy on this sample alone." }));
@@ -66,32 +66,33 @@ export function buildLearningReport(trades = []) {
     recommendations,
     adaptive_policy: {
       minimum_cohort_trades: 25,
-      rule: "A direction + RSI cohort is blocked only after at least 25 settled examples when its average net P/L per contract is non-positive and profit factor is below 1.",
+      rule: "ADVISORY_ONLY: no automatic strategy, direction, setup, threshold, or position-size changes are permitted from learning reports.",
+      promotion_requirements: "A candidate change must be evaluated chronologically against the unchanged baseline, with at least 100 settled paper trades overall and at least 40 untouched out-of-sample trades. It must improve net P/L per contract after fees, have positive out-of-sample expectancy and profit factor above 1, and not worsen maximum drawdown. Otherwise reject it. Human approval is required before promotion.",
       small_sample_policy: "Continue collecting paper-only data; do not tune on small samples.",
+      automatic_strategy_changes: false,
       live_orders: false
     }
   };
 }
 
 export function learningEntryGate(trades = [], { direction, metrics = {} } = {}) {
-  if (!["UP", "DOWN"].includes(direction)) return { blocked: false, reason: null, cohort: null };
+  if (!["UP", "DOWN"].includes(direction)) return { blocked: false, mode: "ADVISORY_ONLY", reason: null, cohort: null };
   const rsi = finite(metrics.rsi_1m);
-  if (rsi === null) return { blocked: false, reason: null, cohort: null };
+  if (rsi === null) return { blocked: false, mode: "ADVISORY_ONLY", reason: null, cohort: null };
   const rsiBand = rsi < 40 ? "RSI_LOW" : rsi > 60 ? "RSI_HIGH" : "RSI_MID";
   const rows = trades.filter(x => x.status === "RESOLVED" && x.direction === direction && x.won !== null && finite(x.net_pnl_per_contract) !== null)
     .map(readFeatures).filter(x => x.rsi_band === rsiBand);
-  if (rows.length < 25) return { blocked: false, reason: null, cohort: direction + "_" + rsiBand, sample: rows.length, minimum: 25 };
   const stats = summarize(rows);
-  const lowerBound = wilsonLower(stats.wins, stats.trades);
-  const blocked = stats.average_net_per_contract <= 0 && stats.profit_factor < 1;
   return {
-    blocked,
-    reason: blocked ? direction + " " + rsiBand + " has " + rows.length + " settled trades with negative net expectancy and profit factor below 1; learning gate paused this cohort." : null,
+    blocked: false,
+    mode: "ADVISORY_ONLY",
+    reason: null,
     cohort: direction + "_" + rsiBand,
     sample: rows.length,
+    minimum_for_review: 25,
     win_rate: stats.win_rate,
-    conservative_win_rate: lowerBound,
     average_net_per_contract: stats.average_net_per_contract,
-    profit_factor: stats.profit_factor
+    profit_factor: stats.profit_factor,
+    note: "Learning is observational only. It cannot block or change this strategy's entry."
   };
 }
