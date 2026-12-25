@@ -8,25 +8,56 @@ function frame(cs,slowPeriod=21){const c=cs.slice().sort((a,b)=>a.time-b.time),c
 function macd(xs){if(xs.length<35)return null;const fast=[],slow=[];for(let i=0;i<xs.length;i++){fast.push(ema(xs.slice(0,i+1),12));slow.push(ema(xs.slice(0,i+1),26));}const line=fast.map((v,i)=>v===null||slow[i]===null?null:v-slow[i]),valid=line.filter(Number.isFinite),signal=ema(valid,9),value=line.at(-1);return value===null||signal===null?null:{line:value,signal,histogram:value-signal};}
 function zones(cs){const out=[];for(let i=Math.max(2,cs.length-40);i<cs.length-2;i++){const c=cs[i],p=cs[i-1],n=cs[i+1],body=Math.abs(c.close-c.open),range=Math.max(c.high-c.low,1e-9),bull=c.close>c.open&&body/range>.6&&c.close>p.high&&c.close>n.high,bear=c.close<c.open&&body/range>.6&&c.close<p.low&&c.close<n.low;if(bull)out.push({type:"DEMAND",low:c.low,high:Math.min(c.open,c.close),time:c.time});if(bear)out.push({type:"SUPPLY",low:Math.max(c.open,c.close),high:c.high,time:c.time});}return out.slice(-8);}
 function divergence(cs,period=24){if(cs.length<period)return {bullish:false,bearish:false};const mid=Math.floor(period/2),a=cs.slice(-period,-mid),b=cs.slice(-mid),lo=x=>Math.min(...x.map(c=>c.low)),hi=x=>Math.max(...x.map(c=>c.high)),ra=rsi(a.map(c=>c.close)),rb=rsi(b.map(c=>c.close));return {bullish:lo(b)<lo(a)&&ra!==null&&rb!==null&&rb>ra+3,bearish:hi(b)>hi(a)&&ra!==null&&rb!==null&&rb<ra-3};}
-function predictiveRead(input,now=Date.now(),closeTime=null){
- const cs=input.slice(-240),one=frame(cs),three=frame(aggregate(cs,3,now)),five=frame(aggregate(cs,5,now)),fifteen=frame(aggregate(cs,15,now),10);
- if(!one.last||!three.last||!five.last||!one.ema9||!three.ema9||!five.ema9)return {bias:"NEUTRAL",score:0,entry:null,reason:"Not enough completed candles for the early forecast."};
+function predictiveRead(input,now=Date.now(),closeTime=null,strike=null,openTime=null){
+ const cs=input.slice(-360),one=frame(cs),three=frame(aggregate(cs,3,now)),five=frame(aggregate(cs,5,now)),fifteen=frame(aggregate(cs,15,now),10);
+ if(!one.last||!three.last||!five.last||!fifteen.last||![one.ema21,three.ema21,five.ema21,fifteen.ema21].every(Number.isFinite))return {bias:"NEUTRAL",score:0,entry:null,watch_direction:null,strength:"LOW",reason:"Not enough completed 1m/3m/5m/15m chart history to make a reliable 15-minute forecast.",confidence_type:"evidence_score_not_probability"};
  const closes=one.candles.map(c=>c.close),last=one.last,roc=n=>closes.length>n?(last.close/closes[closes.length-1-n]-1)*100:0;
  const mac=macd(closes),r=one.rsi,volBase=mean(one.candles.slice(-21,-1).map(c=>c.volume)),vol=volBase>0?last.volume/volBase:0;
- const frames=[one,three,five,fifteen].filter(f=>f.last&&Number.isFinite(f.ema9)&&Number.isFinite(f.ema21));
- let score=0,alignedUp=0,alignedDown=0;
- for(const f of frames){if(f.ema9>f.ema21){score+=.55;alignedUp++;}else if(f.ema9<f.ema21){score-=.55;alignedDown++;}}
- const r3=roc(3),r5=roc(5);
- if(r3>.015)score+=.65;else if(r3<-.015)score-=.65;
- if(r5>.035)score+=.65;else if(r5<-.035)score-=.65;
- if(mac?.histogram>0)score+=.35;else if(mac?.histogram<0)score-=.35;
- if(last.close>one.ema9)score+=.35;else if(last.close<one.ema9)score-=.35;
- if(r!==null&&r>=50&&r<=70)score+=.2;else if(r!==null&&r>=30&&r<50)score-=.2;else if(r!==null&&r>=85)score-=.25;else if(r!==null&&r<=15)score+=.25;
- if(vol>=.55){if(last.close>last.open)score+=.2;else if(last.close<last.open)score-=.2;}
- const directionalScore=score!==0?score:(r5!==0?r5:(r3!==0?r3:(last.close>=one.ema21?1:-1)));const bias=directionalScore>=0?"UP":"DOWN";const aligned=score>0?alignedUp:alignedDown;const momentumAligned=score>0?mac?.histogram>0:score<0?mac?.histogram<0:false;const strength=Math.abs(score)>=2&&aligned>=3&&momentumAligned&&vol>=.55?"HIGH":Math.abs(score)>=1&&aligned>=2&&(momentumAligned||vol>=.85)?"MODERATE":"LOW";
- const remaining=Number.isFinite(closeTime)?Math.floor((closeTime-now)/1000):null;
- const direction=Math.abs(score)>=1.65&&aligned>=2&&r!==null&&vol>=.55&&(remaining!==null&&remaining>120)?(score>0?"UP":"DOWN"):null;
- const watchDirection=bias,watchTrigger=watchDirection==="UP"?last.high:last.low,watchInvalidation=watchDirection==="UP"?Math.min(last.low,one.candles.at(-2)?.low??last.low):Math.max(last.high,one.candles.at(-2)?.high??last.high),nextCheckAt=new Date(Math.floor(now/60000)*60000+60000).toISOString(),triggerRule=watchDirection==="UP"?"UP watch: enter only after a completed 1m candle closes above the trigger, the direction remains UP, and the Kalshi quote passes the entry checks. Cancel if price breaks invalidation.":"DOWN watch: enter only after a completed 1m candle closes below the trigger, the direction remains DOWN, and the Kalshi quote passes the entry checks. Cancel if price breaks invalidation.";return {bias,best_estimate:bias,strength,score:Number(score.toFixed(2)),entry:direction,watch_direction:watchDirection,setup:direction?"EARLY MOMENTUM FORECAST":"BEST-ESTIMATE DIRECTION · WATCH FOR TRIGGER",trigger:direction?last.close:watchTrigger,watch_trigger:watchTrigger,invalidation:direction?(direction==="UP"?Math.min(last.low,one.candles.at(-2)?.low??last.low):Math.max(last.high,one.candles.at(-2)?.high??last.high)):watchInvalidation,trigger_rule:triggerRule,next_check_at:nextCheckAt,entry_timing:"Re-evaluate at the next completed 1-minute candle close; this is a check time, not a guaranteed fill time.",remaining_seconds:remaining,roc_3m_pct:r3,roc_5m_pct:r5,aligned_timeframes:aligned,up_timeframes:alignedUp,down_timeframes:alignedDown,rsi:r,volume_ratio:vol,reason:direction?(direction+" forecast: multi-timeframe structure and short-term momentum agree before requiring a completed range breakout."):Math.abs(score)<.55?bias+" is the best estimate, but evidence is mixed and confidence is LOW; this is not an entry signal.":bias+" is the best estimate. A timed trigger check is provided; do not treat the forecast alone as an entry."};
+ const frames=[one,three,five,fifteen],upFrames=frames.filter(f=>f.ema9>f.ema21).length,downFrames=frames.filter(f=>f.ema9<f.ema21).length;
+ const r3=roc(3),r5=roc(5),recent=one.candles.slice(-8),prior=one.candles.slice(-16,-8);
+ const structureUp=recent.length===8&&prior.length===8&&mean(recent.map(c=>c.high))>mean(prior.map(c=>c.high))&&mean(recent.map(c=>c.low))>mean(prior.map(c=>c.low));
+ const structureDown=recent.length===8&&prior.length===8&&mean(recent.map(c=>c.high))<mean(prior.map(c=>c.high))&&mean(recent.map(c=>c.low))<mean(prior.map(c=>c.low));
+ const div=divergence(one.candles);
+ const contractCandles=Number.isFinite(openTime)?one.candles.filter(c=>c.time>=openTime):[];
+ const contractOpen=contractCandles.length?contractCandles[0].open:null;
+ const contractMovePct=contractOpen>0?(last.close/contractOpen-1)*100:null;
+ const strikeValue=Number(strike),strikeDistancePct=Number.isFinite(strikeValue)&&strikeValue>0?(last.close/strikeValue-1)*100:null;
+ const remaining=Number.isFinite(closeTime)?Math.max(0,Math.floor((closeTime-now)/1000)):null;
+ let score=0;
+ // Whole-chart trend is weighted more heavily than the newest 1m movement.
+ score+=(one.ema9>one.ema21?.35:one.ema9<one.ema21?-.35:0);
+ score+=(three.ema9>three.ema21?.65:three.ema9<three.ema21?-.65:0);
+ score+=(five.ema9>five.ema21?1.0:five.ema9<five.ema21?-1.0:0);
+ score+=(fifteen.ema9>fifteen.ema21?1.25:fifteen.ema9<fifteen.ema21?-1.25:0);
+ if(r5>.035)score+=.45;else if(r5<-.035)score-=.45;
+ if(r3>.015)score+=.2;else if(r3<-.015)score-=.2;
+ if(mac?.histogram>0)score+=.45;else if(mac?.histogram<0)score-=.45;
+ if(last.close>one.ema21)score+=.35;else if(last.close<one.ema21)score-=.35;
+ if(structureUp)score+=.55;else if(structureDown)score-=.55;
+ if(vol>=.65){if(last.close>last.open)score+=.15;else if(last.close<last.open)score-=.15;}
+ if(div.bullish)score-=.35;if(div.bearish)score+=.35;
+ // Anchor the forecast to this contract's actual opening price and strike.
+ if(contractMovePct!==null){if(contractMovePct>.035)score+=.55;else if(contractMovePct<-.035)score-=.55;}
+ if(strikeDistancePct!==null&&Math.abs(strikeDistancePct)>.04){score+=strikeDistancePct>0?.45:-.45;}
+ const higherUp=five.ema9>five.ema21&&fifteen.ema9>fifteen.ema21;
+ const higherDown=five.ema9<five.ema21&&fifteen.ema9<fifteen.ema21;
+ const upReversalConfirmed=higherUp&&upFrames>=3&&mac?.histogram>0&&last.close>one.ema21&&r5>0&&structureUp&&!div.bearish;
+ const downReversalConfirmed=higherDown&&downFrames>=3&&mac?.histogram<0&&last.close<one.ema21&&r5<0&&structureDown&&!div.bullish;
+ // Do not let a tiny spot-price tick or one fast candle reverse the full-window call.
+ let bias="NEUTRAL";
+ if(score>=1.45&&higherUp&&upFrames>=3&&mac?.histogram>0&&last.close>one.ema21)bias="UP";
+ if(score<=-1.45&&higherDown&&downFrames>=3&&mac?.histogram<0&&last.close<one.ema21)bias="DOWN";
+ const aligned=bias==="UP"?upFrames:bias==="DOWN"?downFrames:Math.max(upFrames,downFrames);
+ const strength=bias==="NEUTRAL"?"LOW":Math.abs(score)>=2.8&&aligned===4&&(structureUp&&bias==="UP"||structureDown&&bias==="DOWN")?"HIGH":"MODERATE";
+ const direction=bias!=="NEUTRAL"&&remaining!==null&&remaining>45?bias:null;
+ const watchDirection=bias==="NEUTRAL"?null:bias;
+ const watchTrigger=watchDirection==="UP"?last.high:watchDirection==="DOWN"?last.low:null;
+ const watchInvalidation=watchDirection==="UP"?Math.min(last.low,one.candles.at(-2)?.low??last.low):watchDirection==="DOWN"?Math.max(last.high,one.candles.at(-2)?.high??last.high):null;
+ const nextCheckAt=new Date(Math.floor(now/60000)*60000+60000).toISOString();
+ const triggerRule=watchDirection==="UP"?"15m UP forecast: require a completed 1m close above the trigger while 5m and 15m trends remain bullish; cancel if invalidation breaks.":watchDirection==="DOWN"?"15m DOWN forecast: require a completed 1m close below the trigger while 5m and 15m trends remain bearish; cancel if invalidation breaks.":"No directional trigger: the 5m/15m chart evidence is mixed.";
+ const evidence=[upFrames+" of 4 timeframes bullish; "+downFrames+" bearish","5m trend "+(five.ema9>five.ema21?"UP":"DOWN")+", 15m trend "+(fifteen.ema9>fifteen.ema21?"UP":"DOWN"),"5m momentum "+r5.toFixed(4)+"%, 3m momentum "+r3.toFixed(4)+"%", "MACD histogram "+(mac?.histogram??"unavailable"),"recent structure "+(structureUp?"higher highs and lows":structureDown?"lower highs and lows":"mixed"),contractMovePct===null?"contract-open movement unavailable":"contract move from open "+contractMovePct.toFixed(4)+"%",strikeDistancePct===null?"strike distance unavailable":"spot vs strike "+strikeDistancePct.toFixed(4)+"%"];
+ const reason=bias==="NEUTRAL"?"15-minute forecast is NEUTRAL because higher-timeframe trend and momentum do not agree strongly enough. "+evidence.join("; "):"15-minute "+bias+" forecast based on the full 1m/3m/5m/15m chart, momentum, structure"+(contractMovePct===null?"":", contract-window movement")+(strikeDistancePct===null?"":", and distance from strike")+". "+evidence.join("; ");
+ return {bias,best_estimate:bias,strength,score:Number(score.toFixed(2)),confidence_type:"evidence_score_not_probability",entry:direction,watch_direction:watchDirection,setup:direction?"15-MINUTE WINDOW FORECAST":"WAIT FOR HIGHER-TIMEFRAME ALIGNMENT",trigger:watchTrigger,watch_trigger:watchTrigger,invalidation:watchInvalidation,trigger_rule:triggerRule,next_check_at:nextCheckAt,entry_timing:"Re-evaluate at the next completed 1-minute candle close; this is a check time, not a guaranteed fill time.",remaining_seconds:remaining,roc_3m_pct:r3,roc_5m_pct:r5,aligned_timeframes:aligned,up_timeframes:upFrames,down_timeframes:downFrames,rsi:r,volume_ratio:vol,contract_open_price:contractOpen,contract_move_pct:contractMovePct,strike:strikeValue||null,strike_distance_pct:strikeDistancePct,reversal_confirmed_up:upReversalConfirmed,reversal_confirmed_down:downReversalConfirmed,reason};
 }
 function backtest15m(candles=[]){
  const clean=candles.filter(c=>[c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)&&c.high>=Math.max(c.open,c.close)&&c.low<=Math.min(c.open,c.close)).sort((a,b)=>a.time-b.time);
@@ -78,7 +109,7 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  const upRetest=!!prev&&prev.close>priorHigh&&last.low<=priorHigh&&last.close>priorHigh;
  const downRetest=!!prev&&prev.close<priorLow&&last.high>=priorLow&&last.close<priorLow;
  const closeTime=market?.close_time?Date.parse(market.close_time):null,seconds=Number.isFinite(closeTime)?Math.max(0,Math.floor((closeTime-now)/1000)):null;
- const forecast=predictiveRead(clean,now,Number.isFinite(closeTime)?closeTime:null);
+ const forecast=predictiveRead(clean,now,Number.isFinite(closeTime)?closeTime:null,Number(market?.floor_strike??market?.cap_strike),market?.open_time?Date.parse(market.open_time):null);
  // Live spot pressure is displayed separately from confirmed-candle entry.
  // It can refresh the watch direction sooner, but never approves an entry.
  const liveSpotPrices=[spotFeeds?.binance,spotFeeds?.coinbase,spotFeeds?.kraken].filter(x=>x?.ok&&Number.isFinite(x.price)&&x.price>0).map(x=>x.price).sort((a,b)=>a-b);
@@ -92,12 +123,7 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  forecast.live_move_pct=liveMovePct===null?null:Number(liveMovePct.toFixed(4));
  forecast.live_bias=liveBias;
  forecast.live_pressure=liveBias?(liveBias+" pressure confirmed by "+Math.max(liveUpVotes,liveDownVotes)+" live spot feeds; entry still requires a completed 1m candle and Kalshi checks."):"No decisive live spot pressure; use the completed-candle forecast.";
- if(liveBias){
-  forecast.watch_direction=liveBias;
-  forecast.watch_trigger=liveBias==="UP"?last.high:last.low;
-  forecast.trigger=forecast.watch_trigger;
-  forecast.invalidation=liveBias==="UP"?Math.min(last.low,one.candles.at(-2)?.low??last.low):Math.max(last.high,one.candles.at(-2)?.high??last.high);
- }
+ // Live spot pressure is diagnostic only; it cannot change the 15-minute forecast direction.
  const reasons=[],bull=[],bear=[];let direction="WAIT",setup="NONE",score=0;
  if(upTrend)bull.push("All four completed timeframes (1m/3m/5m/15m) have EMA9 above EMA21.");
  if(downTrend)bear.push("All four completed timeframes (1m/3m/5m/15m) have EMA9 below EMA21.");
