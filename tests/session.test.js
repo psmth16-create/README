@@ -210,7 +210,7 @@ test("optional BRTI is never requested nor exposed to approved visitors, monitor
   }
   const beforeCore=coreCalls,beforeDB=dbCalls;
   const allowed=await s.fetch(visible,{headers:{Cookie:owner}});assert.equal(allowed.status,200);assert.match(allowed.headers.get("Cache-Control"),/private, no-store/);
-  assert.equal(allowed.headers.get("Access-Control-Allow-Origin"),null);assert.equal((await allowed.json()).official_index.price,90123.45);assert.equal(cfCalls,1);assert.equal(coreCalls,beforeCore);assert.equal(dbCalls,beforeDB);
+  assert.equal(allowed.headers.get("Access-Control-Allow-Origin"),null);const refData=await allowed.json();assert.equal(refData.official_index.price,90123.45);assert.ok(Number.isSafeInteger(refData.server_time_ms));assert.equal(cfCalls,1);assert.equal(coreCalls,beforeCore);assert.equal(dbCalls,beforeDB);
   const later=await s.fetch(old,{headers:{Cookie:visitor}});assert.equal((await later.json()).official_index,undefined);assert.equal(cfCalls,1);
   s.env.KALSHI_CF_BRTI_ENABLED="false";s.env.KALSHI_PUBLIC_REFERENCE_ENABLED="true";
   let perpsCalls=0;
