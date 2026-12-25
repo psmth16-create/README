@@ -796,11 +796,13 @@ el("admissionRefreshTop").addEventListener("click",()=>el("admissionRefresh").cl
   const asset=await env.ASSETS.fetch(request);
   const headers=new Headers(asset.headers);headers.set("Cache-Control","private, no-store");headers.set("Vary","Cookie");
   const version=releaseVersion(env),ownerChart=isOwner&&(env.KALSHI_CF_BRTI_ENABLED==="true"||env.KALSHI_PUBLIC_REFERENCE_ENABLED==="true");
-  if(request.method==="GET"&&asset.status===200&&headers.get("Content-Type")?.includes("text/html")&&(approvedVisitor||version||ownerChart)){
+  if(request.method==="GET"&&asset.status===200&&headers.get("Content-Type")?.includes("text/html")&&(isOwner||approvedVisitor||version||ownerChart)){
     // Stamp the version that served the HTML, not the first market snapshot.
     // Existing visitor revocation remains active; only authenticated HTML is reached.
     const meta=(version?'<meta name="btc-release-version" content="'+version+'">':"")+(ownerChart?'<meta name="btc-owner-chart-reference" content="enabled">':"");
-    const page=(await asset.text()).replace(/<head([^>]*)>/i,(_m,attrs)=>"<head"+attrs+">"+meta+(approvedVisitor?revokeRedirectScript:""));
+    let page=(await asset.text()).replace(/<head([^>]*)>/i,(_m,attrs)=>"<head"+attrs+">"+meta+(approvedVisitor?revokeRedirectScript:""));
+    // The static asset defaults hidden; only an authenticated owner receives the visible shortcut.
+    if(isOwner)page=page.replace('id="ownerAdminLink" hidden','id="ownerAdminLink"');
     headers.delete("Content-Length");headers.delete("ETag");
     return await refreshApprovedCookie(new Response(page,{status:asset.status,headers}));
   }

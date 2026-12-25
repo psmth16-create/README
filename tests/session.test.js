@@ -291,3 +291,19 @@ test("visitor presence counts distinct approved devices with heartbeat, works wi
  await s.ownerAction(owner,{action:"revoke",id:pending.id});assert.equal((await s.getOwner(owner)).online_count,0);assert.equal((await beat()).status,401);
  assert.match(await (await s.fetch("/",{headers:{Cookie:owner}})).text(),/PRIVATE_DASHBOARD/);
 });
+
+test("owner lock shortcut is visible only in authenticated owner HTML; visitor link stays unfocusable and route remains protected",async()=>{
+ const s=setup(),owner=await s.login(),p="separate visitor password";
+ const actual=fs.readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
+ s.env.ASSETS={fetch:async()=>new Response(actual,{headers:{"Content-Type":"text/html"}})};
+ const oh=await (await s.fetch("/",{headers:{Cookie:owner}})).text();
+ assert.match(oh,/<a id="ownerAdminLink" class="button admin-link" href="\/admin" aria-label="Owner admin" title="Owner admin">/);
+ assert.doesNotMatch(oh,/<a id="ownerAdminLink" hidden/);
+ await s.ownerAction(owner,{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:p});
+ await s.ownerAction(owner,{action:"enable"});
+ const v=s.cookies(await s.form("/auth/login",{password:p,label:"Fixture visitor"}));
+ await s.ownerAction(owner,{action:"approve",id:(await s.getOwner(owner)).records[0].id});
+ const vh=await (await s.fetch("/",{headers:{Cookie:v}})).text();
+ assert.match(vh,/<a id="ownerAdminLink" hidden class="button admin-link" href="\/admin"/);
+ assert.doesNotMatch(await (await s.fetch("/admin",{headers:{Cookie:v}})).text(),/Live audience/);
+});
