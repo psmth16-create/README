@@ -294,7 +294,7 @@ test('intermittent HTTP and explicit stale snapshots preserve last verified char
  const nodes=new Proxy({}, {get:(o,k)=>o[k]??=({textContent:"",style:{},setAttribute(){},getBoundingClientRect(){return{width:700};}})});
  const fixtureMarket={...market,floor_strike:90000};
  const ctx=vm.createContext({Date,Math,Number,Map,JSON,money:String,chartDollarLabel:String,$:k=>nodes[k],window:{},liveSpotState:null,liveSpotMarket:null,latestChartReference:null,latestCoreChart:null,latestDisplayedTick:null,chartSourceHistories:new Map(),serverClockSample:null,snapshotDisplayStale:false,chartDisplayStale:false,manualMarket:null,manualOrderBook:null,manualQuoteAt:null,closeMs:null,openMs:null,localStorage:{setItem(){throw Error("Private source must never persist");}},renderManualSimulator(){nodes.manualOpenTrade.disabled=true;nodes.chartBuyUp.disabled=true;},renderResearchCandidate(){},tick(){nodes.countdown.textContent="11:00";}});
- vm.runInContext(extract('function decisionPresentation(','function renderSimpleOverview(')+extract('function chartMonotonicNow(','function lightweightFeedDescription('),ctx);
+ vm.runInContext(extract('function experimentalPricePresentation(','function renderSimpleOverview(')+extract('function chartMonotonicNow(','function lightweightFeedDescription('),ctx);
  const fresh={timestamp:new Date(now).toISOString(),kalshi:{ok:true,market:fixtureMarket},kalshi_reference:{ok:true,kind:'KALSHI_PERPS_REFERENCE',symbol:'BRTI',price:90123,time_ms:now,resolution_usd:1}};
  assert.equal(ctx.snapshotFresh(fresh,now),true);
  assert.equal(ctx.snapshotFresh({...fresh,snapshot_stale:true},now),false);
@@ -421,4 +421,44 @@ test("owner admin shortcut uses accessible local lock SVG, hidden default and a 
  assert.match(html,/#ownerAdminLink\{[^}]*width:40px!important;[^}]*height:40px!important/);
  assert.match(html,/#ownerAdminLink\[hidden\]\{display:none!important\}/);
  assert.match(html,/#ownerAdminLink:focus-visible\{outline:2px solid/);
+});
+
+test("fixed experimental 12m call is owner-only, matching active window, distinct from model and gate",()=>{
+ const nodes=new Proxy({}, {get:(o,k)=>o[k]??={hidden:false,textContent:""}});
+ const ctx=vm.createContext({Date,Number,Math,$:k=>nodes[k]});
+ vm.runInContext(extract('function experimentalPricePresentation(','function decisionPresentation('),ctx);
+ const open=Math.floor(now/1000)*1000-240000,end=open+900000,m={ticker:"KXBTC15M-FIXTURE",open_time:new Date(open).toISOString(),close_time:new Date(end).toISOString()};
+ const field={model:"INDEPENDENT_PRICE_FORECAST_V1",mode:"FORECAST_RESEARCH_ONLY",source:"Binance.US BTCUSDT",status:"AVAILABLE",available:true,ticker:m.ticker,decision_ts:(end-720000)/1000,direction:"UP",estimated_model_confidence:.63,reason:"research only"};
+ const o={owner:true,fresh:true,now};
+ const v=ctx.experimentalPricePresentation(field,m,o);assert.equal(v.line,"Experimental 12m call · UP");assert.match(v.meta,/score 0.63 uncal./);assert.match(v.detail,/not a live settlement probability, current call or BUY/);
+ for(const invalid of [{...field,estimated_model_confidence:.51},{...field,ticker:"OTHER"},{...field,decision_ts:field.decision_ts+60},{...field,source:"other"},{...field,status:"UNAVAILABLE"}])assert.equal(ctx.experimentalPricePresentation(invalid,m,o),null);
+ assert.equal(ctx.experimentalPricePresentation(field,m,{...o,owner:false}),null);assert.equal(ctx.experimentalPricePresentation(field,m,{...o,fresh:false}),null);assert.equal(ctx.experimentalPricePresentation(field,m,{...o,now:end}),null);
+ const pending=ctx.experimentalPricePresentation({...field,status:"WAIT_FOR_WINDOW",available:false,direction:null},m,{...o,now:open+60000});assert.match(pending.line,/pending/);
+ ctx.renderExperimentalPriceForecast(field,m,o);assert.equal(nodes.experimentalPriceLine.hidden,false);
+ ctx.renderExperimentalPriceForecast(field,m,{...o,fresh:false});assert.equal(nodes.experimentalPriceLine.hidden,true);assert.equal(nodes.experimentalPriceLine.textContent,"");
+});
+test("bot decision is paper action, not an experimental or market-only forecast",()=>{
+ const ctx=vm.createContext({Date,Number,Math});
+ vm.runInContext(extract('function directionalContextDisplay(','function experimentalPricePresentation(')+extract('function decisionPresentation(','function renderDecisionFields('),ctx);
+ const eligible={direction:"UP",paper_entry:{eligible:true,direction:"UP",ask:.62,reason:"Valid quote"},experimental_price_forecast:{direction:"DOWN"}};
+ let v=ctx.decisionPresentation(eligible,{bias:"DOWN",live_bias:"DOWN"},{fresh:true,remaining:400,now});
+ assert.equal(v.actionLabel,"BUY UP");assert.equal(v.pressureLabel,"DOWN PRESSURE");assert.equal(v.entryLabel,"ENTER NOW");
+ v=ctx.decisionPresentation({direction:"WAIT",paper_entry:{eligible:false,reason:"No setup"}},{bias:"NEUTRAL",live_bias:"UP"},{fresh:true,remaining:400,now});
+ assert.equal(v.actionLabel,"WATCH UP");assert.equal(v.entryLabel,"NO ENTRY");
+ v=ctx.decisionPresentation({direction:"WAIT",paper_entry:{eligible:false,reason:"No setup"}},{bias:"NEUTRAL"},{fresh:true,remaining:400,now});
+ assert.equal(v.actionLabel,"NO TRADE");assert.equal(v.actionHint,"No setup");assert.equal(v.entryLabel,"NO ENTRY");
+ assert.equal(ctx.decisionPresentation(eligible,{bias:"UP"},{fresh:false,remaining:400,now}).actionLabel,"WAIT");
+});
+
+test("owner-only existing experimental entry research shows fixed hypothetical quote without modifying primary entry",()=>{
+ const nodes=new Proxy({}, {get:(o,k)=>o[k]??={hidden:false,textContent:""}}),ctx=vm.createContext({Date,Number,Math,price:n=>String(n),$:k=>nodes[k]});
+ vm.runInContext(extract('function researchCandidatePresentation(','function renderSignalLifecycle('),ctx);
+ const open=Math.floor(now/1000)*1000-240000,end=open+900000,m={ticker:"KXBTC15M-FIXTURE",open_time:new Date(open).toISOString(),close_time:new Date(end).toISOString()};
+ const candidate={model:"BINANCE_US_BOTH_12M_20261225_V1",mode:"SHADOW_ONLY",status:"EXPLORATORY_CANDIDATE",eligible:true,available:true,direction:"DOWN",decision_ts:(end-720000)/1000,down:{ask:.41}};
+ const opts={owner:true,fresh:true,market:m,now};
+ const v=ctx.researchCandidatePresentation(candidate,opts);assert.match(v,/Experimental paper candidate · DOWN/);assert.match(v,/fixed 12m hypothetical ask/);assert.match(v,/73.3%/);assert.match(v,/not live proof/);
+ assert.equal(ctx.researchCandidatePresentation(candidate,{...opts,owner:false}),null);assert.equal(ctx.researchCandidatePresentation(candidate,{...opts,fresh:false}),null);
+ assert.match(ctx.researchCandidatePresentation({...candidate,decision_ts:candidate.decision_ts+60},opts),/no research entry/);
+ ctx.renderResearchCandidate(candidate,opts);assert.equal(nodes.researchCandidate.hidden,false);
+ ctx.renderResearchCandidate(candidate,{...opts,owner:false});assert.equal(nodes.researchCandidate.hidden,true);assert.equal(nodes.researchCandidateText.textContent,"");
 });
