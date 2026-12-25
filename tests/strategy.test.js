@@ -25,6 +25,8 @@ test("500 candles provide completed 1m/5m/15m analysis and paper-only output",()
   assert.equal(result.trade_ev,null);
   assert.equal(result.contract_value_status,"UNVALIDATED_NO_CALIBRATED_PROBABILITY_OR_VERIFIED_FEE_MODEL");
   assert.ok(result.scalp);
+  assert.ok(result.metrics.up_early);
+  assert.ok(result.metrics.failed_breakdown_reclaim);
   assert.ok("target" in result.scalp);
   assert.ok("quality_score" in result.scalp);
   assert.ok("contract_entry_ask" in result.scalp);
@@ -99,6 +101,12 @@ test("15-minute proxy backtest reports explicit sample and limitations",()=>{
  const result=backtest15m(candles);
  assert.equal(result.lookahead_minutes,15);
  assert.ok(Array.isArray(result.trades));
+ assert.ok(result.total_windows>0);
+ assert.equal(result.windows.length,result.total_windows);
+ assert.equal(result.coverage.total_windows,result.total_windows);
+ assert.equal(result.coverage.wait_windows+result.sample_size,result.total_windows);
+ assert.ok("missed_directional_windows" in result.coverage);
+ assert.ok(result.coverage_out_of_sample);
  assert.ok(Number.isInteger(result.sample_size)&&result.sample_size>=0,"backtest must report a valid sample count, including zero when no entries qualify");
  assert.ok(result.limitations.some(x=>x.includes("Kalshi")));
  assert.ok(result.out_of_sample&&"accuracy" in result.out_of_sample);
