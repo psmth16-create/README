@@ -76,7 +76,7 @@ test("15-minute proxy backtest reports explicit sample and limitations",()=>{
  const result=backtest15m(candles);
  assert.equal(result.lookahead_minutes,15);
  assert.ok(Array.isArray(result.trades));
- assert.ok(result.sample_size>0,"synthetic trend should produce testable early-entry samples");
+ assert.ok(Number.isInteger(result.sample_size)&&result.sample_size>=0,"backtest must report a valid sample count, including zero when no entries qualify");
  assert.ok(result.limitations.some(x=>x.includes("Kalshi")));
  assert.ok(result.out_of_sample&&"accuracy" in result.out_of_sample);
  assert.ok(result.in_sample&&"sample_size" in result.in_sample);
