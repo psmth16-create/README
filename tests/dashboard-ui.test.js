@@ -116,12 +116,12 @@ test('position mark uses matching verified bid, executable depth and both estima
 test('buy receipt focuses the exact new order immediately and cash-out closes that same position',()=>{
  const nodes={manualOrderForm:{open:true}};
  let renders=0, persisted=0, note='';
- const vmctx=vm.createContext({Date,Math,Map,Set,Number,money:n=>String(n),price:n=>String(n),$:(id)=>nodes[id],renderManualSimulator:()=>{renders++;},saveManualTrades:()=>{persisted++;return true;},manualNote:(s)=>{note=s;},manualQuote,manualExitPlan,manualTopDepth,updateManualEntry:()=>({plan:{valid:true,qty:10,entry:.62,fee:.02,cost:6.4}}),manualMarket:market,manualOrderBook:{yes_bids_top:[[.59,10]]},manualQuoteAt:now,manualSelectedDirection:'UP',manualSelectedTicker:market.ticker,manualTrades:[],manualFocusId:null,manualSettlementBusy:new Map()});
+ const vmctx=vm.createContext({Date,Math,Map,Set,Number,money:n=>String(n),price:n=>String(n),$:(id)=>nodes[id],renderManualSimulator:()=>{renders++;},saveManualTrades:()=>{persisted++;return true;},manualNote:(s)=>{note=s;},manualQuote,manualExitPlan,manualTopDepth,updateManualEntry:()=>({plan:{valid:true,qty:10,entry:.62,fee:.02,cost:6.4}}),manualMarket:market,manualOrderBook:{yes_bids_top:[[.59,10]]},manualQuoteAt:now,manualSelectedDirection:'UP',manualSelectedTicker:market.ticker,manualTrades:[],manualFocusId:null,manualReceiptKey:null,resetManualOrderSelection:()=>{vmctx.manualSelectedDirection=null;vmctx.manualSelectedTicker=null;},manualSettlementBusy:new Map()});
  vm.runInContext(extract('function openManualTrade(','async function settleManualTrade('),vmctx);
  vmctx.openManualTrade();
  assert.equal(vmctx.manualTrades.length,1);const trade=vmctx.manualTrades[0];
  assert.equal(vmctx.manualFocusId,trade.id);assert.equal(nodes.manualOrderForm.open,false);assert.equal(trade.status,'OPEN');assert.match(note,/Simulated BUY UP/);assert.equal(renders,1);assert.equal(persisted,1);
- vmctx.closeManualTrade(trade.id);assert.equal(trade.status,'CLOSED');assert.equal(renders,2);assert.equal(persisted,2);assert.match(note,/Cashed out/);
+ vmctx.closeManualTrade(trade.id);assert.equal(trade.status,'CLOSED');assert.equal(nodes.manualOrderForm.open,true);assert.equal(vmctx.manualSelectedTicker,null);assert.equal(renders,2);assert.equal(persisted,2);assert.match(note,/Cashed out/);
  vmctx.closeManualTrade(trade.id);assert.equal(renders,2);assert.equal(persisted,2);
 });
 
@@ -141,12 +141,12 @@ test('official TradingView engine is pinned locally and fallback is visible by d
 });
 test('verified spot candles and active Kalshi target drive the actual chart adapter, with fail-open SVG fallback',()=>{
  const seen={candleData:null,volumeData:null,priceLine:null};
- const nodes={tradingViewPanel:{hidden:true,parentElement:{clientWidth:700}},internalChartPanel:{hidden:false},lightweightChart:{clientWidth:680,clientHeight:375,querySelector:()=>({})},useTradingView:{setAttribute(){}},useInternalChart:{setAttribute(){}},chartSourceDescription:{}};
+ const nodes={tradingViewPanel:{hidden:true,parentElement:{clientWidth:700}},internalChartPanel:{hidden:false},lightweightChart:{clientWidth:680,clientHeight:375,querySelector:()=>({})},useTradingView:{setAttribute(){}},useInternalChart:{setAttribute(){}},chartSourceDescription:{},lightweightLive:{setAttribute(){}},lightweightFollowStatus:{}};
  const series=[{time:now-120000,open:100,high:105,low:95,close:103,volume:2},{time:now-60000,open:103,high:107,low:100,close:104,volume:3},{time:now-30000,open:104,high:99,low:100,close:103}];
  const candle={setData(rows){seen.candleData=rows;},createPriceLine(p){seen.priceLine=p;return p;},removePriceLine(){}};
  const volume={setData(rows){seen.volumeData=rows;},priceScale(){return {applyOptions(){}};}};
- const engine={ColorType:{Solid:'solid'},CrosshairMode:{Normal:0},CandlestickSeries:'candles',HistogramSeries:'volume',LineStyle:{Dashed:2},createChart(){return {addSeries(t){return t==='candles'?candle:volume;},resize(){},timeScale(){return {setVisibleLogicalRange(){}};}};}};
- const create=(provider)=>vm.createContext({Date,Number,Math,Map,console:{warn(){}},LightweightCharts:provider,$:id=>nodes[id],document:{querySelectorAll:()=>[]},chartSeries:series,lwcChart:null,lwcCandles:null,lwcVolume:null,lwcStrikeLine:null,lwcStrike:null,lwcReady:false,lwcFailed:false,lwcSignature:'',lwcWindow:60,lwcPreference:'auto',chartFeedHealthy:true,chartFeedSource:'Coinbase fixture'});
+ const engine={ColorType:{Solid:'solid'},CrosshairMode:{Normal:0},CandlestickSeries:'candles',HistogramSeries:'volume',LineStyle:{Dashed:2},createChart(){return {addSeries(t){return t==='candles'?candle:volume;},resize(){},timeScale(){return {setVisibleLogicalRange(){},subscribeVisibleLogicalRangeChange(){},getVisibleLogicalRange(){return {from:0,to:2}},scrollToPosition(){},scrollToRealTime(){},fitContent(){}};},priceScale(){return {applyOptions(){}};}};}};
+ const create=(provider)=>vm.createContext({Date,Number,Math,Map,console:{warn(){}},LightweightCharts:provider,$:id=>nodes[id],document:{querySelectorAll:()=>[]},chartSeries:series,lwcChart:null,lwcCandles:null,lwcVolume:null,lwcStrikeLine:null,lwcStrike:null,lwcReady:false,lwcFailed:false,lwcSignature:'',lwcWindow:60,lwcPreference:'auto',chartFeedHealthy:true,chartFeedSource:'Coinbase fixture',lwcFollowLive:true,lwcApplyingRange:false,lwcLiveUntil:0,lwcRows:[],lwcWidth:0,lwcHeight:0});
  const code=extract('function cleanChartSeries(','function chartDollarLabel(');
  const ctx=create(engine);vm.runInContext(code,ctx);
  assert.equal(ctx.updateLightweightChart(series,{floor_strike:102}),true);assert.equal(nodes.tradingViewPanel.hidden,false);assert.equal(nodes.internalChartPanel.hidden,true);
@@ -154,4 +154,40 @@ test('verified spot candles and active Kalshi target drive the actual chart adap
  ctx.lwcPreference='internal';ctx.updateLightweightChart(series,{floor_strike:102});assert.equal(nodes.internalChartPanel.hidden,false);
  const missing=create(undefined);vm.runInContext(code,missing);assert.equal(missing.updateLightweightChart(series,{floor_strike:102}),false);assert.equal(nodes.internalChartPanel.hidden,false);assert.equal(nodes.tradingViewPanel.hidden,true);
  const broken=create({...engine,createChart(){throw new Error('canvas failure');}});vm.runInContext(code,broken);assert.equal(broken.updateLightweightChart(series,{floor_strike:102}),false);assert.equal(nodes.internalChartPanel.hidden,false);assert.equal(nodes.tradingViewPanel.hidden,true);
+});
+
+test('official settlement reopens current order, clears prior selection and permits a new valid simulated buy',async()=>{
+ const m2={...market,ticker:'KXBTC15M-NEXT-02'};
+ const prior={id:'old',ticker:market.ticker,direction:'UP',status:'OPEN',qty:10,entry:.62,entryFee:.02,closeTime:new Date(now-1000).toISOString()};
+ const nodes={manualOrderForm:{open:false}};
+ const ctx=vm.createContext({Date,Math,Number,Map,Set,money:n=>String(n),price:n=>String(n),$:id=>nodes[id],manualTrades:[prior],manualFocusId:prior.id,manualReceiptKey:null,manualMarket:m2,manualSelectedTicker:market.ticker,manualSelectedDirection:'UP',manualQuoteAt:now,manualSettlementBusy:new Map(),manualSettlementChecked:new Map(),manualSettlePlan,lookupOfficialMarketResult:async()=>({ok:true,ticker:market.ticker,status:'settled',result:'yes'}),saveManualTrades:()=>true,manualNote:()=>{},renderManualSimulator:()=>{},resetManualOrderSelection:()=>{ctx.manualSelectedDirection=null;ctx.manualSelectedTicker=null;},updateManualEntry:()=>({plan:manualTicketPlan(manualQuote(m2,now,'DOWN',now),'CONTRACTS',2,99.9,100,10)})});
+ vm.runInContext(extract('function openManualTrade(','function autoSettleManualDue('),ctx);
+ await ctx.settleManualTrade(prior.id);
+ assert.equal(prior.status,'SETTLED');assert.equal(prior.won,true);assert.ok(Math.abs(prior.pnl-3.6)<1e-9);assert.equal(nodes.manualOrderForm.open,true);assert.equal(ctx.manualSelectedTicker,null);
+ // Old ticket cannot buy into a new market; an explicitly selected current side can.
+ ctx.manualSelectedTicker=market.ticker;ctx.manualSelectedDirection='UP';ctx.openManualTrade();assert.equal(ctx.manualTrades.length,1);
+ ctx.manualSelectedTicker=m2.ticker;ctx.manualSelectedDirection='DOWN';ctx.openManualTrade();assert.equal(ctx.manualTrades.length,2);assert.equal(ctx.manualTrades[1].ticker,m2.ticker);assert.equal(ctx.manualTrades[1].direction,'DOWN');assert.equal(ctx.manualTrades[1].status,'OPEN');
+});
+test('current-order readiness rejects invalid contract or missing book, and rollover resets side without deleting history',()=>{
+ const nodes={manualEntryPrice:{value:'62'},manualLimitEnabled:{checked:true},manualOrderForm:{open:false}};
+ const ctx=vm.createContext({Date,Math,Number,Map,Set,manualTopDepth,$:id=>nodes[id],manualActiveTicker:market.ticker,manualFocusId:'old',manualReceiptKey:'old:OPEN',manualSelectedDirection:'UP',manualSelectedTicker:market.ticker,manualLimitEdited:true,manualTrades:[{id:'old'}],manualNote:()=>{}});
+ vm.runInContext(extract('function manualOrderAvailability(','function manualSettlePlan('),ctx);
+ const up=manualQuote(market,now,'UP',now),down=manualQuote(market,now,'DOWN',now);
+ assert.equal(ctx.manualOrderAvailability(null,up,down,{}).ready,false);
+ assert.equal(ctx.manualOrderAvailability(market,up,down,{}).status,'WAITING FOR BOOK');
+ assert.equal(ctx.manualOrderAvailability(market,up,down,{yes_asks_top:[[.62,10]]}).ready,true);
+ ctx.syncManualRollover({...market,ticker:'KXBTC15M-NEXT-02'});
+ assert.equal(nodes.manualOrderForm.open,true);assert.equal(ctx.manualSelectedTicker,null);assert.equal(ctx.manualSelectedDirection,null);assert.equal(nodes.manualLimitEnabled.checked,false);assert.equal(ctx.manualTrades.length,1);
+ assert.equal(ctx.manualReceiptLabel({status:'SETTLED',won:true,result:'YES'}),'SETTLED · WON');
+ assert.equal(ctx.manualReceiptLabel({status:'SETTLED',won:false,result:'NO'}),'SETTLED · LOST');
+ assert.ok(html.includes('id="manualNewTrade"'));
+});
+test('live spot readout only accepts a fresh independent spot snapshot, not completed-candle ticker fallback',()=>{
+ const ctx=vm.createContext({Date,Number,Math});
+ vm.runInContext(extract('function verifiedChartSpot(','function renderChartSpot('),ctx);
+ const data={timestamp:new Date(now).toISOString(),coinbase:{ok:true,price:90100},kraken:{ok:true,price:90000,source:'Kraken latest completed 1-minute candle (ticker fallback)'}};
+ assert.equal(ctx.verifiedChartSpot(data,now).price,90100);
+ assert.equal(ctx.verifiedChartSpot({...data,coinbase:{ok:false}},now),null);
+ assert.equal(ctx.verifiedChartSpot(data,now+11000),null);
+ assert.ok(html.includes('id="chartSpotTick"'));assert.ok(script.includes('scrollToRealTime()'));
 });
