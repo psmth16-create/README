@@ -108,3 +108,56 @@ test("authenticated monitor health contains coarse paper tape only and owner con
  const admin=await (await fetch("/admin",{headers})).text();assert.match(admin,/Independent paper decisions/);assert.match(admin,/Pre-D1 learning\/risk gate; no actual trades/);assert.match(admin,/refreshTape/);
  assert.doesNotMatch(await (await fetch("/admin")).text(),/Independent paper decisions/);
 });
+
+test("forward exact horizons score captured, abstention, late and missing separately with terminal-only results and durable daily retention",async()=>{
+ const {env,map}=envFor(),realNow=Date.now;
+ let now=Math.floor(realNow()/(15*MIN))*15*MIN,open=now+15*MIN;Date.now=()=>now;
+ const call=(s,lookup=async()=>({}),scheduled=now)=>collectPaperTape(env,s,lookup,now,scheduled);
+ try{
+  // An already-active contract at feature enable never enters the new cohort.
+  await call(makeSnapshot(now,now));
+  let report=await readPaperTape(env);assert.equal(report.exact_horizon_summary.start_at,new Date(open).toISOString());assert.equal(report.exact_horizon_summary.finalized_binary_contracts,0);
+  now=open+2*MIN+1000;
+  const s=makeSnapshot(now,open,"DOWN","UP");await call(s,async()=>({}),open+2*MIN);
+  await call(makeSnapshot(now,open,"UP","DOWN"),async()=>({}),open+2*MIN); // duplicate cannot win hindsight
+  // +3 is missing. +4 scheduled decision completes in minute 5: late.
+  now=open+5*MIN+1000;const late=makeSnapshot(now,open,"UP","UP");late.timestamp=new Date(open+4*MIN+59000).toISOString();await call(late,async()=>({}),open+4*MIN);
+  now=open+15*MIN;await call(null,async()=>({market:{ticker,status:"determined",result:"yes"}}));
+  report=await readPaperTape(env);assert.equal(report.exact_horizon_summary.finalized_binary_contracts,0);
+  now+=5*MIN;await call(null,async()=>({market:{ticker,status:"finalized",result:"no"}}));
+  report=await readPaperTape(env);let x=report.exact_horizon_summary;
+  assert.equal(x.finalized_binary_contracts,1);assert.equal(x.horizons[0].forecast.by_direction.UP.incorrect,1);assert.equal(x.horizons[0].hypothetical_entry.by_direction.DOWN.correct,1);
+  assert.equal(x.horizons[0].hypothetical_entry.net_after_estimated_cost,.4);assert.equal(x.horizons[0].forecast.coverage,1);
+  assert.equal(x.horizons[1].missing,1);assert.equal(x.horizons[1].forecast.coverage,0);assert.equal(x.horizons[2].late,1);assert.equal(x.horizons[2].hypothetical_entry.calls,0);
+  // A second contract with an abstention at the exact third minute.
+  open+=30*MIN;now=open+3*MIN+1000;const w=makeSnapshot(now,open,"WAIT","WAIT");w.kalshi.market.ticker="KXBTC15M-26DEC251400-00";
+  await call(w,async()=>({}),open+3*MIN);
+  now=open+15*MIN;await call(null,async(t)=>({market:{ticker:t,status:"finalized",result:"yes"}}));
+  x=(await readPaperTape(env)).exact_horizon_summary;assert.equal(x.finalized_binary_contracts,2);assert.equal(x.horizons[1].abstain,1);assert.equal(x.horizons[1].missing,1);assert.equal(x.horizons[1].forecast.coverage,0);
+  // Repeated resolve attempts cannot increment daily bucket and raw prune doesn't erase it.
+  now+=MIN;await call(null,async(t)=>({market:{ticker:t,status:"finalized",result:"yes"}}));
+  now+=4*86400000;await call(null);report=await readPaperTape(env);assert.equal(report.summary.contracts,0);assert.equal(report.exact_horizon_summary.finalized_binary_contracts,2);assert.equal([...map.keys()].filter(k=>k.startsWith("h:")).length,1);
+  now+=30*86400000;await call(null);report=await readPaperTape(env);assert.equal(report.exact_horizon_summary.finalized_binary_contracts,0);assert.equal([...map.keys()].filter(k=>k.startsWith("h:")).length,0);
+ }finally{Date.now=realNow;}
+});
+
+test("exact horizons retain one finalized score per ticker even if close metadata differs; void stays unscored",async()=>{
+ const {env,map}=envFor(),realNow=Date.now;
+ let now=Math.floor(realNow()/(15*MIN))*15*MIN,open=now+15*MIN;Date.now=()=>now;
+ const call=(s,lookup=async()=>({}),scheduled=now)=>collectPaperTape(env,s,lookup,now,scheduled);
+ try{
+  await call(null);
+  now=open+2*MIN;await call(makeSnapshot(now,open,"UP","UP"));
+  now=open+15*MIN;await call(null,async(t)=>({market:{ticker:t,status:"finalized",result:"no"}}));
+  let x=(await readPaperTape(env)).exact_horizon_summary;assert.equal(x.finalized_binary_contracts,1);assert.equal(x.horizons[0].hypothetical_entry.net_after_estimated_cost,-.44);
+  // Same identifier, revised window metadata, must never count a second official result.
+  open+=15*MIN;now=open+2*MIN;await call(makeSnapshot(now,open,"DOWN","DOWN"));
+  now=open+15*MIN;await call(null,async(t)=>({market:{ticker:t,status:"finalized",result:"no"}}));
+  x=(await readPaperTape(env)).exact_horizon_summary;assert.equal(x.finalized_binary_contracts,1);assert.equal(x.horizons[0].hypothetical_entry.net_after_estimated_cost,-.44);
+  open+=15*MIN;now=open+2*MIN;const v=makeSnapshot(now,open,"UP","UP");v.kalshi.market.ticker="KXBTC15M-26DEC251455-55";await call(v);
+  now=open+15*MIN;await call(null,async(t)=>({market:{ticker:t,status:"finalized",result:"void"}}));
+  x=(await readPaperTape(env)).exact_horizon_summary;assert.equal(x.finalized_binary_contracts,1);assert.equal(x.void_contracts,1);assert.equal(x.horizons[0].hypothetical_entry.calls,1);
+  assert.equal([...map.keys()].filter(k=>k.startsWith("hs:")).length,2);
+  now+=31*86400000;await call(null);assert.equal([...map.keys()].filter(k=>k.startsWith("hs:")||k.startsWith("hx:")).length,0);
+ }finally{Date.now=realNow;}
+});
