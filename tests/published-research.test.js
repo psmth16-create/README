@@ -1,0 +1,50 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createHmac} from "node:crypto";
+import {readFileSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import {validResearchCandidate,verifyResearchSignature,boundedResearchBody,createPublishedResearchStore,candidateMatchesMarket} from "../src/published-research.js";
+const close=Date.UTC(2026,11,25,19,15)/1000,decision=close-720;
+const market={ticker:"KXBTC15M-TEST",open_time:new Date((close-900)*1000).toISOString(),close_time:new Date(close*1000).toISOString(),status:"active"};
+const candidate={model:"UP_AND_DOWN_SHADOW_12M",ticker:market.ticker,decision_ts:decision,close_ts:close,sent_at:decision+30,down_probability:.75,down_eligible:true,up_eligible:false};
+test("publisher accepts only bounded current exact decision derived metadata",()=>{
+ const now=decision+40;assert.equal(validResearchCandidate(candidate,now),true);assert.equal(candidateMatchesMarket(candidate,market,now),true);
+ for(const changed of [{ticker:"OTHER"},{sent_at:decision-1},{sent_at:decision+200},{decision_ts:decision+1},{close_ts:close+1},{down_probability:1.1},{down_probability:.5},{down_eligible:"true"},{raw_candles:[]}])assert.equal(validResearchCandidate({...candidate,...changed},now),false);
+ assert.equal(validResearchCandidate(candidate,close),false);assert.equal(candidateMatchesMarket(candidate,{...market,status:"settled"},now),false);
+ assert.equal(candidateMatchesMarket(candidate,{...market,ticker:"KXBTC15M-NEXT"},now),false);
+});
+test("body signature is distinct from read-only monitor HMAC and rejects tampering",async()=>{
+ const raw=JSON.stringify(candidate),root="example local fixture only";
+ const writer=createHmac("sha256",root).update("btc-dashboard-research-writer-v1").digest("hex");
+ const monitor=createHmac("sha256",root).update("btc-dashboard-health-monitor-v1").digest("hex");
+ const sig="sha256="+createHmac("sha256",writer).update(raw).digest("hex");
+ assert.equal(await verifyResearchSignature(raw,sig,writer),true);
+ assert.equal(await verifyResearchSignature(raw+" ",sig,writer),false);
+ assert.equal(await verifyResearchSignature(raw,sig,monitor),false);
+ assert.equal(await verifyResearchSignature(raw,"",writer),false);
+ assert.equal(await boundedResearchBody(new Request("https://example.test",{method:"POST",body:raw})),raw);
+ assert.equal(await boundedResearchBody(new Request("https://example.test",{method:"POST",body:"x".repeat(3000)})),null);
+});
+test("single D1 slot is idempotent, current-only and not a trade entry",async()=>{
+ let time=(decision+40)*1000;const db=new DatabaseSync(":memory:");db.exec(readFileSync(new URL("../migrations/0008_published_research.sql",import.meta.url),"utf8"));
+ const DB={prepare(sql){const s=db.prepare(sql);return {bind(...args){return {first:async()=>s.get(...args),run:async()=>s.run(...args)}}}}};
+ const env={DB},store=createPublishedResearchStore({now:()=>time});
+ assert.equal((await store.read(env,market)).status,"COLLECTING");
+ assert.equal(await store.write(env,candidate,market),true);
+ let r=await store.read(env,market);assert.equal(r.mode,"SHADOW_ONLY");assert.equal(r.direction,"DOWN");assert.equal(r.eligible,true);
+ assert.equal(await store.write(env,{...candidate,down_probability:.9},market),true);
+ r=await store.read(env,market);assert.equal(r.probability_estimate,.75);
+ assert.equal(db.prepare("SELECT count(*) n FROM published_research").get().n,1);
+ assert.equal((await store.read(env,{...market,ticker:"KXBTC15M-OTHER"})).status,"COLLECTING");
+ time=close*1000;assert.equal((await store.read(env,market)).status,"EXPIRED");assert.equal(await store.write(env,candidate,market),false);
+ db.close();
+});
+test("quota errors fail closed rather than inventing a candidate or replacing primary strategy",async()=>{
+ const store=createPublishedResearchStore({now:()=>(decision+45)*1000}),env={DB:{prepare(){throw Error("D1 quota exceeded")}}};
+ const r=await store.read(env,market);assert.equal(r.status,"COLLECTING");assert.equal(r.eligible,false);assert.equal(r.direction,"WAIT");
+ await assert.rejects(()=>store.write(env,candidate,market));
+ const source=readFileSync(new URL("../src/index.js",import.meta.url),"utf8");
+ assert.match(source,/if\(url.pathname==="\/api\/research\/publish"\)/);
+ assert.match(source,/verifyResearchSignature\(raw,request.headers.get\("X-Research-Signature"\),env.RESEARCH_WRITER_SECRET\)/);
+ assert.match(source,/const liveEntryDirection=paperDirectionFromStrategy\(out.signal\)/);
+});
