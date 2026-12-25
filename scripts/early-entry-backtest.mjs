@@ -28,7 +28,7 @@ function stats(rows, key) {
 function evaluateAt(index, minute) {
   const start = candles[index].time;
   const now = start + minute * 60_000;
-  const prefix = candles.slice(Math.max(0, index + minute - 500), index + minute).filter(c => c.time + 60_000 <= now);
+  const prefix = candles.slice(Math.max(0, index + minute - 360), index + minute).filter(c => c.time + 60_000 <= now);
   const market = { ticker: "HISTORICAL-15M", open_time: new Date(start).toISOString(), close_time: new Date(start + WINDOW).toISOString() };
   return analyzeMarket({ candles: prefix, now, market });
 }
@@ -45,7 +45,6 @@ for (let i = 0; i + 15 < candles.length; ) {
   const outcome = classify(pct, deadband);
   const at13 = evaluateAt(i, 13);
   const at12 = evaluateAt(i, 12);
-  const at11 = evaluateAt(i, 11);
   const momentum = (candles[i + 12].close / candles[i + 7].close - 1) * 100;
   const momentumDirection = Math.abs(momentum) < 0.005 ? "WAIT" : momentum > 0 ? "UP" : "DOWN";
   const hybrid = at13.forecast?.bias === "UP" || at13.forecast?.bias === "DOWN"
@@ -60,13 +59,12 @@ for (let i = 0; i + 15 < candles.length; ) {
     hybrid12: at12.forecast?.bias === "UP" || at12.forecast?.bias === "DOWN" ? at12.forecast.bias :
       at12.forecast?.short_term_bias === "UP" || at12.forecast?.short_term_bias === "DOWN" ? at12.forecast.short_term_bias :
       ((candles[i + 11].close / candles[i + 6].close - 1) * 100 >= 0 ? "UP" : "DOWN"),
-    at11: at11.direction
   });
   i += 15;
 }
 const split = Math.floor(results.length * 0.7);
 const train = results.slice(0, split), holdout = results.slice(split);
-const candidates = ["at13","forecast13","short13","hybrid13","momentum13","at12","forecast12","short12","hybrid12","at11"];
+const candidates = ["at13","forecast13","short13","hybrid13","momentum13","at12","forecast12","short12","hybrid12"];
 const report = {
   source: fixture.source, retrieved_at: fixture.retrieved_at, range_start: fixture.range_start,
   range_end: fixture.range_end, candle_count: candles.length, total_windows: results.length,
