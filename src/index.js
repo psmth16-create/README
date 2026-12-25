@@ -397,8 +397,8 @@ async function performance(env){
  const schemaReady=await hasTrackingSchema(env);
  const usageSnapshot=schemaReady?await env.DB.prepare("SELECT market_observations FROM database_usage_snapshots ORDER BY snapshot_at DESC LIMIT 1").first():null;
  const observationCount=Number(usageSnapshot?.market_observations||0);
- const eligibleScans=(await env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT diagnostic_json FROM market_observations WHERE observed_at>=? ORDER BY observed_at DESC LIMIT 1000) WHERE diagnostic_json LIKE '%\"paper_executable\":true%'").bind(TRACKING_START).first())?.n||0;
- const observationSampleSize=Math.min(observationCount,1000);
+ const eligibleScans=(await env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT diagnostic_json FROM market_observations WHERE observed_at>=? ORDER BY observed_at DESC LIMIT 500) WHERE diagnostic_json LIKE '%\"paper_executable\":true%'").bind(TRACKING_START).first())?.n||0;
+ const observationSampleSize=Math.min(observationCount,500);
  const {results:forecasts=[]}=await env.DB.prepare("SELECT ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,status,result,won,settled_at FROM session_forecasts WHERE locked_at>=? ORDER BY locked_at DESC LIMIT 300").bind(TRACKING_START).all();
  const done=results.filter(x=>x.status==="RESOLVED"),wins=done.filter(x=>Number(x.won)===1).length,losses=done.filter(x=>Number(x.won)===0).length;
  const forecastDone=forecasts.filter(x=>x.status==="RESOLVED"),forecastWins=forecastDone.filter(x=>Number(x.won)===1).length;
@@ -409,8 +409,8 @@ async function performance(env){
  const netPnl=netValues.reduce((a,x)=>a+x,0);
  let lifecycleCounts=[],lifecycleRows=[];
  if(schemaReady){
-  lifecycleCounts=(await env.DB.prepare("SELECT status,COUNT(*) AS n FROM (SELECT status FROM signal_lifecycle ORDER BY started_at DESC LIMIT 2000) GROUP BY status").all()).results||[];
-  lifecycleRows=(await env.DB.prepare("SELECT signal_id,ticker,direction,setup,started_at,last_seen_at,status,invalidated_at,invalidation_reason,settled_result,won,settled_at FROM signal_lifecycle ORDER BY started_at DESC LIMIT 100").all()).results||[];
+  lifecycleCounts=(await env.DB.prepare("SELECT status,COUNT(*) AS n FROM (SELECT status FROM signal_lifecycle ORDER BY started_at DESC LIMIT 500) GROUP BY status").all()).results||[];
+  lifecycleRows=(await env.DB.prepare("SELECT signal_id,ticker,direction,setup,started_at,last_seen_at,status,invalidated_at,invalidation_reason,settled_result,won,settled_at FROM signal_lifecycle ORDER BY started_at DESC LIMIT 50").all()).results||[];
  }
  const lifecycleSummary={total:lifecycleCounts.reduce((sum,x)=>sum+Number(x.n||0),0),active:0,invalidated:0,expired:0,settled:0};
  for(const row of lifecycleCounts){const key=String(row.status||"").toLowerCase();if(key in lifecycleSummary)lifecycleSummary[key]=Number(row.n||0);}
@@ -472,7 +472,7 @@ export default {async fetch(request,env,ctx){
     }catch(e){return json({ok:false,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/health"){
-    if(healthCache&&Date.now()-healthCacheAt<30000)return json({...healthCache,cached:true});
+    if(healthCache&&Date.now()-healthCacheAt<60000)return json({...healthCache,cached:true});
     let database=false,database_error=null,tracking=null,database_usage=null,latestRun=null,tracking_schema_ready=false;
     try{
       if(!env.DB)throw new Error("D1 database binding DB is unavailable.");
@@ -496,7 +496,7 @@ export default {async fetch(request,env,ctx){
   }
   if(url.pathname==="/api/performance"){
     try{
-      if(performanceCache&&Date.now()-performanceCacheAt<60000)return json({...performanceCache,cache_age_ms:Date.now()-performanceCacheAt});
+      if(performanceCache&&Date.now()-performanceCacheAt<180000)return json({...performanceCache,cache_age_ms:Date.now()-performanceCacheAt});
       if(performanceInFlight)return json(await performanceInFlight);
       performanceInFlight=performance(env);
       try{const data=await performanceInFlight;if(data?.ok){performanceCache=data;performanceCacheAt=Date.now();}return json(data);}
