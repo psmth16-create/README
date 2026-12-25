@@ -80,7 +80,8 @@ async function snapshot(includeHistory=false){
   out.candles.series=candles.slice(includeHistory?-1000:-180);
   out.signal=analyzeMarket({candles,market:out.kalshi.market,orderbook:out.kalshi.orderbook,spotFeeds:{coinbase:out.coinbase,kraken:out.kraken},now:Date.now()});
   const forecastDirection=["UP","DOWN"].includes(out.signal.direction)?out.signal.direction:(["UP","DOWN"].includes(out.signal.forecast?.bias)?out.signal.forecast.bias:null);
-  out.signal.paper_entry=evaluatePaperEntry({direction:forecastDirection,market:out.kalshi.market,secondsRemaining:out.signal.seconds_remaining});
+  const riskBlock=(out.signal.reasons||[]).find(reason=>/spot feeds disagree|order-book pressure strongly conflicts|No verified active Kalshi contract window/i.test(reason))||null;
+  out.signal.paper_entry=evaluatePaperEntry({direction:forecastDirection,market:out.kalshi.market,secondsRemaining:out.signal.seconds_remaining,blockedReason:riskBlock});
   out.signal.paper_executable=out.signal.paper_entry.eligible;
   return out;
 }
