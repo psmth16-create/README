@@ -180,3 +180,28 @@ test("version metadata is injected only into authenticated dashboard HTML; relea
  delete s.env.CF_VERSION_METADATA;assert.doesNotMatch(await (await s.fetch("/",{headers})).text(),/btc-release-version/);
  assert.match(fs.readFileSync(new URL("../wrangler.toml",import.meta.url),"utf8"),/\[version_metadata\]\s+binding = "CF_VERSION_METADATA"/);
 });
+
+test("optional BRTI is never requested nor exposed to approved visitors, monitor, or ordinary owner snapshots",async()=>{
+ const s=setup(),owner=await s.login(),p="separate visitor password";
+ await s.ownerAction(owner,{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:p});
+ await s.ownerAction(owner,{action:"enable"});
+ const visitor=s.cookies(await s.form("/auth/login",{password:p,label:"Visitor"}));
+ await s.ownerAction(owner,{action:"approve",id:(await s.getOwner(owner)).records[0].id});
+ const {generateKeyPairSync}=await import("node:crypto");
+ s.env.KALSHI_CF_BRTI_ENABLED="true";s.env.KALSHI_CF_READ_KEY_ID="fixture-owner-only";
+ s.env.KALSHI_CF_READ_PRIVATE_KEY=generateKeyPairSync("ed25519").privateKey.export({format:"pem",type:"pkcs8"}).toString();
+ let cfCalls=0;const original=globalThis.fetch;
+ globalThis.fetch=async(url,opts)=>{
+  if(String(url).includes("/cfbenchmarks/latest_values")){cfCalls++;return Response.json({data:{payload:{latest_values:{BRTI:{time:Date.now(),value:"90123.45"}}}}});}
+  return new Response("fixture offline",{status:404});
+ };
+ try{
+  const visible="/api/snapshot?chart_index=1";
+  for(const [path,headers] of [[visible,{Cookie:visitor}],[visible,{Authorization:"Bearer "+s.env.MONITOR_TOKEN}],["/api/snapshot",{Cookie:owner}],["/api/signal?chart_index=1",{Cookie:owner}]]){
+   const r=await s.fetch(path,{headers});assert.equal(r.status,200);assert.equal((await r.json()).official_index,undefined);assert.equal(cfCalls,0);
+  }
+  const allowed=await s.fetch(visible,{headers:{Cookie:owner}});assert.equal(allowed.status,200);assert.match(allowed.headers.get("Cache-Control"),/private, no-store/);
+  assert.equal(allowed.headers.get("Access-Control-Allow-Origin"),null);assert.equal((await allowed.json()).official_index.price,90123.45);assert.equal(cfCalls,1);
+  const later=await s.fetch(visible,{headers:{Cookie:visitor}});assert.equal((await later.json()).official_index,undefined);assert.equal(cfCalls,1);
+ }finally{globalThis.fetch=original;}
+});
