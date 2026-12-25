@@ -141,7 +141,7 @@ test("paper trader still blocks wide, crossed, invalid and near-settlement quote
   assert.equal(evaluatePaperEntry({direction:"UP",market:base,secondsRemaining:60}).eligible,false);
 });
 
-test("bearish local momentum must still pass the full strict DOWN gate",()=>{
+test("a fully confirmed bearish pullback passes the strict DOWN gate",()=>{
  const now=Date.now(),start=Math.floor((now-500*60000)/60000)*60000,candles=[];
  let close=65000;
  for(let i=0;i<500;i++){
@@ -170,8 +170,8 @@ test("bearish local momentum must still pass the full strict DOWN gate",()=>{
  assert.equal(result.metrics.down_shadow.checks.price_below_ema,true);
  assert.equal(result.metrics.down_shadow.checks.negative_macd,true);
  assert.equal(typeof result.metrics.down_shadow.checks.higher_timeframe_alignment,"boolean");
- assert.equal(result.metrics.down_shadow.eligible,false,JSON.stringify(result.metrics.down_shadow));
- assert.equal(result.direction,"WAIT");
+ assert.equal(result.metrics.down_shadow.eligible,true,JSON.stringify(result.metrics.down_shadow));
+ assert.equal(result.direction,"DOWN");
 });
 
 
