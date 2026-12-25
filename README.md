@@ -51,3 +51,5 @@ The health panel reports Kalshi market and order-book status, Coinbase/Binance/K
 Signal lifecycle rows record when an UP or DOWN setup first becomes active, when it is last observed, and whether it is invalidated, expires with its contract window, or is later settlement-verified. The performance endpoint refreshes every 30 seconds and reports active, invalidated, expired, and settled signal counts alongside the existing paper-trade statistics.
 
 All trading remains paper-only. The collector does not submit Kalshi orders, and the technical signal is not treated as the official settlement reference.
+
+The collector continues saving BTC candles when Kalshi market discovery is unavailable. To control D1 growth, candle history is capped at 10,000 rows, minute-level market observations at 50,000 rows, tracking-run history at 10,000 rows, and terminal signal-lifecycle history at 20,000 rows. Settlement-verified trade and session-forecast history is retained for performance analysis.
