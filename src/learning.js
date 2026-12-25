@@ -1,76 +1,99 @@
-const finite = value => Number.isFinite(Number(value)) ? Number(value) : null;
+const finite = value => value === null || value === undefined || value === "" ? null : Number.isFinite(Number(value)) ? Number(value) : null;
+const parseDiagnostic = row => { try { return JSON.parse(row.diagnostic_json || "{}"); } catch { return {}; } };
 
 function readFeatures(row) {
-  let diagnostic = {};
-  try { diagnostic = JSON.parse(row.diagnostic_json || "{}"); } catch {}
-  const metrics = diagnostic.metrics || {};
-  const rsi = finite(metrics.rsi_1m);
-  const volume = finite(metrics.volume_ratio);
+  const diagnostic = parseDiagnostic(row), metrics = diagnostic.metrics || {};
+  const rsi = finite(metrics.rsi_1m), volume = finite(metrics.volume_ratio);
   const spread = finite(diagnostic.paper_entry?.spread ?? diagnostic.paper_entry?.spread_at_entry);
   const score = finite(diagnostic.forecast?.score ?? diagnostic.window_score);
+  const downFrames = finite(metrics.down_timeframes), upFrames = finite(metrics.up_timeframes);
+  const macd = finite(metrics.macd_1m?.histogram ?? metrics.macd_1m);
   return {
-    direction: row.direction,
+    ticker: row.ticker || null, direction: row.direction,
+    settled_at: row.settled_at || row.created_at || row.time || null,
     rsi_band: rsi === null ? "UNKNOWN" : rsi < 40 ? "RSI_LOW" : rsi > 60 ? "RSI_HIGH" : "RSI_MID",
     volume_band: volume === null ? "UNKNOWN" : volume < 1 ? "LOW_VOLUME" : volume < 1.5 ? "NORMAL_VOLUME" : "HIGH_VOLUME",
     spread_band: spread === null ? "UNKNOWN" : spread <= .03 ? "TIGHT_SPREAD" : spread <= .06 ? "MEDIUM_SPREAD" : "WIDE_SPREAD",
     score_band: score === null ? "UNKNOWN" : score < 2 ? "LOW_SCORE" : score < 3 ? "MID_SCORE" : "HIGH_SCORE",
-    rsi, volume, spread, score,
-    net: finite(row.net_pnl_per_contract) ?? 0,
-    won: Number(row.won) === 1
+    trend_band: downFrames !== null && upFrames !== null ? (row.direction === "DOWN" ? (downFrames >= 3 ? "BEARISH_ALIGNED" : "BEARISH_MIXED") : (upFrames >= 3 ? "BULLISH_ALIGNED" : "BULLISH_MIXED")) : "UNKNOWN",
+    macd_band: macd === null ? "UNKNOWN" : macd < 0 ? "NEGATIVE_MACD" : macd > 0 ? "POSITIVE_MACD" : "FLAT_MACD",
+    rsi, volume, spread, score, net: finite(row.net_pnl_per_contract) ?? 0,
+    won: Number(row.won) === 1, miss_reason: String(row.miss_reason || "")
   };
 }
 
 function summarize(rows) {
-  const wins = rows.filter(x => x.won).length;
-  const pnl = rows.map(x => x.net);
+  const wins = rows.filter(x => x.won).length, pnl = rows.map(x => x.net);
   const profit = pnl.filter(x => x > 0).reduce((a, x) => a + x, 0);
   const loss = Math.abs(pnl.filter(x => x < 0).reduce((a, x) => a + x, 0));
+  let equity = 0, peak = 0, maxDrawdown = 0;
+  for (const value of pnl) { equity += value; peak = Math.max(peak, equity); maxDrawdown = Math.max(maxDrawdown, peak - equity); }
   return {
     trades: rows.length, wins, losses: rows.length - wins,
     win_rate: rows.length ? wins / rows.length : null,
     net_per_contract: pnl.reduce((a, x) => a + x, 0),
     average_net_per_contract: rows.length ? pnl.reduce((a, x) => a + x, 0) / rows.length : null,
-    profit_factor: loss > 0 ? profit / loss : profit > 0 ? null : 0
+    profit_factor: loss > 0 ? profit / loss : profit > 0 ? null : 0,
+    max_drawdown_per_contract: maxDrawdown
   };
 }
 
-function wilsonLower(wins, total, z = 1.645) {
-  if (!total) return 0;
-  const p = wins / total, z2 = z * z;
-  return (p + z2 / (2 * total) - z * Math.sqrt((p * (1 - p) + z2 / (4 * total)) / total)) / (1 + z2 / total);
+function countReasons(rows) {
+  const counts = new Map();
+  for (const row of rows) for (const reason of row.miss_reason.split(";").map(x => x.trim()).filter(Boolean)) {
+    counts.set(reason, (counts.get(reason) || 0) + 1);
+  }
+  return [...counts.entries()].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason));
 }
 
 export function buildLearningReport(trades = []) {
-  const rows = trades.filter(x => ["RESOLVED", "VOID"].includes(x.status) && x.status === "RESOLVED" && x.won !== null && finite(x.net_pnl_per_contract) !== null).map(readFeatures);
+  // Only settlement-verified, priced trades qualify. Sort by settlement time before
+  // splitting so recent outcomes can never leak into the historical training segment.
+  const rows = trades.filter(x => x.status === "RESOLVED" && x.won !== null && finite(x.net_pnl_per_contract) !== null)
+    .map(readFeatures).sort((a, b) => Date.parse(a.settled_at || 0) - Date.parse(b.settled_at || 0));
+  const splitAt = Math.floor(rows.length * .7), training = rows.slice(0, splitAt), holdout = rows.slice(splitAt);
   const directions = {};
-  for (const direction of ["UP", "DOWN"]) directions[direction] = summarize(rows.filter(x => x.direction === direction));
-  const dimensions = ["rsi_band", "volume_band", "spread_band", "score_band"];
+  for (const direction of ["UP", "DOWN"]) {
+    const all = rows.filter(x => x.direction === direction);
+    const train = training.filter(x => x.direction === direction), test = holdout.filter(x => x.direction === direction);
+    directions[direction] = { ...summarize(all), chronological_training: summarize(train), untouched_holdout: summarize(test) };
+  }
+
+  // Direction-specific cohorts prevent strong UP results from hiding weak DOWN behavior.
+  const dimensions = ["rsi_band", "volume_band", "spread_band", "score_band", "trend_band", "macd_band"];
   const cohorts = [];
-  for (const dimension of dimensions) {
-    const values = [...new Set(rows.map(x => x[dimension]))].filter(x => x !== "UNKNOWN");
+  for (const direction of ["UP", "DOWN"]) for (const dimension of dimensions) {
+    const values = [...new Set(rows.filter(x => x.direction === direction).map(x => x[dimension]))].filter(x => x !== "UNKNOWN");
     for (const value of values) {
-      const group = rows.filter(x => x[dimension] === value);
-      if (group.length >= 25) cohorts.push({ dimension, value, ...summarize(group) });
+      const group = rows.filter(x => x.direction === direction && x[dimension] === value);
+      if (group.length >= 25) cohorts.push({ direction, dimension, value, ...summarize(group) });
     }
   }
   const recommendations = cohorts
     .filter(x => x.trades >= 25 && (x.average_net_per_contract ?? 0) < 0 && (x.profit_factor ?? 0) < 1)
     .sort((a, b) => (a.average_net_per_contract ?? 0) - (b.average_net_per_contract ?? 0))
-    .slice(0, 5)
-    .map(x => ({ ...x, action: "WATCH_AND_VALIDATE", note: "Losing historical cohort; do not change the strategy on this sample alone." }));
+    .slice(0, 8)
+    .map(x => ({ ...x, action: "SHADOW_TEST_CANDIDATE", note: "Losing direction-specific cohort. Test a proposed filter on a new chronological holdout; do not change live paper-entry rules from this report." }));
+
+  const recent = rows.slice(-10).reverse().map(x => ({
+    ticker: x.ticker, direction: x.direction, settled_at: x.settled_at,
+    won: x.won, net_per_contract: x.net, miss_reason: x.miss_reason || null
+  }));
   return {
-    model: "SETTLEMENT_FEEDBACK_V1",
+    model: "SETTLEMENT_FEEDBACK_V2",
     settled_sample: rows.length,
-    directions,
-    cohorts,
-    recommendations,
+    chronological_split: { method: "First 70% of settlement-ordered trades for historical analysis; final 30% untouched holdout.", training_sample: training.length, holdout_sample: holdout.length },
+    overall: { ...summarize(rows), chronological_training: summarize(training), untouched_holdout: summarize(holdout) },
+    directions, cohorts, recommendations,
+    recurring_loss_reasons: countReasons(rows.filter(x => !x.won)),
+    recent_feedback: recent,
+    learning_status: rows.length < 100 || holdout.length < 40 ? "COLLECTING_EVIDENCE" : "ELIGIBLE_FOR_CANDIDATE_REVIEW",
     adaptive_policy: {
       minimum_cohort_trades: 25,
-      rule: "ADVISORY_ONLY: no automatic strategy, direction, setup, threshold, or position-size changes are permitted from learning reports.",
-      promotion_requirements: "A candidate change must be evaluated chronologically against the unchanged baseline, with at least 100 settled paper trades overall and at least 40 untouched out-of-sample trades. It must improve net P/L per contract after fees, have positive out-of-sample expectancy and profit factor above 1, and not worsen maximum drawdown. Otherwise reject it. Human approval is required before promotion.",
-      small_sample_policy: "Continue collecting paper-only data; do not tune on small samples.",
-      automatic_strategy_changes: false,
-      live_orders: false
+      rule: "OBSERVE_DIAGNOSE_SHADOW_TEST: every resolved priced trade updates direction-specific outcome, feature cohorts, loss reasons, and chronological holdout metrics. Reports do not directly change entries.",
+      promotion_requirements: "At least 100 settled paper trades overall and 40 untouched chronological holdout trades. A candidate must improve holdout net P/L per contract after fees, have positive holdout expectancy and profit factor above 1, and not worsen drawdown versus the unchanged baseline. Human approval is required before promotion.",
+      small_sample_policy: "Keep collecting paper-only data. Do not tune thresholds from small samples or repeatedly reuse the holdout.",
+      automatic_strategy_changes: false, live_orders: false
     }
   };
 }
@@ -84,15 +107,10 @@ export function learningEntryGate(trades = [], { direction, metrics = {} } = {})
     .map(readFeatures).filter(x => x.rsi_band === rsiBand);
   const stats = summarize(rows);
   return {
-    blocked: false,
-    mode: "ADVISORY_ONLY",
-    reason: null,
-    cohort: direction + "_" + rsiBand,
-    sample: rows.length,
-    minimum_for_review: 25,
-    win_rate: stats.win_rate,
-    average_net_per_contract: stats.average_net_per_contract,
+    blocked: false, mode: "ADVISORY_ONLY", reason: null,
+    cohort: direction + "_" + rsiBand, sample: rows.length, minimum_for_review: 25,
+    win_rate: stats.win_rate, average_net_per_contract: stats.average_net_per_contract,
     profit_factor: stats.profit_factor,
-    note: "Learning is observational only. It cannot block or change this strategy's entry."
+    note: "Settlement feedback is attached to the next paper decision for review; this advisory does not alter the entry."
   };
 }
