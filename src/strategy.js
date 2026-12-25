@@ -25,7 +25,7 @@ function predictiveRead(input,now=Date.now(),closeTime=null,strike=null,openTime
  const remaining=Number.isFinite(closeTime)?Math.max(0,Math.floor((closeTime-now)/1000)):null;
  let score=0;
  // Whole-chart trend is weighted more heavily than the newest 1m movement.
- score+=(one.ema9>one.ema21?.35:one.ema9<one.ema21?-.35:0);
+ score+=(one.ema9>one.ema21 ? .35 : one.ema9<one.ema21 ? -.35 : 0);
  score+=(three.ema9>three.ema21?.65:three.ema9<three.ema21?-.65:0);
  score+=(five.ema9>five.ema21?1.0:five.ema9<five.ema21?-1.0:0);
  score+=(fifteen.ema9>fifteen.ema21?1.25:fifteen.ema9<fifteen.ema21?-1.25:0);
