@@ -28,7 +28,7 @@ test("dashboard script parses and premium forecast-first layout with reduced pol
  assert.match(html,/NO PAPER ENTRY/);
  assert.match(html,/short_term_bias/);
  assert.match(html,/strategyDirection/);
- assert.match(html,/SETUP "\\+strategyDirection/);
+ assert.ok(html.includes('"SETUP "+strategyDirection'));
  assert.doesNotMatch(html,/PAPER BUY/);
  assert.match(html,/PAPER ENTRY ELIGIBLE/);
  assert.match(html,/btOosAccuracy/);
