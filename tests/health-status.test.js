@@ -10,7 +10,7 @@ test("research health distinguishes the scheduled window, collecting and provide
  assert.equal(classifyResearchHealth({...candidate,status:"COLLECTING",source_error:"https://example.com/private?token=secret"}).detail,"Research provider unavailable; waiting to retry.");
  assert.equal(classifyResearchHealth({...candidate,status:"UNAVAILABLE"}).status,"WARN");
  assert.equal(classifyResearchHealth({...candidate,status:"EXPIRED"}).status,"WARN");
- for(const status of ["SHADOW_ENTRY","SHADOW_WAIT","SHADOW_CONFLICT"]){
+ for(const status of ["SHADOW_ENTRY","SHADOW_WAIT","SHADOW_CONFLICT","EXPLORATORY_CANDIDATE","EXPLORATORY_WAIT"]){
   const result=classifyResearchHealth({...candidate,status});assert.equal(result.status,"PASS");
   assert.doesNotMatch(JSON.stringify(result),/PRIVATE-TICKER|DOWN|0\.7|secret/);
  }

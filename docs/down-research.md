@@ -1,6 +1,6 @@
 # Frozen DOWN research candidate — v1 (2026-12-25)
 
-**Research only.** This model is isolated from the live UP/DOWN recommendation and actual paper-trade ledger. It cannot place orders or authorize a buy. The separate workflow replays settled Kalshi 15-minute contracts and emits per-ticker results; use the ticker to deduplicate overlapping scheduled runs.
+**Research only.** This model is isolated from the live UP/DOWN recommendation and actual paper-trade ledger. It cannot place orders or authorize a buy. The previous separate replay workflow has been retired. This document, original script, fixture, model and frozen coefficients remain archival historical research; no automated or manual GitHub workflow trigger remains because global provider access permission is uncertain. The new Binance.US source-matched exploratory model has its own independent forward-only workflow.
 
 ## Training and independent checks
 
@@ -19,7 +19,9 @@ Combined separate test periods: 37/44 (84.1%), +$4.59 simulated net. Coverage wa
 
 The first fresh three contracts after the later-week sample all settled DOWN; estimated DOWN probability was above 50% on all three, but the quoted asks and fees failed the model's estimated-edge filter, so no simulated entries qualified.
 
-## Run
+## Retained offline parity tests and archival replay
+
+Run the offline parity test normally. The archived public-data replay command below is retained only for reproducibility; do not execute it unless global provider access is expressly permitted. It is not scheduled or dispatched automatically.
 
 ```sh
 node --test tests/down-research.test.js
@@ -28,12 +30,12 @@ node scripts/down-research-replay.mjs
 
 This uses official public Kalshi outcomes and minute quote candles without the Cloudflare D1 database. The comparison to the existing strict DOWN signal omits historical multi-feed and order-book vetoes, so it is a diagnostic replay, not a record of actual bot decisions. API or missing input failures make the workflow fail rather than emit invented outcomes.
 
-## Two-sided continuous shadow scoring
+## Archived two-sided shadow scoring
 
-The same 15-minute scheduled workflow now logs `DIRECTION_SHADOW_REPLAY` after its backwards-compatible `DOWN_RESEARCH_REPLAY`. It scores the latest eight official settled contracts at exactly 13, 12 and 11 minutes remaining, using only completed public quote and spot minute candles at the respective decision times.
+The retired 15-minute workflow previously logged `DIRECTION_SHADOW_REPLAY` after its backwards-compatible `DOWN_RESEARCH_REPLAY`. It scored the latest eight official settled contracts at exactly 13, 12 and 11 minutes remaining, using only completed public quote and spot minute candles at the respective decision times.
 
 Each contract/horizon records directional forecast, probability, official settlement, correct/wrong, entry eligibility, quoted ask, estimated fee, eligibility reason, and hypothetical net only when eligible. Summaries show both UP and DOWN forecast accuracy and coverage separately from entry accuracy, coverage and simulated net. A zero-entry window has no entry accuracy or net; unavailable snapshots count separately. Missing snapshots and a settlement feed older than 45 minutes fail the workflow after emitting the report.
 
-Only DOWN at 12 minutes is frozen under the original validation. UP (the probability complement) and the 13/11-minute adaptations are exploratory; their thresholds have not been independently optimized or validated. This is a deterministic historical replay after official settlement, **not** a contemporaneous record of live forecasts, actual fills, paper ledger entries or orders. Different horizons may overlap on the same contract: do not add their net together. Scheduled runs overlap to tolerate temporary API errors, so deduplicate by ticker, model ID and minutes remaining. GitHub scheduled workflows can be delayed.
+Only DOWN at 12 minutes is frozen under the original validation. UP (the probability complement) and the 13/11-minute adaptations are exploratory; their thresholds have not been independently optimized or validated. This is a deterministic historical replay after official settlement, **not** a contemporaneous record of live forecasts, actual fills, paper ledger entries or orders. Different horizons may overlap on the same contract: do not add their net together. Previous scheduled runs overlapped to tolerate temporary API errors; historical results should be deduplicated by ticker, model ID and minutes remaining.
 
 A separate 660-contract diagnostic over Dec 18 19:30 UTC to Dec 25 18:30 UTC produced 1,980 complete horizon snapshots. Of the 653 contracts in the overlapping later-week check, all-call forecast accuracy was 63.6%, 66.9%, 69.1% at 13/12/11 minutes (market-midpoint baseline 63.6%, 67.4%, 70.0%). Frozen DOWN entries at 12 minutes were 24/31 correct (77.4%, +$1.30 simulated net, 4.75% coverage). The broad 12-minute DOWN high-confidence group was 112/156 correct, but forcing every one of those entries would have simulated −$7.41. No new trading thresholds have been promoted from this analysis.

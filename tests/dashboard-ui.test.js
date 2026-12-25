@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import {createHash} from 'node:crypto';
 const html=fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
 const script=html.slice(html.lastIndexOf('<script>')+8,html.lastIndexOf('</script>'));
 const context=vm.createContext({Date,Number,Math,Map,Set,price:n=>String(n),money:n=>String(n)});
@@ -123,12 +124,34 @@ test('buy receipt focuses the exact new order immediately and cash-out closes th
  vmctx.closeManualTrade(trade.id);assert.equal(trade.status,'CLOSED');assert.equal(renders,2);assert.equal(persisted,2);assert.match(note,/Cashed out/);
  vmctx.closeManualTrade(trade.id);assert.equal(renders,2);assert.equal(persisted,2);
 });
-test('TradingView widget is isolated from the private parent and internal chart stays available',()=>{
- const frame=html.match(/<iframe id="tradingViewFrame"[^>]+>/)?.[0];
- assert.ok(frame);assert.match(frame,/sandbox="allow-scripts"/);assert.match(frame,/credentialless/);assert.match(frame,/referrerpolicy="no-referrer"/);
- assert.doesNotMatch(frame,/allow-same-origin|allow-top-navigation|allow-forms/);
- assert.match(frame,/embed-widget-advanced-chart\.js/);assert.match(frame,/COINBASE:BTCUSD/);assert.match(frame,/&quot;interval&quot;:&quot;1&quot;/);assert.match(frame,/&quot;theme&quot;:&quot;dark&quot;/);
- assert.ok(!script.includes('tradingview.com'));assert.ok(html.includes('id="internalChartPanel" hidden'));
- assert.ok(script.includes('setChartSource("internal")'));
- assert.ok(html.includes('Kalshi quotes, target, settlement and paper fills remain independently verified'));
+
+test('official TradingView engine is pinned locally and fallback is visible by default',()=>{
+ const vendor=fs.readFileSync(new URL('../public/vendor/lightweight-charts-5.4.0.standalone.production.js',import.meta.url));
+ assert.equal(createHash('sha256').update(vendor).digest('hex'),'c46c8cf0ece6dbb2c827220ac3c4f530b839766b3f87ec604c6e4a4587f48cbd');
+ const window={};vm.runInNewContext(vendor.toString('utf8'),{window,console,navigator:{userAgent:'Chromium',platform:'Linux',language:'en-US'}});
+ assert.equal(window.LightweightCharts.version(),'5.4.0');
+ for(const key of ['createChart','CandlestickSeries','HistogramSeries','LineStyle','ColorType','CrosshairMode'])assert.ok(window.LightweightCharts[key],key);
+ assert.match(html,/<script src="\/vendor\/lightweight-charts-5\.4\.0\.standalone\.production\.js" integrity="sha256-xGyM8Ozm27LIJyIKw8T1MLg5dms\/h\+xgTG5KRYf0jL0="/);
+ assert.doesNotMatch(html,/<iframe|<script[^>]+src="https?:/);
+ assert.ok(html.includes('id="tradingViewPanel" hidden'));
+ assert.ok(html.includes('id="internalChartPanel">'));
+ assert.ok(html.includes("Chart uses this dashboard’s verified BTC spot candles, not TradingView-hosted market data"));
+ assert.match(fs.readFileSync(new URL('../public/vendor/lightweight-charts-LICENSE.txt',import.meta.url),'utf8'),/Apache License/);
+ assert.match(fs.readFileSync(new URL('../public/vendor/lightweight-charts-NOTICE.txt',import.meta.url),'utf8'),/TradingView, Inc/);
+});
+test('verified spot candles and active Kalshi target drive the actual chart adapter, with fail-open SVG fallback',()=>{
+ const seen={candleData:null,volumeData:null,priceLine:null};
+ const nodes={tradingViewPanel:{hidden:true,parentElement:{clientWidth:700}},internalChartPanel:{hidden:false},lightweightChart:{clientWidth:680,clientHeight:375,querySelector:()=>({})},useTradingView:{setAttribute(){}},useInternalChart:{setAttribute(){}},chartSourceDescription:{}};
+ const series=[{time:now-120000,open:100,high:105,low:95,close:103,volume:2},{time:now-60000,open:103,high:107,low:100,close:104,volume:3},{time:now-30000,open:104,high:99,low:100,close:103}];
+ const candle={setData(rows){seen.candleData=rows;},createPriceLine(p){seen.priceLine=p;return p;},removePriceLine(){}};
+ const volume={setData(rows){seen.volumeData=rows;},priceScale(){return {applyOptions(){}};}};
+ const engine={ColorType:{Solid:'solid'},CrosshairMode:{Normal:0},CandlestickSeries:'candles',HistogramSeries:'volume',LineStyle:{Dashed:2},createChart(){return {addSeries(t){return t==='candles'?candle:volume;},resize(){},timeScale(){return {setVisibleLogicalRange(){}};}};}};
+ const create=(provider)=>vm.createContext({Date,Number,Math,Map,console:{warn(){}},LightweightCharts:provider,$:id=>nodes[id],document:{querySelectorAll:()=>[]},chartSeries:series,lwcChart:null,lwcCandles:null,lwcVolume:null,lwcStrikeLine:null,lwcStrike:null,lwcReady:false,lwcFailed:false,lwcSignature:'',lwcWindow:60,lwcPreference:'auto',chartFeedHealthy:true,chartFeedSource:'Coinbase fixture'});
+ const code=extract('function cleanChartSeries(','function chartDollarLabel(');
+ const ctx=create(engine);vm.runInContext(code,ctx);
+ assert.equal(ctx.updateLightweightChart(series,{floor_strike:102}),true);assert.equal(nodes.tradingViewPanel.hidden,false);assert.equal(nodes.internalChartPanel.hidden,true);
+ assert.equal(seen.candleData.length,2);assert.equal(seen.candleData[0].time,Math.floor((now-120000)/1000));assert.equal(seen.candleData[0].close,103);assert.equal(seen.volumeData[1].value,3);assert.equal(seen.priceLine.price,102);
+ ctx.lwcPreference='internal';ctx.updateLightweightChart(series,{floor_strike:102});assert.equal(nodes.internalChartPanel.hidden,false);
+ const missing=create(undefined);vm.runInContext(code,missing);assert.equal(missing.updateLightweightChart(series,{floor_strike:102}),false);assert.equal(nodes.internalChartPanel.hidden,false);assert.equal(nodes.tradingViewPanel.hidden,true);
+ const broken=create({...engine,createChart(){throw new Error('canvas failure');}});vm.runInContext(code,broken);assert.equal(broken.updateLightweightChart(series,{floor_strike:102}),false);assert.equal(nodes.internalChartPanel.hidden,false);assert.equal(nodes.tradingViewPanel.hidden,true);
 });

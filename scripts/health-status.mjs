@@ -4,7 +4,7 @@ export function classifyResearchHealth(candidate){
  if(!candidate||candidate.mode!=="SHADOW_ONLY")return {status:"FAIL",detail:"Research shadow status is missing or invalid."};
  switch(candidate.status){
   case "WAIT_FOR_WINDOW":return {status:"PASS",detail:"Research decision window has not opened yet."};
-  case "SHADOW_ENTRY":case "SHADOW_WAIT":case "SHADOW_CONFLICT":
+  case "EXPLORATORY_CANDIDATE":case "EXPLORATORY_WAIT":case "SHADOW_ENTRY":case "SHADOW_WAIT":case "SHADOW_CONFLICT":
    return {status:"PASS",detail:"Research decision available (shadow only)."};
   case "COLLECTING":
    return {status:"WARN",detail:candidate.source_error?"Research provider unavailable; waiting to retry.":"Research decision inputs not yet complete."};
