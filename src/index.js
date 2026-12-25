@@ -95,8 +95,10 @@ async function persistSignal(env,d){
  if(!env.DB)return;const m=d?.kalshi?.market,s=d?.signal;if(!m?.ticker||!["UP","DOWN"].includes(s?.direction))return;
  const setup=s.setup&&s.setup!=="NONE"?s.setup:"GENERAL",raw=s.direction==="UP"?(m.yes_ask_dollars??m.yes_ask):(m.no_ask_dollars??m.no_ask);
  const v=raw==null?null:Number(raw),ask=v==null?null:(v>1?v/100:v),fee=ask>0&&ask<1?Math.ceil((.07*ask*(1-ask)-1e-10)*100)/100:null;
- await env.DB.prepare("INSERT OR IGNORE INTO trade_calls(call_key,ticker,direction,setup,created_at,entry_ask,confidence,diagnostic_json,status) VALUES(?,?,?,?,?,?,?,?, 'PENDING')")
- .bind(m.ticker+"|"+s.direction+"|"+setup,m.ticker,s.direction,setup,new Date().toISOString(),ask,s.confidence??null,JSON.stringify({metrics:s.metrics||{},fee_per_contract:fee})).run();
+ const createdAt=new Date().toISOString();
+ const diagnostic={snapshot_time:d.timestamp||createdAt,metrics:s.metrics||{},reasons:s.reasons||[],bullish_evidence:s.bullish_evidence||[],bearish_evidence:s.bearish_evidence||[],forecast:s.forecast||null,scalp:s.scalp||null,main:s.main||null,bucko_signal:s.bucko_signal||null,settlement_forecast:s.settlement_forecast||null,kalshi:{ticker:m.ticker,yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null,strike:m.floor_strike??m.cap_strike??null,orderbook:d.kalshi?.orderbook||null},candle_source:d.candles?.source||null,candle_source_time:s.candle_source_time||null,fee_per_contract:fee};
+ await env.DB.prepare("INSERT OR IGNORE INTO trade_calls(call_key,ticker,direction,setup,created_at,entry_ask,confidence,diagnostic_json,status,fee_per_contract) VALUES(?,?,?,?,?,?,?,?, 'PENDING',?)")
+ .bind(m.ticker+"|"+s.direction+"|"+setup,m.ticker,s.direction,setup,createdAt,ask,s.confidence??null,JSON.stringify(diagnostic),fee).run();
 }
 async function resolvePending(env){
  if(!env.DB)return;const {results=[]}=await env.DB.prepare("SELECT ticker,direction,setup,entry_ask,diagnostic_json FROM trade_calls WHERE status='PENDING' ORDER BY created_at LIMIT 100").all();
