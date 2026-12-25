@@ -139,19 +139,23 @@ async function refreshPerformance(){
 }
 function renderPaperLogs(){const settled=paperLogs.filter(x=>x.status==="RESOLVED"),wins=settled.filter(x=>x.won===1||x.won===true).length,losses=settled.filter(x=>x.won===0||x.won===false).length,priced=settled.filter(x=>Number.isFinite(x.net_pnl_per_contract));const correct=settled.filter(x=>x.won===1||x.won===true),wrong=settled.filter(x=>x.won===0||x.won===false),upCorrect=correct.filter(x=>x.direction==="UP").length,downCorrect=correct.filter(x=>x.direction==="DOWN").length;$("paperCount").textContent=paperLogs.length;$("paperSettled").textContent=settled.length;$("paperCorrect").textContent=correct.length;$("paperUpCorrect").textContent=upCorrect;$("paperDownCorrect").textContent=downCorrect;$("paperWrong").textContent=wrong.length;$("paperAccuracy").textContent=settled.length?((wins/settled.length)*100).toFixed(1)+"% ("+wins+"W/"+losses+"L)":"—";const net=priced.reduce((a,x)=>a+x.net_pnl_per_contract,0);$("paperPnl").textContent=priced.length?(net>=0?"+":"")+"$"+net.toFixed(2):"—";$("paperNote").textContent=""+paperLogs.filter(x=>x.status==="PENDING").length+" pending · server checks run every minute, even when this page is closed.";const rows=paperLogs.slice(0,12);$("paperHistory").textContent=rows.length?rows.map(x=>new Date(x.time).toLocaleString()+" | "+x.direction+" | "+x.setup+" | "+x.ticker+" | "+x.status+(x.result?" · result "+x.result:"")+((x.won===1||x.won===true)?" · correct":(x.won===0||x.won===false)?" · incorrect · why: "+(x.miss_reason||"review needed"):"")+(x.entry_ask!==null?" · entry $"+Number(x.entry_ask).toFixed(2):" · no entry quote")+(Number.isFinite(x.net_pnl_per_contract)?" · net/contract "+(x.net_pnl_per_contract>=0?"+":"")+"$"+x.net_pnl_per_contract.toFixed(2):"")).join("\n"):"No signals recorded yet."}
 function renderSimTicket(s,f,m){
- const direction=["UP","DOWN"].includes(s?.direction)?s.direction:(["UP","DOWN"].includes(f?.bias)?f.bias:null);
- const raw=direction?(direction==="UP"?(m?.yes_ask??m?.yes_ask_dollars):(m?.no_ask??m?.no_ask_dollars)):null;
- const ask=asDollars(raw),fee=takerFeePerContract(ask),cost=ask===null?null:ask+(fee||0),profit=ask===null?null:1-ask-(fee||0);
- const pending=paperLogs.filter(x=>x.status==="PENDING"),settled=paperLogs.filter(x=>x.status==="RESOLVED"&&Number.isFinite(Number(x.net_pnl_per_contract)));
+ const pending=paperLogs.filter(x=>x.status==="PENDING"),existing=pending.find(x=>x.ticker===m?.ticker)||null;
+ const forecastDirection=["UP","DOWN"].includes(s?.direction)?s.direction:(["UP","DOWN"].includes(f?.bias)?f.bias:null);
+ const direction=existing?.direction||forecastDirection;
+ const currentAsk=asDollars(direction?(direction==="UP"?(m?.yes_ask??m?.yes_ask_dollars):(m?.no_ask??m?.no_ask_dollars)):null);
+ const ask=existing&&Number.isFinite(Number(existing.entry_ask))?Number(existing.entry_ask):currentAsk;
+ const fee=existing&&Number.isFinite(Number(existing.fee_per_contract))?Number(existing.fee_per_contract):takerFeePerContract(ask);
+ const active=!!existing||(!!direction&&ask!==null),cost=ask===null?null:ask+(fee||0),profit=ask===null?null:1-ask-(fee||0);
+ const settled=paperLogs.filter(x=>x.status==="RESOLVED"&&Number.isFinite(Number(x.net_pnl_per_contract)));
  const pnl=settled.reduce((a,x)=>a+Number(x.net_pnl_per_contract),0),balance=100+pnl,wins=settled.filter(x=>x.won===1||x.won===true).length;
  const committed=pending.reduce((a,x)=>a+(Number(x.entry_ask)||0)+(Number(x.fee_per_contract)||0),0),available=balance-committed;
- const el=id=>$(id),active=direction&&ask!==null;
- el("simDirection").textContent=active?"BUY "+direction+" · HOLD TO SETTLEMENT":direction?"BUY "+direction+" · NO VALID ASK":"NO CLEAR 15M DIRECTION";
+ const el=id=>$(id);
+ el("simDirection").textContent=existing?"HOLD "+direction+" · OPEN":active?"BUY "+direction+" · HOLD TO SETTLEMENT":direction?"BUY "+direction+" · NO VALID ASK":"NO CLEAR 15M DIRECTION";
  el("simDirection").className="value signal "+(direction==="UP"?"up":direction==="DOWN"?"down":"neutral");
- el("simStatus").textContent=active?"PAPER POSITION OPEN":direction?"PRICE UNAVAILABLE":"FLAT";
- el("simSetup").textContent=active?"One contract entered at the current Kalshi ask. Hold until the official contract settles.":direction?"Directional forecast exists, but no valid contract ask is available; no position was opened.":"No directional bias is strong enough to open a position.";
+ el("simStatus").textContent=existing?"POSITION HELD":active?"PAPER ENTRY ASSUMED":direction?"PRICE UNAVAILABLE":"FLAT";
+ el("simSetup").textContent=existing?"Existing "+direction+" position remains open for "+m.ticker+". It is held until official settlement; no reversal trade is opened in the same contract.":active?"One contract entered at the current Kalshi ask. Hold until the official contract settles.":direction?"Directional forecast exists, but no valid contract ask is available; no position was opened.":"No directional bias is strong enough to open a position.";
  el("simAsk").textContent=ask===null?"—":price(ask);
- el("simTrigger").textContent=money(s?.metrics?.price??s?.main?.entry_reference??f?.trigger);
+ el("simTrigger").textContent=money(existing?existing.reference_price:(s?.metrics?.price??s?.main?.entry_reference??f?.trigger));
  el("simStop").textContent=money(s?.invalidation??f?.invalidation);
  el("simQty").textContent="1";
  el("simFee").textContent=fee===null?"—":money(fee);
@@ -165,7 +169,7 @@ function renderSimTicket(s,f,m){
  el("simAvailable").textContent=money(available);
  el("simSettled").textContent=settled.length;
  el("simWinRate").textContent=settled.length?(wins/settled.length*100).toFixed(1)+"%":"—";
- el("simInstruction").textContent=active?"PAPER BUY "+direction+" now at "+price(ask)+". Estimated entry fee "+money(fee)+". Max loss per contract "+money(cost)+". Position remains open until Kalshi publishes the official settlement.":direction?"BUY "+direction+" bias, but no position: Kalshi ask is missing or invalid.":"No trade: wait for a measurable UP or DOWN full-window bias.";
+ el("simInstruction").textContent=existing?"HOLD "+direction+" through the 15-minute contract settlement. Entry "+price(ask)+", fee "+money(fee)+". No second position is opened if the live bias flips.":active?"PAPER BUY "+direction+" now at "+price(ask)+". Estimated entry fee "+money(fee)+". Max loss per contract "+money(cost)+". Position remains open until Kalshi publishes official settlement.":direction?"BUY "+direction+" bias, but no position: Kalshi ask is missing or invalid.":"No trade: wait for a measurable UP or DOWN full-window bias.";
  el("simHistory").textContent=pending.length?"Open positions: "+pending.map(x=>x.direction+" @ "+price(x.entry_ask)+" · "+x.ticker).join(" | "):"No open paper positions.";
 }
 function exportPaperCsv(){const cols=["time","ticker","direction","setup","confluence","reference_price","entry_ask","status","result","won","fee_per_contract","gross_pnl_per_contract","net_pnl_per_contract","miss_reason","settled_at"];const quote=v=>'"'+String(v??"").replaceAll('"','""')+'"';const csv=[cols.join(","),...paperLogs.map(x=>cols.map(k=>quote(x[k])).join(","))].join("\n");const blob=new Blob([csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="btc-kalshi-paper-log.csv";a.click();URL.revokeObjectURL(url)}
