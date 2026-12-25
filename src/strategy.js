@@ -61,6 +61,10 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  const downBreak=last.close<priorLow&&last.close<last.open&&closePosition<=.25&&bodyRatio>=.5&&volRatio!==null&&volRatio>=1.35;
  const upSweep=last.low<priorLow&&last.close>priorLow&&last.close>last.open&&closePosition>=.65;
  const downSweep=last.high>priorHigh&&last.close<priorHigh&&last.close<last.open&&closePosition<=.35;
+ const upFakeout=last.high>priorHigh&&last.close<priorHigh;
+ const downFakeout=last.low<priorLow&&last.close>priorLow;
+ const upRetest=!!prev&&prev.close>priorHigh&&last.low<=priorHigh&&last.close>priorHigh;
+ const downRetest=!!prev&&prev.close<priorLow&&last.high>=priorLow&&last.close<priorLow;
  const closeTime=market?.close_time?Date.parse(market.close_time):null,seconds=Number.isFinite(closeTime)?Math.max(0,Math.floor((closeTime-now)/1000)):null;
  const forecast=predictiveRead(clean,now,Number.isFinite(closeTime)?closeTime:null);
  const reasons=[],bull=[],bear=[];let direction="WAIT",setup="NONE",score=0;
@@ -70,6 +74,10 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  if(div.bullish)bull.push("Bullish RSI divergence is present (not a trigger by itself).");if(div.bearish)bear.push("Bearish RSI divergence is present (not a trigger by itself).");
  if(upBreak)bull.push("Completed 1m candle closed above the prior 10-candle high with strong body and at least 1.35x volume.");if(downBreak)bear.push("Completed 1m candle closed below the prior 10-candle low with strong body and at least 1.35x volume.");
  if(upSweep)bull.push("Price swept the prior range low and reclaimed it with a strong close.");if(downSweep)bear.push("Price swept the prior range high and rejected it with a strong close.");
+ if(upFakeout)bear.push("Failed upside breakout: price traded above the prior range high but closed back below it.");
+ if(downFakeout)bull.push("Failed downside breakout: price traded below the prior range low but closed back above it.");
+ if(upRetest)bull.push("Upside breakout retest held the prior range high on a completed 1m candle.");
+ if(downRetest)bear.push("Downside breakdown retest rejected the prior range low on a completed 1m candle.");
  if(r1!==null&&r1>=75)bull.push("1m RSI is overbought; long entries are blocked.");if(r1!==null&&r1<=25)bear.push("1m RSI is oversold; short entries are blocked.");
  const bullishConfirm=upTrend&&upBreak&&mac?.histogram>0&&r1>30&&r1<75;
  const bearishConfirm=downTrend&&downBreak&&mac?.histogram<0&&r1>25&&r1<70;
@@ -87,6 +95,9 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  if(forecast.entry){direction=forecast.entry;setup=forecast.setup;score=Math.min(90,55+Math.round(Math.abs(forecast.score)*7));reasons.push(forecast.reason);}
  if(seconds!==null&&seconds<90){direction="WAIT";setup="NONE";score=0;reasons.push("Main entry blocked: less than 90 seconds remain.");}
  const nearestDemand=supplyDemand.filter(z=>z.type==="DEMAND").at(-1)||null,nearestSupply=supplyDemand.filter(z=>z.type==="SUPPLY").at(-1)||null;
+ const contractOpen=market?.open_time?Date.parse(market.open_time):null;
+ const windowOpenCandle=Number.isFinite(contractOpen)?clean.find(c=>c.time<=contractOpen&&c.time+60000>contractOpen)||clean.find(c=>c.time>=contractOpen&&c.time<contractOpen+60000):null;
+ const windowOpenPrice=windowOpenCandle?.open??null;
  let scalpDirection=upBreak&&mac?.histogram>0?"UP":downBreak&&mac?.histogram<0?"DOWN":"WAIT";
  const scalpInvalidation=scalpDirection==="UP"?last.low:scalpDirection==="DOWN"?last.high:null;
  const scalpTrigger=scalpDirection==="UP"?priorHigh:scalpDirection==="DOWN"?priorLow:null;
@@ -111,6 +122,6 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  if(bookImbalance!==null&&direction==="UP"&&bookImbalance<-.45){direction="WAIT";setup="NONE";score=0;reasons.push("Kalshi order-book pressure strongly conflicts with UP.");}
  if(bookImbalance!==null&&direction==="DOWN"&&bookImbalance>.45){direction="WAIT";setup="NONE";score=0;reasons.push("Kalshi order-book pressure strongly conflicts with DOWN.");}
  if(!market?.ticker||seconds===null){direction="WAIT";setup="NONE";score=0;reasons.push("No verified active Kalshi contract window; entry recommendations are disabled.");}
- return {direction,setup,forecast,bucko_signal:buckoSignal,settlement_forecast:settlementForecast,main_target:mainTarget,maximum_contract_entry:null,maximum_contract_entry_status:"UNVALIDATED",confidence:direction==="WAIT"?null:Math.min(95,score),confidence_type:"confluence_score_not_probability",reasons:[...bull,...bear,...reasons],bullish_evidence:bull,bearish_evidence:bear,main:{direction,setup,invalidation,entry_reference:last.close,decision:"Evidence-based technical direction only; it does not establish the official Kalshi settlement outcome."},scalp,metrics:{price:last.close,ema9_1m:one.ema9,ema21_1m:one.ema21,ema9_3m:three.ema9,ema21_3m:three.ema21,ema9_5m:five.ema9,ema21_5m:five.ema21,ema9_15m:fifteen.ema9,ema21_15m:fifteen.ema21,rsi_1m:r1,rsi_5m:r5,macd_1m:mac,divergence:div,nearest_demand:nearestDemand,nearest_supply:nearestSupply,stage:seconds===null?"UNKNOWN":seconds>11*60?"MINUTES_1_3":seconds>8*60?"MINUTES_4_7":seconds>4*60?"MINUTES_8_11":"MINUTES_12_15",volume_ratio:volRatio,atr_1m:one.atr,prior_10_high:priorHigh,prior_10_low:priorLow,up_timeframes:upFrames,down_timeframes:downFrames,orderbook_imbalance:bookImbalance,spot_spread_pct:spotSpreadPct,strike_distance_pct:strikeDistancePct},invalidation,data_points:clean.length,candle_age_seconds:Math.round(ageMs/1000),missing_intervals:gaps,candle_source_time:new Date(last.time).toISOString(),seconds_remaining:seconds,contract_value_status:"UNVALIDATED_NO_CALIBRATED_PROBABILITY_OR_VERIFIED_FEE_MODEL",trade_ev:null,executable:false,mode:"PAPER_ONLY"};
+ return {direction,setup,forecast,bucko_signal:buckoSignal,settlement_forecast:settlementForecast,main_target:mainTarget,maximum_contract_entry:null,maximum_contract_entry_status:"UNVALIDATED",confidence:direction==="WAIT"?null:Math.min(95,score),confidence_type:"confluence_score_not_probability",reasons:[...bull,...bear,...reasons],bullish_evidence:bull,bearish_evidence:bear,main:{direction,setup,invalidation,entry_reference:last.close,decision:"Evidence-based technical direction only; it does not establish the official Kalshi settlement outcome."},scalp,metrics:{price:last.close,ema9_1m:one.ema9,ema21_1m:one.ema21,ema9_3m:three.ema9,ema21_3m:three.ema21,ema9_5m:five.ema9,ema21_5m:five.ema21,ema9_15m:fifteen.ema9,ema21_15m:fifteen.ema21,rsi_1m:r1,rsi_5m:r5,macd_1m:mac,divergence:div,nearest_demand:nearestDemand,nearest_supply:nearestSupply,window_open_price:windowOpenPrice,distance_from_window_open_pct:windowOpenPrice?((last.close/windowOpenPrice-1)*100):null,up_fakeout:upFakeout,down_fakeout:downFakeout,up_retest:upRetest,down_retest:downRetest,stage:seconds===null?"UNKNOWN":seconds>11*60?"MINUTES_1_3":seconds>8*60?"MINUTES_4_7":seconds>4*60?"MINUTES_8_11":"MINUTES_12_15",volume_ratio:volRatio,atr_1m:one.atr,prior_10_high:priorHigh,prior_10_low:priorLow,up_timeframes:upFrames,down_timeframes:downFrames,orderbook_imbalance:bookImbalance,spot_spread_pct:spotSpreadPct,strike_distance_pct:strikeDistancePct},invalidation,data_points:clean.length,candle_age_seconds:Math.round(ageMs/1000),missing_intervals:gaps,candle_source_time:new Date(last.time).toISOString(),seconds_remaining:seconds,contract_value_status:"UNVALIDATED_NO_CALIBRATED_PROBABILITY_OR_VERIFIED_FEE_MODEL",trade_ev:null,executable:false,mode:"PAPER_ONLY"};
 }
 export {analyzeMarket,backtest15m,predictiveRead};
