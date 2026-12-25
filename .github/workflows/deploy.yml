@@ -45,6 +45,20 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Configure private-site secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SITE_PASSWORD" || (echo "Missing GitHub Actions secret SITE_PASSWORD" && exit 1)
+          test -n "$ADMIN_PASSWORD" || (echo "Missing GitHub Actions secret ADMIN_PASSWORD" && exit 1)
+          printf '%s' "$SITE_PASSWORD" | wrangler secret put SITE_PASSWORD
+          printf '%s' "$ADMIN_PASSWORD" | wrangler secret put ADMIN_PASSWORD
+          openssl rand -hex 32 | wrangler secret put AUTH_SECRET
+        env:
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy Worker and static assets
         run: wrangler deploy
         env:
