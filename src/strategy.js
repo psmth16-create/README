@@ -92,7 +92,12 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  forecast.live_move_pct=liveMovePct===null?null:Number(liveMovePct.toFixed(4));
  forecast.live_bias=liveBias;
  forecast.live_pressure=liveBias?(liveBias+" pressure confirmed by "+Math.max(liveUpVotes,liveDownVotes)+" live spot feeds; entry still requires a completed 1m candle and Kalshi checks."):"No decisive live spot pressure; use the completed-candle forecast.";
- if(liveBias)forecast.watch_direction=liveBias;
+ if(liveBias){
+  forecast.watch_direction=liveBias;
+  forecast.watch_trigger=liveBias==="UP"?last.high:last.low;
+  forecast.trigger=forecast.watch_trigger;
+  forecast.invalidation=liveBias==="UP"?Math.min(last.low,one.candles.at(-2)?.low??last.low):Math.max(last.high,one.candles.at(-2)?.high??last.high);
+ }
  const reasons=[],bull=[],bear=[];let direction="WAIT",setup="NONE",score=0;
  if(upTrend)bull.push("All four completed timeframes (1m/3m/5m/15m) have EMA9 above EMA21.");
  if(downTrend)bear.push("All four completed timeframes (1m/3m/5m/15m) have EMA9 below EMA21.");
