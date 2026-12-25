@@ -48,3 +48,18 @@ test('dashboard entry is prominent; local and server scorecards stay separate',(
  const ids=[...html.slice(0,html.lastIndexOf('<script>')).matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
  assert.equal(new Set(ids).size,ids.length);
 });
+test('the first compact workspace contains direction, decision, time and both live buy asks',()=>{
+ const summary=html.slice(html.indexOf('<div class="market-summary">'),html.indexOf('id="entryCheck"'));
+ for(const id of ['simpleDirection','simpleAction','signalDirection','countdown','topUpAsk','topDownAsk','quickPracticeUp','quickPracticeDown'])assert.ok(summary.includes('id="'+id+'"'),id);
+ assert.ok(script.includes('$("quickPractice"+side).disabled=!q.valid'));
+ assert.ok(script.includes('q.valid?price(q.ask):"—"'));
+ assert.ok(script.includes('chooseManualDirection(side.toUpperCase())'));
+});
+test('chart controls and practice ticket preview are connected to actual render calculations',()=>{
+ for(const id of ['chartIndicators','chartZones','chartVolume','chartLastPrice','chartTarget','manualPreviewFill','manualPreviewFee','manualPreviewCost','manualPreviewWin','manualPreviewLoss'])assert.ok(html.includes('id="'+id+'"'),id);
+ assert.ok(script.includes('chartWindow=Number(b.dataset.chartWindow)'));
+ assert.ok(script.includes('if($("chartIndicators").checked)'));
+ assert.ok(script.includes('if($("chartVolume").checked)'));
+ assert.ok(script.includes('money(plan.cost)'));
+ assert.ok(script.includes('updateManualEntry()'));
+});
