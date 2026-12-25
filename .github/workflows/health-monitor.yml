@@ -1,6 +1,8 @@
 name: BTC Dashboard 15-minute Health Monitor
 
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
