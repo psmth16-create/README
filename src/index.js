@@ -252,6 +252,7 @@ export default {async fetch(request,env,ctx){
     }catch(e){return json({ok:false,error:String(e.message||e)},400);}
   }
   if(url.pathname==="/api/visitors/stats"){
+    if(session.role!=="admin")return json({ok:false,error:"Administrator access required."},403);
     if(!env.DB)return json({ok:false,error:"Visitor database is not configured."},503);
     try{
       const now=new Date(),activeSince=new Date(now.getTime()-60000).toISOString();
