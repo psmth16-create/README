@@ -8,7 +8,7 @@ const script=html.slice(html.lastIndexOf('<script>')+8,html.lastIndexOf('</scrip
 const context=vm.createContext({Date,Number,Math,Map,Set,price:n=>String(n),money:n=>String(n)});
 const extract=(start,end)=>script.slice(script.indexOf(start),script.indexOf(end));
 vm.runInContext('const MANUAL_FRESH_MS=10000,LOCAL_DECISION_MAX=200;'+script.split('\n').filter(l=>l.startsWith('function asDollars(')||l.startsWith('function takerFeePerContract(')).join('\n')+extract('function manualQuote(','function manualNote(')+extract('function localDecisionCandidate(','let localDecisionStorage')+extract('function compactDecisionLabel(','function renderSimpleOverview('),context);
-const {manualQuote,manualEntryPlan,manualClosePlan,manualSettlePlan,localDecisionCandidate,localDecisionFirst,localDecisionOutcome,localDecisionTotals,manualTopDepth,manualTicketPlan,manualExitPlan,compactDecisionLabel,manualPositionMark,manualFocusTrade}=context;
+const {manualQuote,manualEntryPlan,manualClosePlan,manualSettlePlan,localDecisionCandidate,localDecisionFirst,localDecisionOutcome,localDecisionTotals,manualTopDepth,manualBookTop,manualExecutableQuote,manualTicketPlan,manualExitPlan,compactDecisionLabel,manualPositionMark,manualFocusTrade}=context;
 const now=Date.now(), market={ticker:'KXBTC15M-26DEC251230-30',open_time:new Date(now-60000).toISOString(),close_time:new Date(now+600000).toISOString(),yes_bid_dollars:0.59,yes_ask_dollars:0.62,no_bid_dollars:0.38,no_ask_dollars:0.41};
 test('manual simulation respects live ask, limit, fees and cash',()=>{
  const q=manualQuote(market,now,'UP',now);
@@ -116,7 +116,7 @@ test('position mark uses matching verified bid, executable depth and both estima
 test('buy receipt focuses the exact new order immediately and cash-out closes that same position',()=>{
  const nodes={manualOrderForm:{open:true}};
  let renders=0, persisted=0, note='';
- const vmctx=vm.createContext({Date,Math,Map,Set,Number,money:n=>String(n),price:n=>String(n),$:(id)=>nodes[id],renderManualSimulator:()=>{renders++;},saveManualTrades:()=>{persisted++;return true;},manualNote:(s)=>{note=s;},manualQuote,manualExitPlan,manualTopDepth,updateManualEntry:()=>({plan:{valid:true,qty:10,entry:.62,fee:.02,cost:6.4}}),manualMarket:market,manualOrderBook:{yes_bids_top:[[.59,10]]},manualQuoteAt:now,manualSelectedDirection:'UP',manualSelectedTicker:market.ticker,manualTrades:[],manualFocusId:null,manualReceiptKey:null,resetManualOrderSelection:()=>{vmctx.manualSelectedDirection=null;vmctx.manualSelectedTicker=null;},manualSettlementBusy:new Map()});
+ const vmctx=vm.createContext({Date,Math,Map,Set,Number,money:n=>String(n),price:n=>String(n),$:(id)=>nodes[id],renderManualSimulator:()=>{renders++;},saveManualTrades:()=>{persisted++;return true;},manualNote:(s)=>{note=s;},manualQuote,manualExecutableQuote,manualExitPlan,manualTopDepth,updateManualEntry:()=>({plan:{valid:true,qty:10,entry:.62,fee:.02,cost:6.4}}),manualMarket:market,manualOrderBook:{yes_bids_top:[[.59,10]],yes_asks_top:[[.62,10]]},manualQuoteAt:now,manualSelectedDirection:'UP',manualSelectedTicker:market.ticker,manualTrades:[],manualFocusId:null,manualReceiptKey:null,resetManualOrderSelection:()=>{vmctx.manualSelectedDirection=null;vmctx.manualSelectedTicker=null;},manualSettlementBusy:new Map()});
  vm.runInContext(extract('function openManualTrade(','async function settleManualTrade('),vmctx);
  vmctx.openManualTrade();
  assert.equal(vmctx.manualTrades.length,1);const trade=vmctx.manualTrades[0];
@@ -190,4 +190,29 @@ test('live spot readout only accepts a fresh independent spot snapshot, not comp
  assert.equal(ctx.verifiedChartSpot({...data,coinbase:{ok:false}},now),null);
  assert.equal(ctx.verifiedChartSpot(data,now+11000),null);
  assert.ok(html.includes('id="chartSpotTick"'));assert.ok(script.includes('scrollToRealTime()'));
+});
+
+test('production-shaped listing strings moved away from numeric best book; manual fill uses coherent executable book while scorecard keeps listing gate',()=>{
+ const listing={...market,yes_bid_dollars:undefined,yes_ask_dollars:undefined,no_bid_dollars:undefined,no_ask_dollars:undefined,yes_bid:'0.5500',yes_ask:'0.6000',no_bid:'0.3500',no_ask:'0.4500'};
+ const book={yes_bids_top:[[.59,20]],yes_asks_top:[[.62,10],[.62,10],[.65,100]],no_bids_top:[[.38,40]],no_asks_top:[[.41,40],[.43,200]]};
+ const oldUp=manualQuote(listing,now,'UP',now),oldDown=manualQuote(listing,now,'DOWN',now);
+ assert.equal(manualTopDepth(book,'UP','BUY',oldUp.ask),0);assert.equal(manualTopDepth(book,'DOWN','BUY',oldDown.ask),0);
+ const up=manualExecutableQuote(listing,book,now,'UP',now),down=manualExecutableQuote(listing,book,now,'DOWN',now);
+ assert.equal(up.valid,true);assert.equal(up.ask,.62);assert.equal(up.bid,.59);assert.equal(up.askDepth,20);assert.equal(up.listingMismatch,true);
+ assert.equal(down.valid,true);assert.equal(down.ask,.41);assert.equal(down.bid,.38);assert.equal(down.listingMismatch,true);
+ const upPlan=manualTicketPlan(up,'DOLLARS',10,99.9,200,up.askDepth),downPlan=manualTicketPlan(down,'DOLLARS',10,99.9,200,down.askDepth);
+ assert.equal(upPlan.valid,true);assert.equal(upPlan.entry,.62);assert.equal(downPlan.valid,true);assert.equal(downPlan.entry,.41);
+ assert.equal(manualExecutableQuote(listing,book,now-20000,'UP',now).valid,false);
+ assert.equal(manualExecutableQuote(listing,{...book,yes_bids_top:[[.64,5]]},now,'UP',now).valid,false);
+ assert.equal(manualExecutableQuote(listing,{...book,yes_asks_top:[]},now,'UP',now).valid,false);
+ assert.equal(manualExecutableQuote(listing,{...book,yes_asks_top:[[62,20]]},now,'UP',now).valid,false);
+ const scored=localDecisionCandidate(listing,{direction:'UP',paper_entry:{eligible:true,direction:'UP',ask:.6}},'BUY UP',now,now);assert.equal(scored.ask,.6);
+});
+test('dollar spend-up-to can take verified available whole liquidity, while exact contracts never silently partial-fill',()=>{
+ const book={yes_bids_top:[[.59,10]],yes_asks_top:[[.62,2.5],[.62,2.5],[.63,1000]]};
+ const q=manualExecutableQuote(market,book,now,'UP',now);assert.equal(q.askDepth,5);
+ const p=manualTicketPlan(q,'DOLLARS',10,99.9,200,q.askDepth);
+ assert.equal(p.valid,true);assert.equal(p.qty,5);assert.equal(p.limitedByDepth,true);assert.ok(Math.abs(p.cost-3.2)<1e-9);assert.ok(Math.abs(p.unspent-6.8)<1e-9);
+ assert.equal(manualTicketPlan(q,'CONTRACTS',6,99.9,200,q.askDepth).valid,false);
+ assert.equal(manualTicketPlan(q,'DOLLARS',10,61,200,q.askDepth).valid,false);
 });

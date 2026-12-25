@@ -828,24 +828,51 @@ function manualEntryPlan(quote,limitC,qty,available){
  if(cost>available+1e-8)return {valid:false,reason:"Insufficient practice cash: "+money(available)+" available, "+money(cost)+" required."};
  return {valid:true,entry:quote.ask,fee,cost,qty,maxWin:qty-cost};
 }
+function manualBookTop(book,direction,side){
+ if(!["UP","DOWN"].includes(direction)||!["BUY","SELL"].includes(side))return null;
+ // Worker *_top fields are already normalized dollar prices, not raw legacy cents.
+ const key=(direction==="UP"?"yes":"no")+(side==="BUY"?"_asks_top":"_bids_top"),levels=book?.[key];
+ if(!Array.isArray(levels))return null;
+ const aggregate=new Map();
+ for(const row of levels){
+  if(!Array.isArray(row)||row[0]===null||row[0]===undefined||row[0]===""||row[1]===null||row[1]===undefined||row[1]==="")continue;
+  const p=Number(row[0]),q=Number(row[1]);if(!Number.isFinite(p)||p<0||p>1||!Number.isFinite(q)||q<=0)continue;
+  // Prices are fixed-point normalized by the Worker; aggregate only truly identical levels.
+  const priceKey=Math.round(p*10000)/10000;aggregate.set(priceKey,(aggregate.get(priceKey)||0)+q);
+ }
+ if(!aggregate.size)return null;
+ const best=side==="BUY"?Math.min(...aggregate.keys()):Math.max(...aggregate.keys());
+ return {price:best,depth:Math.floor(aggregate.get(best)+1e-9)};
+}
 function manualTopDepth(book,direction,side,quotedPrice){
- const key=(direction==="UP"?"yes":"no")+(side==="BUY"?"_asks_top":"_bids_top");
- const levels=book?.[key];if(!Array.isArray(levels)||!Number.isFinite(quotedPrice))return 0;
- const matching=levels.find(row=>Array.isArray(row)&&Math.abs((asDollars(row[0])??-1)-quotedPrice)<.00001);const qty=Number(matching?.[1]);
- return Number.isFinite(qty)&&qty>=1?Math.floor(qty):0;
+ const best=manualBookTop(book,direction,side);
+ return best&&Number.isFinite(quotedPrice)&&Math.abs(best.price-quotedPrice)<.00001?best.depth:0;
+}
+function manualExecutableQuote(m,book,at,direction,now=Date.now()){
+ if(!m?.ticker||!["UP","DOWN"].includes(direction))return {valid:false,reason:"Select an active contract and direction."};
+ const close=Date.parse(m.close_time),open=Date.parse(m.open_time);
+ if(!Number.isFinite(close)||close<=now||Number.isFinite(open)&&open>now)return {valid:false,reason:"The contract is not open. Await an active market."};
+ if(!Number.isFinite(at)||at>now+2000||now-at>MANUAL_FRESH_MS)return {valid:false,reason:"Quote is stale or unavailable. Wait for the live feed."};
+ const bidLevel=manualBookTop(book,direction,"SELL"),askLevel=manualBookTop(book,direction,"BUY");
+ if(!bidLevel||!askLevel)return {valid:false,reason:"Verified two-sided Kalshi order book unavailable. No simulated fill."};
+ const bid=bidLevel.price,ask=askLevel.price;
+ if(bid<0||bid>=1||ask<=0||ask>=1||bid>=ask)return {valid:false,reason:"Book quote is crossed, locked, or invalid. No simulated fill."};
+ if(askLevel.depth<1)return {valid:false,reason:"Best ask has less than one whole contract available. Wait for liquidity."};
+ const listing=manualQuote(m,at,direction,now),listingMismatch=!listing.valid||Math.abs(listing.ask-ask)>.00001||Math.abs(listing.bid-bid)>.00001;
+ return {valid:true,bid,ask,spread:ask-bid,close,bidDepth:bidLevel.depth,askDepth:askLevel.depth,listingMismatch,source:"NORMALIZED_ORDER_BOOK"};
 }
 function manualTicketPlan(quote,mode,amount,limitC,available,depth){
  if(!quote.valid)return {valid:false,reason:quote.reason};
  if(!Number.isFinite(amount)||amount<=0)return {valid:false,reason:"Enter an order amount."};
  const unitFee=takerFeePerContract(quote.ask),unitCost=quote.ask+unitFee;
  if(mode==="DOLLARS"&&amount>available+1e-8)return {valid:false,reason:"Budget exceeds available practice cash."};
- const qty=mode==="DOLLARS"?Math.floor((amount+1e-9)/unitCost):amount;
- if(qty<1)return {valid:false,reason:"Amount is less than one contract including estimated fees."};
+ const requestedQty=mode==="DOLLARS"?Math.floor((amount+1e-9)/unitCost):amount;
+ if(requestedQty<1)return {valid:false,reason:"Amount is less than one contract including estimated fees."};
  if(!Number.isFinite(depth)||depth<1)return {valid:false,reason:"Verified best-ask quantity unavailable; simulated fill blocked."};
- const plan=manualEntryPlan(quote,limitC,qty,available);
- if(!plan.valid)return plan;
- if(qty>depth)return {valid:false,reason:"Only "+depth+" contracts at this exact ask. Reduce size; multi-level fills are not simulated."};
- return plan;
+ if(mode!=="DOLLARS"&&requestedQty>depth)return {valid:false,reason:"Only "+depth+" contracts at this best ask. Reduce size; multi-level fills are not simulated."};
+ const qty=mode==="DOLLARS"?Math.min(requestedQty,depth):requestedQty;
+ const plan=manualEntryPlan(quote,limitC,qty,available);if(!plan.valid)return plan;
+ return {...plan,limitedByDepth:qty<requestedQty,unspent:mode==="DOLLARS"?Math.max(0,amount-plan.cost):null};
 }
 function manualExitPlan(trade,quote,depth){
  if(!quote.valid)return {valid:false,reason:quote.reason};
@@ -867,7 +894,7 @@ function manualPositionMark(trade,market,book,quoteAt,now=Date.now()){
   if(!Number.isFinite(trade.pnl))return {valid:false,invested,reason:"Final outcome unavailable."};
   return {valid:true,invested,value:invested+trade.pnl,pnl:trade.pnl,returnPct:trade.pnl/invested*100,bid:trade.status==="CLOSED"?trade.exit:null,exitFee:trade.status==="CLOSED"?(trade.exitFee??0)*trade.qty:0,closed:true};
  }
- const quote=market?.ticker===trade.ticker?manualQuote(market,quoteAt,trade.direction,now):{valid:false,reason:"Matching market unavailable. Wait for official settlement."};
+ const quote=market?.ticker===trade.ticker?manualExecutableQuote(market,book,quoteAt,trade.direction,now):{valid:false,reason:"Matching market unavailable. Wait for official settlement."};
  const exit=manualExitPlan(trade,quote,manualTopDepth(book,trade.direction,"SELL",quote.bid));
  if(!exit.valid)return {valid:false,invested,bid:quote.valid?quote.bid:null,reason:exit.reason};
  const value=(exit.exit-exit.exitFee)*trade.qty;
@@ -878,7 +905,7 @@ function manualFocusTrade(trades,id,activeTicker=null){
 }
 function manualOrderAvailability(m,up,down,book){
  if(!m?.ticker)return {ready:false,status:"NO ACTIVE CONTRACT",reason:"No verified active Kalshi contract. Wait for the next contract."};
- if(!up.valid&&!down.valid)return {ready:false,status:"WAITING FOR QUOTE",reason:up.reason||down.reason||"No fresh two-sided quote."};
+ if(!up.valid&&!down.valid)return {ready:false,status:!book||!Array.isArray(book.yes_bids_top)||!Array.isArray(book.no_bids_top)?"WAITING FOR BOOK":"WAITING FOR QUOTE",reason:up.reason||down.reason||"No fresh two-sided quote."};
  const upDepth=up.valid?manualTopDepth(book,"UP","BUY",up.ask):0,downDepth=down.valid?manualTopDepth(book,"DOWN","BUY",down.ask):0;
  if(!upDepth&&!downDepth)return {ready:false,status:"WAITING FOR BOOK",reason:"Verified best-ask size unavailable for both sides; paper fills are blocked."};
  return {ready:true,status:"LIVE QUOTE",reason:"Choose UP or DOWN for the current contract.",upDepth,downDepth};
@@ -888,7 +915,7 @@ function resetManualOrderSelection(){
 }
 function openNewManualOrder(){
  resetManualOrderSelection();$("manualOrderForm").open=true;
- const m=manualMarket,availability=manualOrderAvailability(m,manualQuote(m,manualQuoteAt,"UP"),manualQuote(m,manualQuoteAt,"DOWN"),manualOrderBook);
+ const m=manualMarket,availability=manualOrderAvailability(m,manualExecutableQuote(m,manualOrderBook,manualQuoteAt,"UP"),manualExecutableQuote(m,manualOrderBook,manualQuoteAt,"DOWN"),manualOrderBook);
  manualNote(availability.ready?"New paper trade ready for "+m.ticker+". Select a side.":availability.reason,availability.ready?"info":"warn");
  updateManualEntry();
 }
@@ -912,7 +939,7 @@ function manualSettlePlan(trade,result){
 }
 function manualNote(text,kind="info"){const node=$("manualNote");node.textContent=text;node.dataset.kind=kind;$("manualManageNote").textContent=text;}
 function updateManualEntry(){
- const m=manualMarket;syncManualRollover(m);const up=manualQuote(m,manualQuoteAt,"UP"),down=manualQuote(m,manualQuoteAt,"DOWN"),availability=manualOrderAvailability(m,up,down,manualOrderBook);
+ const m=manualMarket;syncManualRollover(m);const up=manualExecutableQuote(m,manualOrderBook,manualQuoteAt,"UP"),down=manualExecutableQuote(m,manualOrderBook,manualQuoteAt,"DOWN"),availability=manualOrderAvailability(m,up,down,manualOrderBook);
  for(const [side,q] of [["Up",up],["Down",down]]){$("top"+side+"Ask").textContent=q.valid?price(q.ask):"—";$("top"+side+"Bid").textContent=q.valid?price(q.bid):"—";}
  $("liveContractLabel").textContent=m?.ticker||"Awaiting active contract";$("manualTicketState").textContent=availability.status;$("manualTicketState").className="pill "+(availability.ready?"live":"warn");
  $("manualTicker").textContent=m?.ticker||"Awaiting active Kalshi contract";$("manualTicketCash").textContent=money(manualTotals().available);
@@ -932,8 +959,8 @@ function updateManualEntry(){
  $("manualPreviewFill").textContent=plan.valid?price(plan.entry):"—";$("manualPreviewFee").textContent=plan.valid?money(plan.fee*plan.qty):"—";$("manualPreviewCost").textContent=plan.valid?money(plan.cost):"—";$("manualPreviewWin").textContent=plan.valid?"+"+money(plan.maxWin):"—";$("manualPreviewLoss").textContent=plan.valid?"−"+money(plan.cost):"—";
  $("manualOpenTrade").disabled=!plan.valid;
  $("manualOpenTrade").textContent=plan.valid?"Simulate BUY "+manualSelectedDirection+" · "+money(plan.cost):"Simulate buy";
- $("manualEntryEstimate").textContent=plan.valid?depth+" contracts visible at this ask · "+(manualAmountMode==="DOLLARS"?"rounded down to whole contracts":"order size verified"):(plan.reason||"Choose a side using fresh quotes.");
- $("manualQuoteState").textContent=availability.ready?"Live two-sided quote and visible ask size · "+new Date(manualQuoteAt).toLocaleTimeString()+" · quotes can move.":availability.reason;
+ $("manualEntryEstimate").textContent=plan.valid?depth+" contracts visible at this best ask · "+(plan.limitedByDepth?"Size limited to available liquidity; "+money(plan.unspent)+" unspent.":manualAmountMode==="DOLLARS"?"Whole contracts; "+money(plan.unspent)+" unspent.":"Order size verified.")+(quote.listingMismatch?" Live book quote used; listing quote differed.":""):(plan.reason||"Choose a side using fresh quotes.");
+ $("manualQuoteState").textContent=availability.ready?"Verified best bid/ask from current order book · "+new Date(manualQuoteAt).toLocaleTimeString()+" · quotes can move.":availability.reason;
  return {quote,plan};
 }
 function renderManualFocus(){
@@ -969,7 +996,7 @@ function renderManualSimulator(){
  $("manualAvailable").textContent=money(t.available);$("manualRealized").textContent=(t.pnl>=0?"+":"")+money(t.pnl);$("manualRealized").className=t.pnl>0?"up":t.pnl<0?"down":"";$("manualClosed").textContent=t.closed.length;$("manualWinRate").textContent=t.scored?(t.wins/t.scored*100).toFixed(1)+"%":"—";$("manualOpenCount").textContent=t.open.length;
  const positions=$("manualPositions");positions.replaceChildren();if(!t.open.length)positions.innerHTML='<p class="small">No simulated positions yet. Choose a side and quantity above.</p>';
  for(const trade of t.open){
-  const matching=m?.ticker===trade.ticker,quote=matching?manualQuote(m,manualQuoteAt,trade.direction):{valid:false,reason:"Matching market unavailable."},exit=manualExitPlan(trade,quote,manualTopDepth(manualOrderBook,trade.direction,"SELL",quote.bid));
+  const matching=m?.ticker===trade.ticker,quote=matching?manualExecutableQuote(m,manualOrderBook,manualQuoteAt,trade.direction):{valid:false,reason:"Matching market unavailable."},exit=manualExitPlan(trade,quote,manualTopDepth(manualOrderBook,trade.direction,"SELL",quote.bid));
   const row=document.createElement("div");row.className="manual-position";const head=document.createElement("div");head.className="manual-position-top";
   const name=document.createElement("strong");name.textContent=trade.direction+" · "+trade.ticker;name.className=trade.direction.toLowerCase();
   const state=document.createElement("span");state.className="pill "+(exit.valid?"live":"warn");state.textContent=exit.valid?"LIVE BID":Date.parse(trade.closeTime)<=Date.now()?"AWAITING SETTLEMENT":"OPEN · PAPER";head.append(name,state);row.append(head);
@@ -987,7 +1014,7 @@ function renderManualSimulator(){
  }
 }
 function chooseManualDirection(direction){
- const q=manualQuote(manualMarket,manualQuoteAt,direction);
+ const q=manualExecutableQuote(manualMarket,manualOrderBook,manualQuoteAt,direction);
  if(!q.valid){manualNote(q.reason,"warn");return;}
  manualSelectedDirection=direction;manualSelectedTicker=manualMarket.ticker;manualLimitEdited=false;$("manualEntryPrice").value=(q.ask*100).toFixed(1);manualNote(direction+" selected. Review the estimated fill before opening a simulated position.");updateManualEntry();
 }
@@ -1004,7 +1031,7 @@ function closeManualTrade(id){
  const trade=manualTrades.find(t=>t.id===id&&t.status==="OPEN");
  if(!trade)return;
  if(manualSettlementBusy.has(trade.ticker)||manualMarket?.ticker!==trade.ticker){manualNote("The matching open contract is unavailable. Wait for an official settlement.","warn");return;}
- const quote=manualQuote(manualMarket,manualQuoteAt,trade.direction),plan=manualExitPlan(trade,quote,manualTopDepth(manualOrderBook,trade.direction,"SELL",quote.bid));
+ const quote=manualExecutableQuote(manualMarket,manualOrderBook,manualQuoteAt,trade.direction),plan=manualExitPlan(trade,quote,manualTopDepth(manualOrderBook,trade.direction,"SELL",quote.bid));
  if(!plan.valid){manualNote(plan.reason,"warn");return;}
  Object.assign(trade,{status:"CLOSED",exit:plan.exit,exitFee:plan.exitFee,pnl:plan.pnl,closedAt:new Date().toISOString(),closeReason:"Sold at verified live bid "+price(plan.exit)});
  manualFocusId=trade.id;manualReceiptKey=null;$("manualOrderForm").open=true;resetManualOrderSelection();if(saveManualTrades())manualNote("Cashed out "+money((plan.exit-plan.exitFee)*trade.qty)+" at "+price(plan.exit)+" · net P/L "+(plan.pnl>=0?"+":"−")+money(Math.abs(plan.pnl))+".","success");
