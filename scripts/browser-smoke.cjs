@@ -95,7 +95,8 @@ async function scenario(owner, viewport) {
       await page.waitForFunction(()=>!document.querySelector("#manualFocusSell").disabled);
       const before=await page.locator("#chartSpotTick").textContent(),beforeRef=refReads;
       coreMode="stall";await page.evaluate(()=>{refresh();});
-      await page.waitForTimeout(3800);
+      // Poll intervals can legitimately miss a millisecond boundary and resume at the following tick.
+      await page.waitForFunction(prior=>document.querySelector("#chartSpotTick").textContent!==prior&&document.querySelector("#refresh").disabled,before,{timeout:8500});
       assert.notEqual(await page.locator("#chartSpotTick").textContent(),before);
       assert.ok(refReads>beforeRef,"reference polling blocked by core stall");
       await page.waitForFunction(()=>document.querySelector("#simpleAction").textContent==="WAIT");
@@ -106,7 +107,7 @@ async function scenario(owner, viewport) {
       assert.match(await page.locator("#chartSpotSource").textContent(),/contract last verified/);
       assert.equal(await page.locator("#liveSpotChart").evaluate(node=>node.style.opacity),"1");
       const stalePrice=await page.locator("#chartSpotTick").textContent();
-      await page.waitForTimeout(3500);assert.notEqual(await page.locator("#chartSpotTick").textContent(),stalePrice);
+      await page.waitForFunction(prior=>document.querySelector("#chartSpotTick").textContent!==prior&&document.querySelector("#simpleAction").textContent==="WAIT",stalePrice,{timeout:8500});assert.notEqual(await page.locator("#chartSpotTick").textContent(),stalePrice);
       coreMode="good";
       await page.waitForFunction(()=>!document.querySelector("#chartBuyUp").disabled,{}, {timeout:20_000});
       assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
