@@ -289,3 +289,31 @@ test('strict WAIT displays its actual concise abstention reason without fabricat
  assert.equal(lean.line,'DOWN LEAN · unconfirmed');assert.match(lean.detail,/Not a confirmed forecast or BUY/);
  assert.ok(script.includes('$("forecastHint").textContent=context.line'));
 });
+
+test('intermittent HTTP and explicit stale snapshots preserve last verified chart but disable every quote until recovery',()=>{
+ const nodes=new Proxy({}, {get:(o,k)=>o[k]??=({textContent:"",style:{},setAttribute(){},getBoundingClientRect(){return{width:700};}})});
+ const fixtureMarket={...market,floor_strike:90000};
+ const ctx=vm.createContext({Date,Math,Number,Map,JSON,money:String,chartDollarLabel:String,$:k=>nodes[k],window:{},liveSpotState:null,liveSpotMarket:null,snapshotDisplayStale:false,chartDisplayStale:false,manualMarket:null,manualOrderBook:null,manualQuoteAt:null,closeMs:null,openMs:null,localStorage:{setItem(){throw Error("Private source must never persist");}},renderManualSimulator(){nodes.manualOpenTrade.disabled=true;nodes.chartBuyUp.disabled=true;},renderResearchCandidate(){},tick(){nodes.countdown.textContent="11:00";}});
+ vm.runInContext(extract('function verifiedChartSpot(','function lightweightFeedDescription('),ctx);
+ const fresh={timestamp:new Date(now).toISOString(),kalshi:{ok:true,market:fixtureMarket},kalshi_reference:{ok:true,kind:'KALSHI_PERPS_REFERENCE',symbol:'BRTI',price:90123,time_ms:now,resolution_usd:1}};
+ assert.equal(ctx.snapshotFresh(fresh,now),true);
+ assert.equal(ctx.snapshotFresh({...fresh,snapshot_stale:true},now),false);
+ assert.equal(ctx.snapshotFresh({...fresh,timestamp:'no timestamp'},now),false);
+ assert.equal(ctx.snapshotFresh(fresh,now+10001),false);
+ assert.equal(ctx.snapshotFresh({...fresh,kalshi:{ok:false,market:fixtureMarket}},now),false);
+ ctx.renderChartSpot(fresh);assert.equal(nodes.chartNowLabel.textContent,'Now · reference');
+ assert.equal(ctx.liveSpotState.points.length,1);assert.equal(nodes.liveSpotChart.style.opacity,'1');
+ ctx.markSnapshotUnavailable('Snapshot unavailable',null,now+500);
+ assert.equal(nodes.chartNowLabel.textContent,'Last · reference');assert.match(nodes.chartSpotTick.textContent,/90123/);
+ assert.equal(ctx.liveSpotState.points.length,1);assert.equal(nodes.liveSpotChart.style.opacity,'.55');
+ assert.equal(ctx.manualQuoteAt,null);assert.equal(ctx.manualOrderBook,null);assert.equal(nodes.manualOpenTrade.disabled,true);
+ assert.equal(nodes.simpleAction.textContent,'WAIT');assert.match(nodes.countdownCaption.textContent,/last verified/);
+ assert.equal(nodes.countdown.textContent,'11:00');assert.equal(nodes.chartTargetGap.textContent,'—');
+ ctx.markSnapshotUnavailable('Snapshot stale',{...fresh,snapshot_stale:true},now+1000);
+ assert.equal(ctx.liveSpotState.points.length,1);
+ ctx.snapshotDisplayStale=false;ctx.renderChartSpot({...fresh,kalshi_reference:{...fresh.kalshi_reference,price:90125,time_ms:now+1000}});
+ assert.equal(nodes.chartNowLabel.textContent,'Now · reference');assert.equal(nodes.liveSpotChart.style.opacity,'1');
+ assert.equal(ctx.liveSpotState.points.length,2);
+ ctx.markSnapshotUnavailable('Snapshot stale',null,Date.parse(fixtureMarket.close_time)+1);
+ assert.equal(ctx.manualMarket,null);assert.match(nodes.countdownCaption.textContent,/Previous window/);
+});
