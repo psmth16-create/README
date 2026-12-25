@@ -1,6 +1,6 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
 import { VisitorAdmissions, visitorTicket, digestVisitorTicket, stableVisitorId, visitorPasswordIsValid, visitorClientKey, admissionCall, visitorStatus, sameOriginPost, boundedForm, visitorAllowed, accessLogin, visitorLogin, waitingPage, logoutPage, revokeRedirectScript, ownerAdmissionPanel, ownerAdmissionScript } from "./visitor-admission.js";
-import { PaperDecisionTape, collectPaperTape, readPaperTape } from "./paper-tape.js";
+import { PaperDecisionTape, collectPaperTape, readPaperTape, readPaperTapeHealth } from "./paper-tape.js";
 export { VisitorAdmissions, PaperDecisionTape };
 import { detectMarketFlip, applyMarketFlipProtection } from "./market-flip.js";
 import { createUsLiveShadowReader,US_RESEARCH_ID,US_RESEARCH_SOURCE } from "./us-research.js";
@@ -616,7 +616,7 @@ export default {async fetch(request,env,ctx){
     if(!isOwner)return accessLogin(true);
     return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b0e13"><title>Owner Console · BTC Dashboard</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;padding:24px 16px;background:radial-gradient(ellipse at top left,#1c2733,#0b0e13 60%);color:#f4f7fa;font:15px/1.55 system-ui,sans-serif}main{max-width:880px;margin:auto}.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#aab3be}h1{font-size:clamp(26px,5vw,38px);margin:.35em 0}.muted{color:#aab3be}.panel,.metric{background:linear-gradient(150deg,#151c25,#10151b);border:1px solid #303946;border-radius:18px;padding:18px}.panel{margin:20px 0}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}.metric small{display:block;color:#aab3be}.metric strong{display:block;font-size:clamp(24px,5vw,42px);line-height:1.25;margin-top:8px;font-variant-numeric:tabular-nums}.live{color:#68e3a4}button,a{color:#c8d7e8}button{border:1px solid #404c5d;border-radius:10px;background:#1e2834;padding:10px 14px;font:inherit;cursor:pointer}.toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.status{font-size:13px}.warn{color:#f6c477}.foot{font-size:12px}.links{display:flex;gap:16px;flex-wrap:wrap}@media(max-width:560px){.metrics{grid-template-columns:1fr}.metric{padding:14px}}
-</style></head><body><main><header><div class="eyebrow">Owner console · restricted</div><h1>Dashboard administration</h1><p class="muted">Owner-only audience analytics and system controls.</p></header>${ownerAdmissionPanel}<section class="panel" aria-labelledby="audience"><div class="toolbar"><h2 id="audience" style="margin:0;flex:1">Live audience</h2><button id="refreshAudience" type="button">Refresh</button></div><div class="metrics"><div class="metric"><small>Active browsers · last 2 minutes</small><strong id="activeVisitors" class="live">—</strong></div><div class="metric"><small>New browsers today · UTC</small><strong id="todayVisitors">—</strong></div><div class="metric"><small>Recorded browsers · total</small><strong id="totalVisitors">—</strong></div></div><div id="audienceStatus" class="status muted" aria-live="polite">Loading verified counts…</div><p class="muted foot">Approximate active browser count, not unique people or account activity. Only an anonymous random browser ID and first/last seen timestamps are stored. Hidden dashboard tabs do not send recurring heartbeats. No visitor identities, credentials or raw IDs are displayed.</p></section><section class="panel"><h2>Deployment & runtime</h2><p class="muted">Cloudflare Worker, static assets and D1 persistent storage. Trading remains paper-only. Dashboard viewing requires either the owner login or the owner's explicit visitor approval. Audience counts and access controls are owner-only.</p><div class="links"><a href="/">Open dashboard</a><a href="/api/health">View collector health</a><a href="/api/paper-tape">Independent paper decision tape (JSON)</a><a href="/auth/logout">Sign out</a></div></section></main><script>
+</style></head><body><main><header><div class="eyebrow">Owner console · restricted</div><h1>Dashboard administration</h1><p class="muted">Owner-only audience analytics and system controls.</p></header>${ownerAdmissionPanel}<section class="panel" aria-labelledby="audience"><div class="toolbar"><h2 id="audience" style="margin:0;flex:1">Live audience</h2><button id="refreshAudience" type="button">Refresh</button></div><div class="metrics"><div class="metric"><small>Active browsers · last 2 minutes</small><strong id="activeVisitors" class="live">—</strong></div><div class="metric"><small>New browsers today · UTC</small><strong id="todayVisitors">—</strong></div><div class="metric"><small>Recorded browsers · total</small><strong id="totalVisitors">—</strong></div></div><div id="audienceStatus" class="status muted" aria-live="polite">Loading verified counts…</div><p class="muted foot">Approximate active browser count, not unique people or account activity. Only an anonymous random browser ID and first/last seen timestamps are stored. Hidden dashboard tabs do not send recurring heartbeats. No visitor identities, credentials or raw IDs are displayed.</p></section><section class="panel" aria-labelledby="tapeHeading"><div class="toolbar"><h2 id="tapeHeading" style="margin:0;flex:1">Independent paper decisions</h2><button type="button" id="refreshTape">Refresh results</button></div><p class="foot muted">Last 3 days · First directional forecast per contract, and first eligible hypothetical one-unit BUY at the recorded quote. Pre-D1 learning/risk gate; no actual trades, orders or fills.</p><div class="metrics"><div class="metric"><small>Forecast correct / wrong</small><strong id="tapeScore">—</strong><small id="tapeAccuracy">Awaiting finalized results</small></div><div class="metric"><small>Directional coverage</small><strong id="tapeCoverage">—</strong><small id="tapeWindows">Observed contracts only</small></div><div class="metric"><small>Hypothetical net</small><strong id="tapeNet">—</strong><small id="tapeBuys">No real fills</small></div></div><p id="tapeStatus" class="status muted" aria-live="polite">Loading independent observations…</p><p class="foot"><a href="/api/paper-tape">View owner-only decision details</a></p></section><section class="panel"><h2>Deployment & runtime</h2><p class="muted">Cloudflare Worker, static assets and D1 persistent storage. Trading remains paper-only. Dashboard viewing requires either the owner login or the owner's explicit visitor approval. Audience counts and access controls are owner-only.</p><div class="links"><a href="/">Open dashboard</a><a href="/api/health">View collector health</a><a href="/api/paper-tape">Independent paper decision tape (JSON)</a><a href="/auth/logout">Sign out</a></div></section></main><script>
 const el=id=>document.getElementById(id);let reading=false,hasCounts=false;const fmt=n=>Number.isFinite(n)?n.toLocaleString():"—";
 async function refreshAudience(){if(reading)return;reading=true;try{
 const response=await fetch("/api/visitors/stats",{cache:"no-store",credentials:"same-origin"}),d=await response.json();
@@ -625,6 +625,28 @@ el("activeVisitors").textContent=fmt(d.active);el("todayVisitors").textContent=f
 el("audienceStatus").className="status muted";el("audienceStatus").textContent="Active as of "+new Date(d.as_of).toLocaleTimeString()+" · totals as of "+new Date(d.totals_as_of||d.as_of).toLocaleTimeString()+".";
 }catch(e){el("audienceStatus").className="status warn";el("audienceStatus").textContent=(hasCounts?"Last verified counts retained; no fresh audience count. ":"Audience count unavailable. ")+e.message;}finally{reading=false;}}
 el("refreshAudience").addEventListener("click",refreshAudience);refreshAudience();setInterval(()=>{if(document.visibilityState!=="hidden")refreshAudience()},45000);document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="hidden")refreshAudience()});
+let tapeBusy=false;
+async function refreshTape(){
+ if(tapeBusy)return;tapeBusy=true;
+ try{
+  const response=await fetch("/api/paper-tape",{cache:"no-store",credentials:"same-origin"}),d=await response.json();
+  if(!response.ok||d.ok!==true)throw Error("Independent tape unavailable.");
+  const f=d.summary?.first_forecast_per_contract||{},b=d.summary?.first_quote_eligible_buy_per_contract||{};
+  const pct=n=>Number.isFinite(n)?(100*n).toFixed(1)+"%":"—";
+  el("tapeScore").textContent=Number.isFinite(f.correct)&&Number.isFinite(f.wrong)?f.correct+" / "+f.wrong:"—";
+  el("tapeAccuracy").textContent="Finalized accuracy: "+pct(f.accuracy);
+  el("tapeCoverage").textContent=pct(f.coverage);
+  el("tapeWindows").textContent=(f.directional??0)+" directional / "+(d.summary?.contracts??0)+" observed windows";
+  el("tapeNet").textContent=Number.isFinite(b.hypothetical_net)?(b.hypothetical_net>=0?"+":"-")+"$"+Math.abs(b.hypothetical_net).toFixed(2):"—";
+  el("tapeBuys").textContent=(b.settled??0)+" finalized hypothetical buys";
+  const t=d.latest_observation_at;
+  el("tapeStatus").className=Number.isFinite(t)&&Date.now()-t<180000?"status muted":"status warn";
+  el("tapeStatus").textContent=(Number.isFinite(t)?"Latest observation: "+new Date(t).toLocaleString()+(Date.now()-t>=180000?" · stale":""):"No recorded observations yet")+". Recorded gap minutes: "+(d.gap_minutes??0)+".";
+ }catch{
+  el("tapeStatus").className="status warn";el("tapeStatus").textContent="Independent tape unavailable. No new results confirmed.";
+ }finally{tapeBusy=false;}
+}
+el("refreshTape").addEventListener("click",refreshTape);refreshTape();
 ${ownerAdmissionScript}
 </script></body></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"same-origin"}});
   }
@@ -677,6 +699,7 @@ ${ownerAdmissionScript}
   }
   if(url.pathname==="/api/health"){
     if(healthCache&&Date.now()-healthCacheAt<60000)return json({...healthCache,cached:true});
+    const tapeHealth=await readPaperTapeHealth(env);
     let database=false,database_error=null,tracking=null,database_usage=null,latestRun=null,tracking_schema_ready=false;
     try{
       if(!env.DB)throw new Error("D1 database binding DB is unavailable.");
@@ -696,6 +719,8 @@ ${ownerAdmissionScript}
     }catch(e){database_error=String(e.message||e);database=false;}
     const admissions=await admissionCall(env,"/availability");
     healthCache={ok:true,visitor_admission_available:admissions.data.ok===true,system_status:database&&tracking?.status==="HEALTHY"?"HEALTHY":"DEGRADED",service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database,tracking_schema_ready,database_error,tracking,database_usage,latest_run:latestRun};
+    healthCache.paper_tape=tapeHealth;
+    if(tapeHealth.status!=="HEALTHY")healthCache.system_status="DEGRADED";
     healthCacheAt=Date.now();
     return json(healthCache);
   }

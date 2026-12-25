@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
-import {classifyResearchHealth,safeHistoryIssue} from "../scripts/health-status.mjs";
+import {classifyResearchHealth,safeHistoryIssue,classifyTapeHealth} from "../scripts/health-status.mjs";
 test("research health distinguishes the scheduled window, collecting and provider failure without disclosing private details",()=>{
  const candidate={mode:"SHADOW_ONLY",ticker:"PRIVATE-TICKER",direction:"DOWN",ask:0.7,reason:"secret strategy"};
  assert.equal(classifyResearchHealth({...candidate,status:"WAIT_FOR_WINDOW"}).status,"PASS");
@@ -37,4 +37,14 @@ test("quota bootstrap creates report table twice without existing ledgers or an 
  db.exec(bootstrap);
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM dashboard_reports").get().n,1);
  db.close();
+});
+
+test("independent tape monitor classification warns about empty, stale, gaps or unavailable, without raw data",()=>{
+ const now=Date.now(),base={ok:true,status:"HEALTHY",latest_observation_at:now-1000,private:"secret KXBTC direction DOWN"};
+ assert.equal(classifyTapeHealth(base,now).status,"PASS");
+ for(const status of ["COLLECTING","EMPTY","STALE","GAP","UNAVAILABLE","UNKNOWN"]){
+  const result=classifyTapeHealth({...base,status},now);assert.equal(result.status,"WARN");assert.doesNotMatch(JSON.stringify(result),/secret|KXBTC|DOWN/);
+ }
+ assert.equal(classifyTapeHealth({...base,latest_observation_at:now-180000},now).status,"WARN");
+ assert.equal(classifyTapeHealth({...base,latest_observation_at:null},now).status,"WARN");assert.equal(classifyTapeHealth(null,now).status,"WARN");
 });

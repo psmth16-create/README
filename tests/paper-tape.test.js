@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {PaperDecisionTape,tapeObservation,collectPaperTape,readPaperTape} from "../src/paper-tape.js";
+import {PaperDecisionTape,tapeObservation,collectPaperTape,readPaperTape,readPaperTapeHealth} from "../src/paper-tape.js";
 import {evaluatePaperEntry} from "../src/trade-decision.js";
 import worker from "../src/index.js";
 const MIN=60000,ticker="KXBTC15M-26DEC251345-45";
@@ -56,7 +56,7 @@ test("retention prunes contracts and pending keys; unavailable storage cannot in
  const {env,map}=envFor(),realNow=Date.now;let now=Math.floor(realNow()/MIN)*MIN,open=now;Date.now=()=>now;
  try{
   await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));
-  assert.equal(map.size,2);now+=4*86400000;await collectPaperTape(env,null,async()=>({}));
+  assert.equal(map.size,3);now+=4*86400000;await collectPaperTape(env,null,async()=>({}));
   assert.equal((await readPaperTape(env)).summary.contracts,0);assert.equal([...map.keys()].filter(k=>k.startsWith("p:")).length,0);
   assert.equal((await collectPaperTape({},null,async()=>({}))).ok,false);
   assert.equal((await readPaperTape({})).ok,false);
@@ -73,4 +73,38 @@ test("owner-only read route: no public/monitor access, owner can read with no D1
  const r=await fetch("/api/paper-tape",{headers});assert.equal(r.status,200);assert.equal(r.headers.get("Cache-Control"),"private, no-store");assert.equal((await r.json()).mode,"PAPER_OBSERVATION_ONLY");
  assert.equal((await fetch("/api/paper-tape",{headers,method:"POST"})).status,405);
  delete env.PAPER_DECISION_TAPE;assert.equal((await fetch("/api/paper-tape",{headers})).status,503);
+});
+
+test("tape health is one-row metadata only; empty/grace/gap/stale/failure and duplicate captures",async()=>{
+ const {env,map}=envFor(),realNow=Date.now;let now=Math.floor(realNow()/MIN)*MIN,open=now;Date.now=()=>now;
+ try{
+  const empty=await readPaperTapeHealth(env);assert.equal(empty.status,"EMPTY");assert.equal(map.size,0);
+  await collectPaperTape(env,null,async()=>({}));assert.equal((await readPaperTapeHealth(env)).status,"COLLECTING");
+  now+=6*MIN;assert.equal((await readPaperTapeHealth(env)).status,"EMPTY");
+  await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));
+  const h=await readPaperTapeHealth(env);assert.equal(h.status,"HEALTHY");assert.equal(h.observations_recorded,1);assert.equal(h.latest_observation_at,now);
+  assert.doesNotMatch(JSON.stringify(h),/KXBTC|DOWN|UP|0.42|87500|evidence|quote|visitor/);
+  await collectPaperTape(env,makeSnapshot(now,open,"DOWN"),async()=>({}));assert.equal((await readPaperTapeHealth(env)).observations_recorded,1);
+  now+=MIN;await collectPaperTape(env,null,async()=>({}));assert.equal((await readPaperTapeHealth(env)).status,"GAP");
+  now+=3*MIN;assert.equal((await readPaperTapeHealth(env)).status,"STALE");
+  assert.equal((await readPaperTapeHealth({})).status,"UNAVAILABLE");
+  // A direct health probe cannot scan the tape or change state.
+  let reads=0;const direct=new PaperDecisionTape({storage:{get:async k=>{assert.equal(k,"health");reads++;return map.get(k);},list(){throw Error("forbidden scan")},put(){throw Error("forbidden write")}}});
+  assert.equal((await direct.fetch(new Request("https://paper-tape.internal/health"))).status,200);assert.equal(reads,1);
+ }finally{Date.now=realNow;}
+});
+test("authenticated monitor health contains coarse paper tape only and owner console has read-only summary",async()=>{
+ const {env}=envFor();
+ Object.assign(env,{AUTH_SECRET:"unit-test-long-secret-health",ADMIN_PASSWORD:"test-admin-password",MONITOR_TOKEN:"test-monitor-secret"});
+ const now=Date.now(),open=Math.floor(now/MIN)*MIN;
+ await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));
+ const origin="https://dashboard.example",fetch=(p,init)=>worker.fetch(new Request(origin+p,init),env,{});
+ assert.equal((await fetch("/api/health")).status,401);
+ const h=await (await fetch("/api/health",{headers:{Authorization:"Bearer "+env.MONITOR_TOKEN}})).json();
+ assert.equal(h.paper_tape.status,"HEALTHY");assert.equal(h.paper_tape.observations_recorded,1);assert.doesNotMatch(JSON.stringify(h.paper_tape),/KXBTC|DOWN|UP|0.42|87500|evidence|quote|visitor/);
+ assert.equal((await fetch("/api/paper-tape",{headers:{Authorization:"Bearer "+env.MONITOR_TOKEN}})).status,401);
+ const login=await fetch("/auth/admin",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({password:env.ADMIN_PASSWORD})});
+ const headers={Cookie:login.headers.get("Set-Cookie").split(";")[0]};
+ const admin=await (await fetch("/admin",{headers})).text();assert.match(admin,/Independent paper decisions/);assert.match(admin,/Pre-D1 learning\/risk gate; no actual trades/);assert.match(admin,/refreshTape/);
+ assert.doesNotMatch(await (await fetch("/admin")).text(),/Independent paper decisions/);
 });

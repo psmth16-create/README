@@ -20,3 +20,13 @@ export function safeHistoryIssue(value){
  if(/no verified dashboard report|next verified dashboard report/i.test(message))return "Waiting for next verified dashboard report.";
  return "History unavailable; inspect authorized deployment diagnostics.";
 }
+// Fixed messages only; never echo contract data, errors or the DO response.
+export function classifyTapeHealth(tape,now=Date.now()){
+ if(!tape||tape.ok!==true)return {status:"WARN",detail:"Independent paper decision tape unavailable."};
+ if(tape.status==="COLLECTING")return {status:"WARN",detail:"Independent tape started; waiting for its first observation."};
+ if(tape.status==="EMPTY"||!Number.isFinite(tape.latest_observation_at))return {status:"WARN",detail:"Independent tape has no confirmed observations after startup."};
+ if(tape.status==="STALE"||now-tape.latest_observation_at>=180000||tape.latest_observation_at>now+60000)return {status:"WARN",detail:"Independent paper tape observation is stale or invalid."};
+ if(tape.status==="GAP")return {status:"WARN",detail:"Independent tape recorded a missing or invalid market snapshot."};
+ if(tape.status!=="HEALTHY")return {status:"WARN",detail:"Independent paper tape status is unrecognized."};
+ return {status:"PASS",detail:"Independent paper tape observation is fresh."};
+}
