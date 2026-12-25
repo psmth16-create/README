@@ -9,7 +9,8 @@ function frame(cs){const c=cs.slice().sort((a,b)=>a.time-b.time),cl=c.map(x=>x.c
 const macd=(xs)=>{if(xs.length<35)return null;const fast=[],slow=[];for(let i=0;i<xs.length;i++){fast.push(ema(xs.slice(0,i+1),12));slow.push(ema(xs.slice(0,i+1),26));}const line=fast.map((v,i)=>v===null||slow[i]===null?null:v-slow[i]);const valid=line.filter(Number.isFinite);const signal=ema(valid,9);const value=line.at(-1);return value===null||signal===null?null:{line:value,signal,histogram:value-signal};};
 function zones(cs){const out=[];for(let i=Math.max(2,cs.length-30);i<cs.length-2;i++){const c=cs[i],p=cs[i-1],n=cs[i+1];const body=Math.abs(c.close-c.open),range=Math.max(c.high-c.low,1e-9);const bullish=c.close>c.open&&body/range>.55&&c.close>p.high&&c.close>n.high;const bearish=c.close<c.open&&body/range>.55&&c.close<p.low&&c.close<n.low;if(bullish)out.push({type:"DEMAND",low:c.low,high:Math.min(c.open,c.close),time:c.time});if(bearish)out.push({type:"SUPPLY",low:Math.max(c.open,c.close),high:c.high,time:c.time});}return out.slice(-6);}
 function divergence(cs,period=24){if(cs.length<period)return {bullish:false,bearish:false};const a=cs.slice(-period,-Math.floor(period/2)),b=cs.slice(-Math.floor(period/2));const lo=x=>Math.min(...x.map(c=>c.low)),hi=x=>Math.max(...x.map(c=>c.high));const rA=rsi(a.map(c=>c.close)),rB=rsi(b.map(c=>c.close));return {bullish:lo(b)<lo(a)&&rB!==null&&rA!==null&&rB>rA+3,bearish:hi(b)>hi(a)&&rB!==null&&rA!==null&&rB<rA-3};}
-\nfunction analyzeMarket({candles=[],market=null,now=Date.now()}={}){
+
+function analyzeMarket({candles=[],market=null,now=Date.now()}={}){
  const clean=candles.filter(c=>[c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)&&c.time+60000<=now).sort((a,b)=>a.time-b.time);
  const wait=(reason)=>({direction:"WAIT",setup:"NONE",confidence:null,confidence_type:"not_available",reasons:[reason],data_points:clean.length,main:{direction:"WAIT"},scalp:{direction:"WAIT"},executable:false,mode:"PAPER_ONLY"});
  if(clean.length<35)return wait("Insufficient completed one-minute candles.");
@@ -28,7 +29,11 @@ function divergence(cs,period=24){if(cs.length<period)return {bullish:false,bear
  const reasons=[];let direction="WAIT",setup="NONE",score=0;
  if(upTrend){score+=2;reasons.push("1m, 3m, 5m and 15m EMA 9/21 trends aligned upward.");}
  if(downTrend){score+=2;reasons.push("1m, 3m, 5m and 15m EMA 9/21 trends aligned downward.");}
- if(mac?.histogram>0){score++;reasons.push("1m MACD histogram is positive.");}\n if(mac?.histogram<0){score++;reasons.push("1m MACD histogram is negative.");}\n if(div.bullish){score++;reasons.push("Bullish RSI divergence detected; reversal still requires price confirmation.");}\n if(div.bearish){score++;reasons.push("Bearish RSI divergence detected; reversal still requires price confirmation.");}\n if(upBreak){score+=2;reasons.push("Completed 1m candle broke the prior 10-candle high with at least 1.2x average volume.");}
+ if(mac?.histogram>0){score++;reasons.push("1m MACD histogram is positive.");}
+ if(mac?.histogram<0){score++;reasons.push("1m MACD histogram is negative.");}
+ if(div.bullish){score++;reasons.push("Bullish RSI divergence detected; reversal still requires price confirmation.");}
+ if(div.bearish){score++;reasons.push("Bearish RSI divergence detected; reversal still requires price confirmation.");}
+ if(upBreak){score+=2;reasons.push("Completed 1m candle broke the prior 10-candle high with at least 1.2x average volume.");}
  if(downBreak){score+=2;reasons.push("Completed 1m candle broke the prior 10-candle low with at least 1.2x average volume.");}
  if(upSweep){score++;reasons.push("Downside sweep reclaimed above the prior range low.");}
  if(downSweep){score++;reasons.push("Upside sweep rejected below the prior range high.");}
@@ -40,7 +45,8 @@ function divergence(cs,period=24){if(cs.length<period)return {bullish:false,bear
  else if(downSweep&&one.ema9<one.ema21&&r1<50){direction="DOWN";setup="REVERSAL REJECTION";score=Math.max(score,3);}
  else reasons.push("No confirmed main setup; wait for displacement, volume confirmation and multi-timeframe alignment.");
  if(seconds!==null&&seconds<90){direction="WAIT";setup="NONE";reasons.push("Main entry blocked: under 90 seconds remain.");}
- const nearestDemand=supplyDemand.filter(z=>z.type==="DEMAND").at(-1)||null,nearestSupply=supplyDemand.filter(z=>z.type==="SUPPLY").at(-1)||null;\n const scalpDir=upBreak||upSweep?"UP":downBreak||downSweep?"DOWN":"WAIT";
+ const nearestDemand=supplyDemand.filter(z=>z.type==="DEMAND").at(-1)||null,nearestSupply=supplyDemand.filter(z=>z.type==="SUPPLY").at(-1)||null;
+ const scalpDir=upBreak||upSweep?"UP":downBreak||downSweep?"DOWN":"WAIT";
  const scalp={direction:scalpDir,setup:upBreak||downBreak?"1m RANGE BREAK":upSweep||downSweep?"1m SWEEP/RECLAIM":"NONE",trigger:scalpDir==="UP"?priorHigh:scalpDir==="DOWN"?priorLow:null,invalidation:scalpDir==="UP"?last.low:scalpDir==="DOWN"?last.high:null,warning:"Separate fast setup; lower confirmation than the main 15m direction."};
  if(seconds!==null&&seconds<45){scalp.direction="WAIT";scalp.setup="NONE";scalp.warning="Scalp blocked: under 45 seconds remain.";}
  const invalidation=direction==="UP"?Math.min(last.low,prev.low):direction==="DOWN"?Math.max(last.high,prev.high):null;
