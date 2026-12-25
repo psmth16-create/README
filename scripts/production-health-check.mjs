@@ -14,10 +14,15 @@ async function read(path) {
 }
 
 const failures = [];
+const warnings = [];
 const report = { checked_at: new Date().toISOString(), target: base, checks: [] };
 function check(name, ok, detail) {
   report.checks.push({ name, status: ok ? "PASS" : "FAIL", detail });
   if (!ok) failures.push(name + ": " + detail);
+}
+function warn(name, detail) {
+  report.checks.push({ name, status: "WARN", detail });
+  warnings.push(name + ": " + detail);
 }
 
 try {
@@ -35,16 +40,28 @@ try {
   check("Completed candle feed", snapshot.candles?.ok === true && Number(snapshot.candles.count) >= 35, "count=" + snapshot.candles?.count + "; source=" + snapshot.candles?.source + "; error=" + snapshot.candles?.error);
   check("Signal engine", !!snapshot.signal && ["UP", "DOWN", "WAIT"].includes(snapshot.signal.direction), "direction=" + snapshot.signal?.direction + "; mode=" + snapshot.signal?.mode);
 
-  const performance = await read("/api/performance");
-  check("Performance endpoint", performance.ok === true && !!performance.summary, performance.error || "summary returned");
-  check("Learning feedback", performance.learning?.model === "SETTLEMENT_FEEDBACK_V2", "model=" + performance.learning?.model);
+  // Performance history is a secondary D1-backed feature. A quota or temporary
+  // history failure must not hide a healthy live market feed, but it is reported.
+  try {
+    const performance = await read("/api/performance");
+    check("Performance endpoint", performance.ok === true && !!performance.summary, performance.error || "summary returned");
+    if (performance.ok === true && performance.summary) {
+      check("Learning feedback", performance.learning?.model === "SETTLEMENT_FEEDBACK_V2", "model=" + performance.learning?.model);
+    } else {
+      warn("Learning feedback", "Skipped because the performance summary is unavailable.");
+    }
+  } catch (error) {
+    warn("Performance / learning history", String(error?.message || error));
+  }
 } catch (error) {
   failures.push("Monitor execution: " + String(error?.stack || error));
   report.execution_error = String(error?.message || error);
 }
 
 report.ok = failures.length === 0;
+report.degraded = warnings.length > 0;
 console.log(JSON.stringify(report, null, 2));
+if (warnings.length) console.warn("\nPRODUCTION HEALTH CHECK DEGRADED\n" + warnings.join("\n"));
 if (failures.length) {
   console.error("\nPRODUCTION HEALTH CHECK FAILED\n" + failures.join("\n"));
   process.exitCode = 1;
