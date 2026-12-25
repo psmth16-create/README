@@ -79,6 +79,20 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  const downRetest=!!prev&&prev.close<priorLow&&last.high>=priorLow&&last.close<priorLow;
  const closeTime=market?.close_time?Date.parse(market.close_time):null,seconds=Number.isFinite(closeTime)?Math.max(0,Math.floor((closeTime-now)/1000)):null;
  const forecast=predictiveRead(clean,now,Number.isFinite(closeTime)?closeTime:null);
+ // Live spot pressure is displayed separately from confirmed-candle entry.
+ // It can refresh the watch direction sooner, but never approves an entry.
+ const liveSpotPrices=[spotFeeds?.binance,spotFeeds?.coinbase,spotFeeds?.kraken].filter(x=>x?.ok&&Number.isFinite(x.price)&&x.price>0).map(x=>x.price).sort((a,b)=>a-b);
+ const liveSpot=liveSpotPrices.length?liveSpotPrices[Math.floor(liveSpotPrices.length/2)]:null;
+ const liveMovePct=liveSpot!==null?(liveSpot/last.close-1)*100:null;
+ const liveThresholdPct=.04;
+ const liveUpVotes=liveSpotPrices.filter(p=>(p/last.close-1)*100>=liveThresholdPct).length;
+ const liveDownVotes=liveSpotPrices.filter(p=>(p/last.close-1)*100<=-liveThresholdPct).length;
+ const liveBias=liveUpVotes>=2?"UP":liveDownVotes>=2?"DOWN":null;
+ forecast.live_price=liveSpot;
+ forecast.live_move_pct=liveMovePct===null?null:Number(liveMovePct.toFixed(4));
+ forecast.live_bias=liveBias;
+ forecast.live_pressure=liveBias?(liveBias+" pressure confirmed by "+Math.max(liveUpVotes,liveDownVotes)+" live spot feeds; entry still requires a completed 1m candle and Kalshi checks."):"No decisive live spot pressure; use the completed-candle forecast.";
+ if(liveBias)forecast.watch_direction=liveBias;
  const reasons=[],bull=[],bear=[];let direction="WAIT",setup="NONE",score=0;
  if(upTrend)bull.push("All four completed timeframes (1m/3m/5m/15m) have EMA9 above EMA21.");
  if(downTrend)bear.push("All four completed timeframes (1m/3m/5m/15m) have EMA9 below EMA21.");
