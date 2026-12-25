@@ -131,11 +131,8 @@ async function persistSessionForecast(env,d){
  }
  const row=await env.DB.prepare("SELECT ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,status,result,won,settled_at FROM session_forecasts WHERE ticker=?").bind(m.ticker).first();
  if(row){
+  // The session forecast is locked for settlement tracking only. Keep the live entry signal independent.
   s.locked_forecast=row;
-  const riskBlock=(s.reasons||[]).find(reason=>/spot feeds disagree|order-book pressure strongly conflicts|No verified active Kalshi contract window/i.test(reason))||null;
-  const confirmedEntryDirection=s.direction===row.direction?row.direction:null;
-  s.paper_entry=evaluatePaperEntry({direction:confirmedEntryDirection,market:m,secondsRemaining:s.seconds_remaining,blockedReason:riskBlock});
-  s.paper_executable=s.paper_entry.eligible;
  }
  return row||null;
 }
