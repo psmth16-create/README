@@ -7,7 +7,7 @@ const script=html.slice(html.lastIndexOf('<script>')+8,html.lastIndexOf('</scrip
 const context=vm.createContext({Date,Number,Math,Map,Set,price:n=>String(n),money:n=>String(n)});
 const extract=(start,end)=>script.slice(script.indexOf(start),script.indexOf(end));
 vm.runInContext('const MANUAL_FRESH_MS=10000,LOCAL_DECISION_MAX=200;'+script.split('\n').filter(l=>l.startsWith('function asDollars(')||l.startsWith('function takerFeePerContract(')).join('\n')+extract('function manualQuote(','function manualNote(')+extract('function localDecisionCandidate(','let localDecisionStorage')+extract('function compactDecisionLabel(','function renderSimpleOverview('),context);
-const {manualQuote,manualEntryPlan,manualClosePlan,manualSettlePlan,localDecisionCandidate,localDecisionFirst,localDecisionOutcome,localDecisionTotals,manualTopDepth,manualTicketPlan,manualExitPlan,compactDecisionLabel}=context;
+const {manualQuote,manualEntryPlan,manualClosePlan,manualSettlePlan,localDecisionCandidate,localDecisionFirst,localDecisionOutcome,localDecisionTotals,manualTopDepth,manualTicketPlan,manualExitPlan,compactDecisionLabel,manualPositionMark,manualFocusTrade}=context;
 const now=Date.now(), market={ticker:'KXBTC15M-26DEC251230-30',open_time:new Date(now-60000).toISOString(),close_time:new Date(now+600000).toISOString(),yes_bid_dollars:0.59,yes_ask_dollars:0.62,no_bid_dollars:0.38,no_ask_dollars:0.41};
 test('manual simulation respects live ask, limit, fees and cash',()=>{
  const q=manualQuote(market,now,'UP',now);
@@ -95,4 +95,40 @@ test('real rain is silent, decorative and motion-sensitive without synthetic ove
  assert.match(html,/@media\(prefers-reduced-motion:reduce\)\{#rainGlass\{display:none!important\}\}/);
  assert.ok(script.includes('video.pause()'));
  assert.ok(script.includes('video.muted=true'));
+});
+
+test('position mark uses matching verified bid, executable depth and both estimated fees',()=>{
+ const trade={id:'position1',ticker:market.ticker,status:'OPEN',direction:'UP',qty:10,entry:.62,entryFee:.02};
+ const book={yes_bids_top:[[.59,10]],yes_asks_top:[[.62,15]]};
+ const mark=manualPositionMark(trade,market,book,now,now);
+ assert.equal(mark.valid,true);assert.ok(Math.abs(mark.invested-6.4)<1e-9);
+ assert.ok(Math.abs(mark.value-5.7)<1e-9);assert.ok(Math.abs(mark.pnl-(-.7))<1e-9);
+ assert.ok(Math.abs(mark.returnPct-(-10.9375))<1e-9);assert.equal(mark.exitFee,.2);
+ assert.equal(manualPositionMark(trade,market,{yes_bids_top:[[.59,9]]},now,now).valid,false);
+ assert.equal(manualPositionMark(trade,market,book,now-20000,now).valid,false);
+ assert.equal(manualPositionMark(trade,{...market,ticker:'KXBTC15M-OTHER'},book,now,now).valid,false);
+ const closed=manualPositionMark({...trade,status:'CLOSED',exit:.59,exitFee:.02,pnl:-.7},null,null,null,now);
+ assert.equal(closed.closed,true);assert.ok(Math.abs(closed.value-5.7)<1e-9);
+ assert.equal(manualFocusTrade([trade,{...trade,id:'new'}],null).id,'new');
+ assert.equal(manualFocusTrade([trade,{...trade,id:'new'}],'position1').id,'position1');
+});
+test('buy receipt focuses the exact new order immediately and cash-out closes that same position',()=>{
+ const nodes={manualOrderForm:{open:true}};
+ let renders=0, persisted=0, note='';
+ const vmctx=vm.createContext({Date,Math,Map,Set,Number,money:n=>String(n),price:n=>String(n),$:(id)=>nodes[id],renderManualSimulator:()=>{renders++;},saveManualTrades:()=>{persisted++;return true;},manualNote:(s)=>{note=s;},manualQuote,manualExitPlan,manualTopDepth,updateManualEntry:()=>({plan:{valid:true,qty:10,entry:.62,fee:.02,cost:6.4}}),manualMarket:market,manualOrderBook:{yes_bids_top:[[.59,10]]},manualQuoteAt:now,manualSelectedDirection:'UP',manualSelectedTicker:market.ticker,manualTrades:[],manualFocusId:null,manualSettlementBusy:new Map()});
+ vm.runInContext(extract('function openManualTrade(','async function settleManualTrade('),vmctx);
+ vmctx.openManualTrade();
+ assert.equal(vmctx.manualTrades.length,1);const trade=vmctx.manualTrades[0];
+ assert.equal(vmctx.manualFocusId,trade.id);assert.equal(nodes.manualOrderForm.open,false);assert.equal(trade.status,'OPEN');assert.match(note,/Simulated BUY UP/);assert.equal(renders,1);assert.equal(persisted,1);
+ vmctx.closeManualTrade(trade.id);assert.equal(trade.status,'CLOSED');assert.equal(renders,2);assert.equal(persisted,2);assert.match(note,/Cashed out/);
+ vmctx.closeManualTrade(trade.id);assert.equal(renders,2);assert.equal(persisted,2);
+});
+test('TradingView widget is isolated from the private parent and internal chart stays available',()=>{
+ const frame=html.match(/<iframe id="tradingViewFrame"[^>]+>/)?.[0];
+ assert.ok(frame);assert.match(frame,/sandbox="allow-scripts"/);assert.match(frame,/credentialless/);assert.match(frame,/referrerpolicy="no-referrer"/);
+ assert.doesNotMatch(frame,/allow-same-origin|allow-top-navigation|allow-forms/);
+ assert.match(frame,/embed-widget-advanced-chart\.js/);assert.match(frame,/COINBASE:BTCUSD/);assert.match(frame,/&quot;interval&quot;:&quot;1&quot;/);assert.match(frame,/&quot;theme&quot;:&quot;dark&quot;/);
+ assert.ok(!script.includes('tradingview.com'));assert.ok(html.includes('id="internalChartPanel" hidden'));
+ assert.ok(script.includes('setChartSource("internal")'));
+ assert.ok(html.includes('Kalshi quotes, target, settlement and paper fills remain independently verified'));
 });
