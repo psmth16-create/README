@@ -623,10 +623,6 @@ function renderSimpleOverview(signal={},forecast={},exitReport={}){ if(Object.ke
  $("simpleTriggerRule").textContent=forecast.trigger_rule||"No confirmed breakout trigger yet; wait for a directional setup.";
  $("simpleInvalidation").textContent=Number.isFinite(invalidation)&&invalidation>0?money(invalidation):"Not set";
  
- const settled=paperLogs.filter(x=>x.status==="RESOLVED"&&(x.won===0||x.won===1||x.won===true||x.won===false));
- const wins=settled.filter(x=>x.won===1||x.won===true).length;
- $("simpleResults").textContent=settled.length?(wins+"/"+settled.length+" wins"):"NO RESULTS YET";
- $("simpleResultsWhy").textContent=settled.length?((wins/settled.length*100).toFixed(1)+"% win rate across settled practice trades. Not a forecast."):"The bot needs settled practice trades before results can be measured.";
  const status=$("connection").classList.contains("ok")?"LIVE DATA":$("connection").classList.contains("bad")?"CONNECTION ISSUE":"CONNECTING";
  connected.textContent=status;connected.className="simple-chip "+(status==="LIVE DATA"?"ok":status==="CONNECTION ISSUE"?"bad":"");
 }
