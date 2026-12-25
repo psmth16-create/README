@@ -26,7 +26,7 @@ test("dashboard script parses and premium forecast-first layout with reduced pol
  assert.match(html,/id="chartZoomOut"/);
  assert.match(html,/id="chartReset"/);
  assert.match(html,/NO PAPER ENTRY/);
- assert.match(html,/WAIT · NO ENTRY/);
+ assert.match(html,/WATCH \"\+forecastDirection\+\" · next check/);
  assert.doesNotMatch(html,/PAPER BUY/);
  assert.match(html,/PAPER ENTRY ELIGIBLE/);
  assert.match(html,/btOosAccuracy/);
