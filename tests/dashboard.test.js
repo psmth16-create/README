@@ -47,4 +47,10 @@ test("dashboard script parses and silver trading layout is present",async()=>{
  assert.match(html,/id="demandZone"/);
  assert.match(html,/id="scalpEntry"/);
  assert.match(html,/id="scalpQuality"/);
+ assert.match(html,/id="exitAdvisorCard"/);
+ assert.match(html,/id="exitOverallStatus"/);
+ assert.match(html,/id="exitPositions"/);
+ assert.match(html,/renderExitAdvisor/);
+ assert.match(html,/TAKE PROFIT/);
+ assert.match(html,/NO AUTO-SELL/);
 });
