@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {evaluateUsResearch,scoreUsResearch,evaluateUsLiveShadow,US_RESEARCH_CUTOFF,US_RESEARCH_ID,US_RESEARCH_SOURCE} from "../src/us-research.js";
+import {evaluateUsResearch,scoreUsResearch,evaluateUsLiveShadow,createUsLiveShadowReader,US_RESEARCH_CUTOFF,US_RESEARCH_ID,US_RESEARCH_SOURCE} from "../src/us-research.js";
 import parameters from "../src/us-research-parameters.json" with {type:"json"};
 const fixtures=JSON.parse(readFileSync(new URL("./fixtures/us-research-parity.json",import.meta.url),"utf8"));
 test("frozen source-specific parity on historical fixtures",()=>{
@@ -33,4 +33,20 @@ test("forward replay permits only post-cutoff Binance.US research and no live or
  const source=readFileSync(new URL("../scripts/us-research-forward.mjs",import.meta.url),"utf8");
  assert.match(source,/https:\/\/api\.binance\.us\/api\/v3\/klines/);assert.match(source,/close_ts>US_RESEARCH_CUTOFF/);
  assert.doesNotMatch(source,/https:\/\/data-api\.binance\.vision|method:\s*["']POST/);
+});
+
+test("isolated live reader only uses exact Binance.US public history and current Kalshi quote; no stale prior ticker",async()=>{
+ const f=fixtures[0],d=f.market.close_ts-720,prefix=Array.from({length:325},(_,i)=>({...f.candles[0],time:f.candles[0].time-(325-i)*60000}));
+ const history=[...prefix,...f.candles],urls=[];let clock=d*1000-1;
+ const read=createUsLiveShadowReader({now:()=>clock,fetchJson:async u=>{urls.push(u);return u.hostname==="api.binance.us"?history.map(c=>[c.time,c.open,c.high,c.low,c.close,c.volume]):{candlesticks:f.quoteCandles}}});
+ assert.equal((await read(f.market)).status,"WAIT_FOR_WINDOW");assert.equal(urls.length,0);
+ clock=d*1000+1000;const r=await read(f.market);assert.equal(r.available,true);assert.equal(urls.length,2);
+ assert.deepEqual(urls.map(u=>u.hostname).sort(),["api.binance.us","external-api.kalshi.com"]);
+ const us=urls.find(u=>u.hostname==="api.binance.us");assert.equal(us.searchParams.get("limit"),"360");assert.equal(us.searchParams.get("endTime"),String(d*1000-1));
+ assert.deepEqual(await read(f.market),r);assert.equal(urls.length,2);
+ clock=f.market.close_ts*1000;assert.equal((await read(f.market)).status,"EXPIRED");
+ const next={...f.market,ticker:"KXBTC15M-NEXT",open_ts:f.market.close_ts,close_ts:f.market.close_ts+900};
+ assert.equal((await read(next)).status,"WAIT_FOR_WINDOW");
+ const failed=createUsLiveShadowReader({now:()=>d*1000+1,fetchJson:async()=>{throw Error("source denied")}});
+ assert.equal((await failed(f.market)).status,"COLLECTING");
 });
