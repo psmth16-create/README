@@ -51,12 +51,24 @@ function topSize(levels){if(!Array.isArray(levels)||!levels.length)return null;r
 function depthSize(levels,n=5){if(!Array.isArray(levels))return 0;return levels.slice().sort((a,b)=>priceDollars(b[0])-priceDollars(a[0])).slice(0,n).reduce((sum,row)=>sum+Number(row[1]||0),0);}
 function topLevels(levels,side="bid",n=5){if(!Array.isArray(levels))return[];return levels.map(row=>[priceDollars(row[0]),Number(row[1]||0)]).filter(row=>row[0]!==null&&row[0]>=0&&row[0]<=1).sort((a,b)=>side==="ask"?a[0]-b[0]:b[0]-a[0]).slice(0,n);}
 function asksFromBids(levels,n=5){return topLevels(levels,"bid",100).map(([p,q])=>[Number((1-p).toFixed(4)),q]).sort((a,b)=>a[0]-b[0]).slice(0,n);}
+async function getBinanceJson(path){
+  const hosts=["https://data-api.binance.vision","https://api.binance.com","https://api1.binance.com","https://api2.binance.com","https://api3.binance.com"];
+  const attempts=hosts.map(async host=>{
+    const response=await fetch(host+path,{headers:{"Accept":"application/json","User-Agent":"BTC-Kalshi-PaperBot/1.1"},signal:AbortSignal.timeout(6500),cache:"no-store"});
+    if(!response.ok)throw new Error(host+" returned HTTP "+response.status);
+    const data=await response.json();
+    if(!data||typeof data!=="object"||(Array.isArray(data)&&!data.length))throw new Error(host+" returned empty data");
+    return {data,source:new URL(host).hostname};
+  });
+  try{return await Promise.any(attempts);}
+  catch(error){const messages=(error.errors||[]).map(x=>String(x?.message||x));throw new Error("All Binance public endpoints failed: "+messages.join(" | "));}
+}
 async function snapshot(includeHistory=false){
   const results=await Promise.allSettled([
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
     getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot"),
-    getJson("https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT"),
-    getJson("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit="+(includeHistory?1000:180)),
+    getBinanceJson("/api/v3/ticker/price?symbol=BTCUSDT"),
+    getBinanceJson("/api/v3/klines?symbol=BTCUSDT&interval=1m&limit="+(includeHistory?1000:180)),
     getJson("https://api.kraken.com/0/public/Ticker?pair=XBTUSD"),
     getJson("https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1")
   ]);
@@ -90,12 +102,12 @@ async function snapshot(includeHistory=false){
     }catch(e){out.kalshi.error=String(e.message||e);}
   }else out.kalshi.error=String(results[0].reason);
   if(results[1].status==="fulfilled"){out.coinbase.ok=true;out.coinbase.price=Number(results[1].value.data?.amount);}else out.coinbase.error=String(results[1].reason);
-  if(results[2].status==="fulfilled"){out.binance.ok=true;out.binance.price=Number(results[2].value.price);}else out.binance.error=String(results[2].reason);
+  if(results[2].status==="fulfilled"){out.binance.ok=true;out.binance.price=Number(results[2].value.data.price);out.binance.source=results[2].value.source;}else out.binance.error=String(results[2].reason);
   if(results[4].status==="fulfilled"){const ticker=firstKrakenResult(results[4].value);out.kraken.ok=!!ticker;out.kraken.price=ticker?Number(ticker.c?.[0]):null;if(!ticker||!Number.isFinite(out.kraken.price))out.kraken.error="Kraken returned no usable BTC/USD ticker";}else out.kraken.error=String(results[4].reason);
   let candles=[];
   if(results[3].status==="fulfilled"){
-    candles=(results[3].value||[]).map(binanceCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
-    out.candles={ok:candles.length>=35,count:candles.length,source:"Binance BTCUSDT 1-minute klines",error:null};
+    candles=(results[3].value.data||[]).map(binanceCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
+    out.candles={ok:candles.length>=35,count:candles.length,source:"Binance BTCUSDT 1-minute klines via "+results[3].value.source,error:null};
   }else{
     out.candles.error=String(results[3].reason);
     try{
