@@ -4,7 +4,7 @@ import {captureDecisionAttribution,sanitizeAttribution,scoreReasonAttribution,re
 import {tapeObservation} from "../src/paper-tape.js";
 import {horizonCapture,newHorizonBucket,scoreHorizonContract,horizonSummary} from "../src/tape-horizons.js";
 const now=Date.parse("2026-12-25T20:02:10Z"),open=Date.parse("2026-12-25T20:00:00Z");
-const fixture=(side="UP")=>({timestamp:new Date(now).toISOString(),kalshi:{ok:true,market:{ticker:"KXBTC15M-26DEC252015-15",open_time:new Date(open).toISOString(),close_time:new Date(open+900000).toISOString(),yes_bid:.40,yes_ask:.42,no_bid:.57,no_ask:.60},orderbook:{yes_bids_top:[[.40,10]],no_bids_top:[[.57,10]]}},candles:{ok:true,forecast_ready:true,count:359,source:"fixture"},coinbase:{ok:true,price:80000},kraken:{ok:true,price:80001},binance:{ok:false,price:null},signal:{direction:side,setup:"CONFIRMED CONTINUATION",forecast:{bias:side,strength:"HIGH",up_timeframes:side==="UP"?4:0,down_timeframes:side==="DOWN"?4:0,roc_3m_pct:side==="UP"?.1:-.1,roc_5m_pct:side==="UP"?.2:-.2,reason:"Private free text must not leak into categories"},metrics:{spot_spread_pct:.001,healthy_spot_feeds:2},market_flip:{status:"NO_FLIP"},paper_entry:{status:"ELIGIBLE",eligible:true,direction:side,bid:side==="UP"?.40:.57,ask:side==="UP"?.42:.60,fee:.02,reason:"Fixture eligible"},reasons:["Raw free text"]}});
+const fixture=(side="UP")=>({timestamp:new Date(now).toISOString(),kalshi:{ok:true,market:{ticker:"KXBTC15M-26DEC252015-15",open_time:new Date(open).toISOString(),close_time:new Date(open+900000).toISOString(),yes_bid:.40,yes_ask:.42,no_bid:.57,no_ask:.60},orderbook:{yes_bids_top:[[.40,10]],no_bids_top:[[.57,10]]}},candles:{ok:true,forecast_ready:true,count:359,source:"fixture",series:Array.from({length:35},(_,i)=>({time:now-(35-i)*60000,close:80000}))},coinbase:{ok:true,price:80000},kraken:{ok:true,price:80001},binance:{ok:false,price:null},signal:{direction:side,setup:"CONFIRMED CONTINUATION",forecast:{bias:side,strength:"HIGH",up_timeframes:side==="UP"?4:0,down_timeframes:side==="DOWN"?4:0,roc_3m_pct:side==="UP"?.1:-.1,roc_5m_pct:side==="UP"?.2:-.2,reason:"Private free text must not leak into categories"},metrics:{spot_spread_pct:.001,healthy_spot_feeds:2},market_flip:{status:"NO_FLIP"},paper_entry:{status:"ELIGIBLE",eligible:true,direction:side,bid:side==="UP"?.40:.57,ask:side==="UP"?.42:.60,fee:.02,reason:"Fixture eligible"},reasons:["Raw free text"]}});
 test("exact decision captures versioned fixed evidence codes and actual strategy/quote status, never raw strings",()=>{
  const s=fixture(),o=tapeObservation(s,now,open+120000),h=horizonCapture(o);
  assert.equal(h.status,"CAPTURED");assert.equal(h.forecast,"UP");assert.equal(h.eligible_entry,"UP");
@@ -87,4 +87,14 @@ test("mirrored dashboard pressure uses verified priority, scored separately from
  assert.equal(row.displayed_pressure_vs_settlement.by_direction.DOWN.incorrect,1);
  assert.equal(row.dimensions.pressure_basis.LIVE_SPOT_PRESSURE.forecast.by_direction.UP.correct,1);
  assert.equal(row.dimensions.pressure_basis.LIVE_SPOT_PRESSURE.eligible_hypothetical_entry.by_direction.UP.correct,1);
+});
+
+test("displayed pressure must be server-coherent and within the existing UI age gate; explicit stale flags and late raw data remain unknown",()=>{
+ const good=fixture("UP");assert.equal(captureDecisionAttribution(good,true,now).pressure_side,"UP");
+ for(const change of [{snapshot_stale:true},{snapshot_status:"UNAVAILABLE"},{ok:false},{snapshot_started_at:new Date(now-11000).toISOString()},{kalshi:{...good.kalshi,orderbook:null}}]){
+  const bad={...good,...change};
+  const o=tapeObservation(bad,now,open+120000),h=horizonCapture(o);
+  assert.equal(h.forecast,"UP"); // unchanged pre-D1 scoring, not a browser label
+  assert.equal(h.attribution.pressure_side,null);assert.equal(h.attribution.codes.pressure_basis,"UNAVAILABLE");
+ }
 });
