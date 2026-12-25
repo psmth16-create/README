@@ -83,7 +83,7 @@ async function snapshot(includeHistory=false){
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
     getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot"),
     getBinanceJson("/api/v3/ticker/price?symbol=BTCUSDT"),
-    getBinanceJson("/api/v3/klines?symbol=BTCUSDT&interval=1m&limit="+(includeHistory?1000:180)),
+    getBinanceJson("/api/v3/klines?symbol=BTCUSDT&interval=1m&limit="+(includeHistory?1000:360)),
     getJson("https://api.kraken.com/0/public/Ticker?pair=XBTUSD"),
     getJson("https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1")
   ]);
@@ -122,24 +122,24 @@ async function snapshot(includeHistory=false){
   let candles=[];
   if(results[3].status==="fulfilled"){
     candles=(results[3].value.data||[]).map(binanceCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
-    out.candles={ok:candles.length>=35,count:candles.length,source:"Binance BTCUSDT 1-minute klines via "+results[3].value.source,error:null};
+    out.candles={ok:candles.length>=35,forecast_ready:candles.length>=330,count:candles.length,source:"Binance BTCUSDT 1-minute klines via "+results[3].value.source,error:null};
   }else{
     out.candles.error=String(results[3].reason);
     try{
       if(results[5].status!=="fulfilled")throw new Error(String(results[5].reason));
       const rows=firstKrakenResult(results[5].value)||[];
       candles=rows.map(krakenCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
-      out.candles={ok:candles.length>=35,count:candles.length,source:"Kraken XBT/USD 1-minute OHLC",error:null};
+      out.candles={ok:candles.length>=35,forecast_ready:candles.length>=330,count:candles.length,source:"Kraken XBT/USD 1-minute OHLC",error:null};
     }catch(krakenError){
       try{
         const fallback=await getJson("https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60",{headers:{"User-Agent":"BTC-Kalshi-PaperBot/1.0"}});
         candles=(fallback||[]).map(coinbaseCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
-        out.candles={ok:candles.length>=35,count:candles.length,source:"Coinbase Exchange BTC-USD 1-minute candles (fallback)",error:null};
+        out.candles={ok:candles.length>=35,forecast_ready:candles.length>=330,count:candles.length,source:"Coinbase Exchange BTC-USD 1-minute candles (fallback)",error:null};
       }catch(e){out.candles={ok:false,count:0,source:null,error:"Kraken: "+String(krakenError.message||krakenError)+"; Coinbase: "+String(e.message||e)};}
     }
   }
   if(!out.kraken.ok&&candles.length&&String(out.candles.source||"").startsWith("Kraken")){out.kraken.ok=true;out.kraken.price=candles[candles.length-1].close;out.kraken.source="Kraken latest completed 1-minute candle (ticker fallback)";out.kraken.error=null;}
-  out.candles.series=candles.slice(includeHistory?-1000:-180);
+  out.candles.series=candles.slice(includeHistory?-1000:-360);
   out.signal=analyzeMarket({candles,market:out.kalshi.market,orderbook:out.kalshi.orderbook,spotFeeds:{coinbase:out.coinbase,kraken:out.kraken,binance:out.binance},now:Date.now()});
   // Paper entries must follow the actual strategy decision, never a watch-only forecast bias.
   const liveEntryDirection=paperDirectionFromStrategy(out.signal);
