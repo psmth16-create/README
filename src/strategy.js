@@ -31,7 +31,7 @@ function predictiveRead(input,now=Date.now(),closeTime=null){
 }
 function backtest15m(candles=[]){
  const clean=candles.filter(c=>[c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)&&c.high>=Math.max(c.open,c.close)&&c.low<=Math.min(c.open,c.close)).sort((a,b)=>a.time-b.time);
- const trades=[],start=Math.max(240,clean.length-960);
+ const trades=[],start=240;
  for(let i=start;i<clean.length-15;i+=15){
   const prefix=clean.slice(Math.max(0,i-239),i+1),now=clean[i].time+60000,read=predictiveRead(prefix,now,now+900000);
   if(!["UP","DOWN"].includes(read.bias))continue;
