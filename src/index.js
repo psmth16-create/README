@@ -14,7 +14,7 @@ let settlementCheckAt=0,settlementCheckInFlight=null;
 let performanceCache=null,performanceCacheAt=0,performanceInFlight=null;
 let exitAdvisorCache=null,exitAdvisorCacheAt=0,exitAdvisorInFlight=null;
 let healthCache=null,healthCacheAt=0;
-let lastRetentionPruneAt=0,usageSnapshotCheckAt=0;
+let lastRetentionPruneAt=0,usageSnapshotCheckAt=0,trackingSchemaCheckAt=0,trackingSchemaReady=false;
 async function getCachedSnapshot(){
   if(snapshotCache && Date.now()-snapshotCacheAt<1800)return {data:snapshotCache,fresh:false};
   if(snapshotInFlight)return {data:await snapshotInFlight,fresh:false};
@@ -300,6 +300,16 @@ async function ensureSettlementFresh(env){
  })();
  return settlementCheckInFlight;
 }
+async function hasTrackingSchema(env){
+ if(!env.DB)return false;
+ if(Date.now()-trackingSchemaCheckAt<60000)return trackingSchemaReady;
+ trackingSchemaCheckAt=Date.now();
+ try{
+  const row=await env.DB.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('tracking_runs','source_health','signal_lifecycle','database_usage_snapshots')").first();
+  trackingSchemaReady=Number(row?.n||0)===4;
+ }catch(e){trackingSchemaReady=false;}
+ return trackingSchemaReady;
+}
 async function refreshDatabaseUsageSnapshot(env){
  if(!env.DB||Date.now()-usageSnapshotCheckAt<3600000)return;
  usageSnapshotCheckAt=Date.now();
@@ -343,17 +353,19 @@ async function recordTrackingRun(env,d,{runId=crypto.randomUUID(),startedAt=new 
 async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new Date().toISOString()}={}){
  const trackingErrors=[];let attempts=1;
  if(!env.DB)trackingErrors.push("D1 database binding DB is unavailable.");
+ const schemaReady=await hasTrackingSchema(env);
  const tasks=[
   ["session forecasts",()=>persistSessionForecast(env,d)],
   ["paper signals",()=>persistSignal(env,d)],
-  ["market observations and candles",()=>persistObservation(env,d)],
-  ["signal lifecycle",()=>persistSignalLifecycle(env,d)]
+  ["market observations and candles",()=>persistObservation(env,d)]
  ];
+ if(schemaReady)tasks.push(["signal lifecycle",()=>persistSignalLifecycle(env,d)]);
+ else trackingErrors.push("Tracking-health schema migration is pending; core market and paper ledgers continue collecting.");
  for(const [name,task] of tasks){
   const result=await retryTracking(task);attempts+=result.attempts-1;
   if(!result.ok){trackingErrors.push(name+": "+result.error);console.error("tracking task failed after retries",name,result.error);}
  }
- if(env.DB&&Date.now()-lastRetentionPruneAt>=86400000){
+ if(schemaReady&&env.DB&&Date.now()-lastRetentionPruneAt>=86400000){
   const pruneResult=await retryTracking(()=>pruneTrackingHistory(env));attempts+=pruneResult.attempts-1;
   if(pruneResult.ok)lastRetentionPruneAt=Date.now();
   else trackingErrors.push("history retention cleanup: "+pruneResult.error);
@@ -361,6 +373,7 @@ async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new D
  const settlementResult=await retryTracking(async()=>{const result=await ensureSettlementFresh(env);if(!result?.ok)throw new Error(result?.error||"Settlement verification is incomplete.");return result;});attempts+=settlementResult.attempts-1;
  const settlement=settlementResult.ok?settlementResult.value:{ok:false,error:settlementResult.error};
  if(!settlementResult.ok)trackingErrors.push("settlement verification: "+settlementResult.error);
+ if(!schemaReady)return {ok:false,status:"SCHEMA_PENDING",attempts,trackingErrors,settlement};
  try{
   const healthResult=await retryTracking(()=>recordTrackingRun(env,d,{runId,startedAt,trackingErrors,settlement,attempts}));
   if(!healthResult.ok)throw new Error(healthResult.error);
@@ -381,7 +394,8 @@ async function readExitAdvisor(env,d){
 async function performance(env){
  if(!env.DB)return {ok:false,error:"Persistent database is not configured.",calls:[],summary:{}};
  const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason,diagnostic_json FROM trade_calls WHERE created_at>=? ORDER BY created_at DESC LIMIT 300").bind(TRACKING_START).all();
- const usageSnapshot=await env.DB.prepare("SELECT market_observations FROM database_usage_snapshots ORDER BY snapshot_at DESC LIMIT 1").first();
+ const schemaReady=await hasTrackingSchema(env);
+ const usageSnapshot=schemaReady?await env.DB.prepare("SELECT market_observations FROM database_usage_snapshots ORDER BY snapshot_at DESC LIMIT 1").first():null;
  const observationCount=Number(usageSnapshot?.market_observations||0);
  const eligibleScans=(await env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT diagnostic_json FROM market_observations WHERE observed_at>=? ORDER BY observed_at DESC LIMIT 1000) WHERE diagnostic_json LIKE '%\"paper_executable\":true%'").bind(TRACKING_START).first())?.n||0;
  const observationSampleSize=Math.min(observationCount,1000);
@@ -393,15 +407,18 @@ async function performance(env){
  const netValues=pnlRows.map(x=>x.pnl),grossProfit=netValues.filter(x=>x>0).reduce((a,x)=>a+x,0),grossLoss=Math.abs(netValues.filter(x=>x<0).reduce((a,x)=>a+x,0));
  let equity=2000,peak=2000,maxDrawdown=0;for(const value of netValues){equity+=value;peak=Math.max(peak,equity);maxDrawdown=Math.max(maxDrawdown,peak-equity);}
  const netPnl=netValues.reduce((a,x)=>a+x,0);
- const lifecycleCounts=(await env.DB.prepare("SELECT status,COUNT(*) AS n FROM (SELECT status FROM signal_lifecycle ORDER BY started_at DESC LIMIT 2000) GROUP BY status").all()).results||[];
- const lifecycleRows=(await env.DB.prepare("SELECT signal_id,ticker,direction,setup,started_at,last_seen_at,status,invalidated_at,invalidation_reason,settled_result,won,settled_at FROM signal_lifecycle ORDER BY started_at DESC LIMIT 100").all()).results||[];
+ let lifecycleCounts=[],lifecycleRows=[];
+ if(schemaReady){
+  lifecycleCounts=(await env.DB.prepare("SELECT status,COUNT(*) AS n FROM (SELECT status FROM signal_lifecycle ORDER BY started_at DESC LIMIT 2000) GROUP BY status").all()).results||[];
+  lifecycleRows=(await env.DB.prepare("SELECT signal_id,ticker,direction,setup,started_at,last_seen_at,status,invalidated_at,invalidation_reason,settled_result,won,settled_at FROM signal_lifecycle ORDER BY started_at DESC LIMIT 100").all()).results||[];
+ }
  const lifecycleSummary={total:lifecycleCounts.reduce((sum,x)=>sum+Number(x.n||0),0),active:0,invalidated:0,expired:0,settled:0};
  for(const row of lifecycleCounts){const key=String(row.status||"").toLowerCase();if(key in lifecycleSummary)lifecycleSummary[key]=Number(row.n||0);}
  const latestRow=await env.DB.prepare("SELECT observed_at,direction,setup,diagnostic_json FROM market_observations ORDER BY observed_at DESC LIMIT 1").first();
  let latestObservation=null;
  if(latestRow){let detail={};try{detail=JSON.parse(latestRow.diagnostic_json||"{}")}catch{}latestObservation={observed_at:latestRow.observed_at,direction:latestRow.direction,setup:latestRow.setup,paper_entry:detail.paper_entry||null,paper_executable:!!detail.paper_executable,reasons:detail.reasons||[]};}
  const byDirection=direction=>{const rows=done.filter(x=>x.direction===direction),pnl=pnlRows.filter(x=>x.direction===direction).map(x=>x.pnl),profit=pnl.filter(x=>x>0).reduce((a,x)=>a+x,0),loss=Math.abs(pnl.filter(x=>x<0).reduce((a,x)=>a+x,0)),w=rows.filter(x=>Number(x.won)===1).length;return {settled:rows.length,wins:w,losses:rows.filter(x=>Number(x.won)===0).length,accuracy:rows.length?w/rows.length:null,net_pnl:pnl.reduce((a,x)=>a+x,0),profit_factor:loss>0?profit/loss:null,priced_trades:pnl.length};};
- return {ok:true,calls:results,forecasts,signal_lifecycle:lifecycleRows,signal_lifecycle_summary:{...lifecycleSummary,sample_size:lifecycleSummary.total},learning:buildLearningReport(results),summary:{total:results.length,observations:observationCount,eligible_scans:eligibleScans,eligible_scans_sample_size:observationSampleSize,blocked_scans:Math.max(0,observationSampleSize-eligibleScans),settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:netPnl,profit_factor:grossLoss>0?grossProfit/grossLoss:null,max_drawdown:maxDrawdown,average_net_per_trade:pnlRows.length?netPnl/pnlRows.length:null,by_direction:{UP:byDirection("UP"),DOWN:byDirection("DOWN")},session_forecasts:forecasts.length,forecast_settled:forecastDone.length,forecast_wins:forecastWins,forecast_losses:forecastDone.length-forecastWins,forecast_accuracy:forecastDone.length?forecastWins/forecastDone.length:null,tracking_start:TRACKING_START,latest_observation:latestObservation}};
+ return {ok:true,calls:results,forecasts,signal_lifecycle:lifecycleRows,signal_lifecycle_summary:{...lifecycleSummary,sample_size:lifecycleSummary.total},signal_lifecycle_schema_ready:schemaReady,learning:buildLearningReport(results),summary:{total:results.length,observations:observationCount,eligible_scans:eligibleScans,eligible_scans_sample_size:observationSampleSize,blocked_scans:Math.max(0,observationSampleSize-eligibleScans),settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:netPnl,profit_factor:grossLoss>0?grossProfit/grossLoss:null,max_drawdown:maxDrawdown,average_net_per_trade:pnlRows.length?netPnl/pnlRows.length:null,by_direction:{UP:byDirection("UP"),DOWN:byDirection("DOWN")},session_forecasts:forecasts.length,forecast_settled:forecastDone.length,forecast_wins:forecastWins,forecast_losses:forecastDone.length-forecastWins,forecast_accuracy:forecastDone.length?forecastWins/forecastDone.length:null,tracking_start:TRACKING_START,latest_observation:latestObservation}};
 }
 
 export default {async fetch(request,env,ctx){
@@ -456,21 +473,24 @@ export default {async fetch(request,env,ctx){
   }
   if(url.pathname==="/api/health"){
     if(healthCache&&Date.now()-healthCacheAt<30000)return json({...healthCache,cached:true});
-    let database=false,database_error=null,tracking=null,database_usage=null,latestRun=null;
+    let database=false,database_error=null,tracking=null,database_usage=null,latestRun=null,tracking_schema_ready=false;
     try{
       if(!env.DB)throw new Error("D1 database binding DB is unavailable.");
       await env.DB.prepare("SELECT 1 AS ok").first();database=true;
-      const [sourceResult,run,usage]=await Promise.all([
-        env.DB.prepare("SELECT source,last_success_at,last_failure_at,consecutive_failures,last_error,last_latency_ms,last_status,updated_at FROM source_health ORDER BY source").all(),
-        env.DB.prepare("SELECT run_id,started_at,completed_at,status,ticker,attempt_count,error FROM tracking_runs ORDER BY completed_at DESC LIMIT 1").first(),
-        env.DB.prepare("SELECT snapshot_at,trade_calls,market_observations,market_candles,session_forecasts,signal_lifecycle,tracking_runs,source_health,site_visitors,total_rows FROM database_usage_snapshots ORDER BY snapshot_at DESC LIMIT 1").first()
-      ]);
-      latestRun=run||null;
-      tracking=buildTrackingHealth(sourceResult.results||[],latestRun,Date.now());
-      const tables=usage?{trade_calls:Number(usage.trade_calls||0),market_observations:Number(usage.market_observations||0),market_candles:Number(usage.market_candles||0),session_forecasts:Number(usage.session_forecasts||0),signal_lifecycle:Number(usage.signal_lifecycle||0),tracking_runs:Number(usage.tracking_runs||0),source_health:Number(usage.source_health||0),site_visitors:Number(usage.site_visitors||0)}:{};
-      database_usage={snapshot_at:usage?.snapshot_at||null,tables,total_rows:Number(usage?.total_rows||0),storage_bytes:null,quota_usage:"Row counts are sampled daily. Exact D1 storage and daily read/write quota consumption are Cloudflare account metrics, not exposed by D1 SQL."};
+      const schema=await hasTrackingSchema(env);tracking_schema_ready=schema;
+      if(schema){
+        const [sourceResult,run,usage]=await Promise.all([
+          env.DB.prepare("SELECT source,last_success_at,last_failure_at,consecutive_failures,last_error,last_latency_ms,last_status,updated_at FROM source_health ORDER BY source").all(),
+          env.DB.prepare("SELECT run_id,started_at,completed_at,status,ticker,attempt_count,error FROM tracking_runs ORDER BY completed_at DESC LIMIT 1").first(),
+          env.DB.prepare("SELECT snapshot_at,trade_calls,market_observations,market_candles,session_forecasts,signal_lifecycle,tracking_runs,source_health,site_visitors,total_rows FROM database_usage_snapshots ORDER BY snapshot_at DESC LIMIT 1").first()
+        ]);
+        latestRun=run||null;
+        tracking=buildTrackingHealth(sourceResult.results||[],latestRun,Date.now());
+        const tables=usage?{trade_calls:Number(usage.trade_calls||0),market_observations:Number(usage.market_observations||0),market_candles:Number(usage.market_candles||0),session_forecasts:Number(usage.session_forecasts||0),signal_lifecycle:Number(usage.signal_lifecycle||0),tracking_runs:Number(usage.tracking_runs||0),source_health:Number(usage.source_health||0),site_visitors:Number(usage.site_visitors||0)}:{};
+        database_usage={snapshot_at:usage?.snapshot_at||null,tables,total_rows:Number(usage?.total_rows||0),storage_bytes:null,quota_usage:"Row counts are sampled daily. Exact D1 storage and daily read/write quota consumption are Cloudflare account metrics, not exposed by D1 SQL."};
+      }else database_error="Tracking-health schema migration is pending; core paper tracking remains available.";
     }catch(e){database_error=String(e.message||e);database=false;}
-    healthCache={ok:true,system_status:database&&tracking?.status==="HEALTHY"?"HEALTHY":"DEGRADED",service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database,database_error,tracking,database_usage,latest_run:latestRun};
+    healthCache={ok:true,system_status:database&&tracking?.status==="HEALTHY"?"HEALTHY":"DEGRADED",service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database,tracking_schema_ready,database_error,tracking,database_usage,latest_run:latestRun};
     healthCacheAt=Date.now();
     return json(healthCache);
   }
