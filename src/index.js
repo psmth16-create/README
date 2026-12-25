@@ -85,20 +85,28 @@ async function persistObservation(env,d){
  if(!env.DB)return;
  const m=d?.kalshi?.market,s=d?.signal||{},ticker=m?.ticker;
  if(!ticker)return;
- const now=new Date(),minute=new Date(Math.floor(now.getTime()/60000)*60000).toISOString();
- const key=ticker+"|"+minute;
- const metrics=s.metrics||{};
+ const now=new Date(),minute=new Date(Math.floor(now.getTime()/60000)*60000).toISOString(),key=ticker+"|"+minute,metrics=s.metrics||{};
  await env.DB.prepare("INSERT OR IGNORE INTO market_observations(observation_key,ticker,observed_at,direction,setup,confidence,spot_price,strike,seconds_remaining,diagnostic_json) VALUES(?,?,?,?,?,?,?,?,?,?)")
- .bind(key,ticker,minute,["UP","DOWN"].includes(s.direction)?s.direction:"WAIT",s.setup||"NONE",s.confidence??null,metrics.price??null,m.floor_strike??m.cap_strike??null,s.seconds_remaining??null,JSON.stringify({reasons:s.reasons||[],metrics,kalshi:{yes_ask:m.yes_ask??null,no_ask:m.no_ask??null}})).run();
+ .bind(key,ticker,minute,["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(s.forecast?.bias)?s.forecast.bias:"WAIT"),s.setup||"15M_HOLD_BIAS",s.confidence??s.forecast?.score??null,metrics.price??null,m.floor_strike??m.cap_strike??null,s.seconds_remaining??null,JSON.stringify({reasons:s.reasons||[],metrics,forecast:s.forecast||null,kalshi:{yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null},orderbook:d.kalshi?.orderbook||null,spot:{coinbase:d.coinbase?.price??null,kraken:d.kraken?.price??null},candle_source:d.candles?.source||null})).run();
+ for(const x of (d?.candles?.series||[])){
+  if(![x.time,x.open,x.high,x.low,x.close,x.volume].every(Number.isFinite))continue;
+  await env.DB.prepare("INSERT OR IGNORE INTO market_candles(time,open,high,low,close,volume,source) VALUES(?,?,?,?,?,?,?)").bind(x.time,x.open,x.high,x.low,x.close,x.volume,d.candles?.source||"unknown").run();
+ }
 }
 async function persistSignal(env,d){
- if(!env.DB)return;const m=d?.kalshi?.market,s=d?.signal;if(!m?.ticker||!["UP","DOWN"].includes(s?.direction))return;
- const setup=s.setup&&s.setup!=="NONE"?s.setup:"GENERAL",raw=s.direction==="UP"?(m.yes_ask_dollars??m.yes_ask):(m.no_ask_dollars??m.no_ask);
- const v=raw==null?null:Number(raw),ask=v==null?null:(v>1?v/100:v),fee=ask>0&&ask<1?Math.ceil((.07*ask*(1-ask)-1e-10)*100)/100:null;
- const createdAt=new Date().toISOString();
- const diagnostic={snapshot_time:d.timestamp||createdAt,metrics:s.metrics||{},reasons:s.reasons||[],bullish_evidence:s.bullish_evidence||[],bearish_evidence:s.bearish_evidence||[],forecast:s.forecast||null,scalp:s.scalp||null,main:s.main||null,bucko_signal:s.bucko_signal||null,settlement_forecast:s.settlement_forecast||null,kalshi:{ticker:m.ticker,yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null,strike:m.floor_strike??m.cap_strike??null,orderbook:d.kalshi?.orderbook||null},candle_source:d.candles?.source||null,candle_source_time:s.candle_source_time||null,fee_per_contract:fee};
+ if(!env.DB)return;
+ const m=d?.kalshi?.market,s=d?.signal||{},f=s.forecast||{};
+ if(!m?.ticker)return;
+ // One held-to-settlement paper position per active 15-minute contract.
+ const direction=["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(f.bias)?f.bias:null);
+ if(!direction||!(Number(s.seconds_remaining)>90))return;
+ const raw=direction==="UP"?(m.yes_ask_dollars??m.yes_ask):(m.no_ask_dollars??m.no_ask);
+ const v=raw==null?null:Number(raw),ask=v==null?null:(v>1?v/100:v);
+ if(ask===null||!Number.isFinite(ask)||ask<=0||ask>=1)return;
+ const fee=Math.ceil((.07*ask*(1-ask)-1e-10)*100)/100,createdAt=new Date().toISOString(),setup="15M_HOLD";
+ const diagnostic={snapshot_time:d.timestamp||createdAt,position_policy:"ONE_CONTRACT_HELD_TO_OFFICIAL_KALSHI_SETTLEMENT",direction_source:s.direction===direction?"CONFIRMED_SETUP":"FULL_WINDOW_FORECAST_BIAS",window_direction:f.bias||direction,window_score:f.score??null,metrics:s.metrics||{},reasons:s.reasons||[],bullish_evidence:s.bullish_evidence||[],bearish_evidence:s.bearish_evidence||[],forecast:f,scalp:s.scalp||null,main:s.main||null,bucko_signal:s.bucko_signal||null,settlement_forecast:s.settlement_forecast||null,kalshi:{ticker:m.ticker,yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null,strike:m.floor_strike??m.cap_strike??null,orderbook:d.kalshi?.orderbook||null},candle_source:d.candles?.source||null,candle_source_time:s.candle_source_time||null,fee_per_contract:fee};
  await env.DB.prepare("INSERT OR IGNORE INTO trade_calls(call_key,ticker,direction,setup,created_at,entry_ask,confidence,diagnostic_json,status,fee_per_contract) VALUES(?,?,?,?,?,?,?,?, 'PENDING',?)")
- .bind(m.ticker+"|"+s.direction+"|"+setup,m.ticker,s.direction,setup,createdAt,ask,s.confidence??null,JSON.stringify(diagnostic),fee).run();
+ .bind(m.ticker+"|15M_HOLD",m.ticker,direction,setup,createdAt,ask,f.score??s.confidence??null,JSON.stringify(diagnostic),fee).run();
 }
 async function resolvePending(env){
  if(!env.DB)return;const {results=[]}=await env.DB.prepare("SELECT ticker,direction,setup,entry_ask,diagnostic_json FROM trade_calls WHERE status='PENDING' ORDER BY created_at LIMIT 100").all();
@@ -123,7 +131,7 @@ export default {async fetch(request,env,ctx){
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:CORS});
   if(url.pathname==="/api/health")return json({ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database:!!env.DB});
   if(url.pathname==="/api/performance"){try{return json(await performance(env));}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
-  if(url.pathname==="/api/backtest"){try{const d=await snapshot(true);return json({ok:true,backtest:backtest15m(d.candles?.series||[]),candle_source:d.candles?.source||null,candle_count:d.candles?.count||0});}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
+  if(url.pathname==="/api/backtest"){try{const d=await snapshot(true);await persistObservation(env,d);let candles=d.candles?.series||[];if(env.DB){const rows=await env.DB.prepare("SELECT time,open,high,low,close,volume FROM market_candles ORDER BY time DESC LIMIT 10000").all();if((rows.results||[]).length>candles.length)candles=(rows.results||[]).reverse();}return json({ok:true,backtest:backtest15m(candles),candle_source:d.candles?.source||null,candle_count:candles.length,history_source:env.DB?"persistent minute-candle history":"live exchange history"});}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
   if(url.pathname==="/api/market-result"){
     const ticker=url.searchParams.get("ticker")||"";
     if(!/^KXBTC15M-[A-Z0-9-]+$/i.test(ticker))return json({ok:false,error:"Invalid BTC 15-minute market ticker."},400);
