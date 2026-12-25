@@ -35,3 +35,17 @@ test("real read-only signature covers timestamp, GET and path without query",asy
   assert.equal(verify(type==="rsa"?"sha256":null,message,options,signed),true);
  }
 });
+
+test("public perp reference uses only documented price and source timestamp, exact product and contract units",async()=>{
+ const {parseKalshiReference,createOwnerKalshiReferenceReader}=await import("../src/owner-kalshi-reference.js");
+ const market={ticker:"KXBTCPERP",contract_size:"0.0001",underlying_multiplier:"1",reference_price:{price:"9.0123",ts_ms:now},price:"10.0",liquidation_mark_price:{price:"11.0",ts_ms:now}};
+ const parsed=parseKalshiReference({market},now);
+ assert.equal(parsed.price,90123);assert.equal(parsed.kind,"KALSHI_PERPS_REFERENCE");assert.equal(parsed.resolution_usd,1);
+ for(const bad of [{...market,ticker:"OTHER"},{...market,contract_size:"0.001"},{...market,underlying_multiplier:"0"},{...market,reference_price:undefined},{...market,reference_price:{price:"9.0",ts_ms:now-10001}},{...market,reference_price:{price:9,ts_ms:now}}])assert.equal(parseKalshiReference({market:bad},now),null);
+ let calls=0,clock=now;const enabled={KALSHI_PUBLIC_REFERENCE_ENABLED:"true"};
+ const read=createOwnerKalshiReferenceReader({clock:()=>clock,fetcher:async(url,opts)=>{calls++;assert.equal(url,"https://external-api.kalshi.com/trade-api/v2/margin/markets/KXBTCPERP");assert.equal(opts.method,"GET");assert.deepEqual(Object.keys(opts.headers),["Accept"]);return calls===1?Response.json({market}):new Response(null,{status:429});}});
+ assert.equal(await read(enabled,false),null);assert.equal((await read({},true)).status,"DISABLED");assert.equal((await read({...enabled,KALSHI_CF_BRTI_ENABLED:"true"},true)).status,"DISABLED");assert.equal(calls,0);
+ const [one,two]=await Promise.all([read(enabled,true),read(enabled,true)]);assert.deepEqual(one,two);assert.equal(calls,1);
+ clock+=2999;assert.equal((await read(enabled,true)).price,90123);assert.equal(calls,1);
+ clock++;assert.equal((await read(enabled,true)).status,"RATE_LIMIT");clock+=59999;assert.equal((await read(enabled,true)).status,"RATE_LIMIT");assert.equal(calls,2);
+});

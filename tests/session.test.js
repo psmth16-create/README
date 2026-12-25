@@ -203,5 +203,12 @@ test("optional BRTI is never requested nor exposed to approved visitors, monitor
   const allowed=await s.fetch(visible,{headers:{Cookie:owner}});assert.equal(allowed.status,200);assert.match(allowed.headers.get("Cache-Control"),/private, no-store/);
   assert.equal(allowed.headers.get("Access-Control-Allow-Origin"),null);assert.equal((await allowed.json()).official_index.price,90123.45);assert.equal(cfCalls,1);
   const later=await s.fetch(visible,{headers:{Cookie:visitor}});assert.equal((await later.json()).official_index,undefined);assert.equal(cfCalls,1);
+  s.env.KALSHI_CF_BRTI_ENABLED="false";s.env.KALSHI_PUBLIC_REFERENCE_ENABLED="true";
+  let perpsCalls=0;
+  globalThis.fetch=async(url)=>{if(String(url).endsWith("/margin/markets/KXBTCPERP")){perpsCalls++;return Response.json({market:{ticker:"KXBTCPERP",contract_size:"0.0001",underlying_multiplier:"1",reference_price:{price:"9.0123",ts_ms:Date.now()}}});}return new Response("fixture offline",{status:404});};
+  const v=await s.fetch(visible,{headers:{Cookie:visitor}});assert.equal((await v.json()).kalshi_reference,undefined);assert.equal(perpsCalls,0);
+  const o=await s.fetch(visible,{headers:{Cookie:owner}});assert.equal((await o.json()).kalshi_reference.price,90123);assert.equal(perpsCalls,1);
+  const monitor=await s.fetch(visible,{headers:{Authorization:"Bearer "+s.env.MONITOR_TOKEN}});assert.equal((await monitor.json()).kalshi_reference,undefined);assert.equal(perpsCalls,1);
+
  }finally{globalThis.fetch=original;}
 });

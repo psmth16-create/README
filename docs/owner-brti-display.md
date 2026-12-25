@@ -16,3 +16,13 @@ Official references:
 - https://docs.kalshi.com/getting_started/api_keys
 - https://docs.kalshi.com/getting_started/rate_limits
 - https://www.cfbenchmarks.com/data/indices/brti
+
+## Optional public Kalshi BTC perp reference (separate product)
+Kalshi documents KXBTCPERP as BRTI-derived and its public Get Market response includes a source timestamp and per-API-contract reference price. We use only that documented reference_price, never its last trade, mark, funding, quotes or order endpoints. One API contract represents 0.0001 BTC and a multiplier of 1; the ingested price is divided by these documented units and labelled approximate/rounded. Reject different units, malformed/stale timestamps, and inaccessible endpoints. No raw CF feed is obtained or reconstructed at tick precision. The series is distinct from exchange proxy and direct entitled BRTI and is never persisted. Only the authenticated owner’s visible LIVE chart can request it. Set KALSHI_PUBLIC_REFERENCE_ENABLED=true only after confirming the owner is a Kalshi member, has accepted the Developer Agreement, and is permitted to privately use the API for their own trading; no API key, account access, trade, or paid margin product is required for the documented public GET. Never share with visitors, use in model training, or enable as a workaround for a restricted CF entitlement. If both flags are true only the licensed CF reader is attempted. Sampling is at most every 3s per Worker isolate, with rate/access/invalid backoff. This option is disabled by default.
+
+References:
+- https://help.kalshi.com/en/articles/19008067-crypto
+- https://help.kalshi.com/en/articles/19008084-index-price
+- https://docs.kalshi.com/margin-rest/market/get-market
+- https://assets.kalshi.com/Kalshi-Developer-Agreement.pdf
+- https://kalshi-public-docs.s3.amazonaws.com/kalshi-data-terms-of-service.pdf

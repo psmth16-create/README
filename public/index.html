@@ -1240,6 +1240,9 @@ function verifiedChartSpot(snapshot,now=Date.now()){
  const idx=snapshot?.official_index,officialAt=Number(idx?.time_ms),officialPrice=Number(idx?.price);
  // Owner-only passthrough returns an exact BRTI observation; never infer it from listing or exchange prices.
  if(idx?.ok===true&&idx.symbol==="BRTI"&&idx.kind==="OFFICIAL_BRTI"&&Number.isFinite(officialPrice)&&officialPrice>0&&Number.isSafeInteger(officialAt)&&officialAt<=now+2000&&now-officialAt<=10000)return {price:officialPrice,source:"CF Benchmarks BRTI",at:officialAt,kind:"OFFICIAL_BRTI"};
+ const ref=snapshot?.kalshi_reference,pRef=Number(ref?.price),tRef=ref?.time_ms,resolution=Number(ref?.resolution_usd);
+ if(ref?.ok===true&&ref.symbol==="BRTI"&&ref.kind==="KALSHI_PERPS_REFERENCE"&&Number.isFinite(pRef)&&pRef>0&&Number.isSafeInteger(tRef)&&tRef<=now+2000&&now-tRef<=10000&&Number.isFinite(resolution)&&resolution>0)
+  return {price:pRef,source:"Kalshi BTC perp BRTI-derived reference",at:tRef,kind:"KALSHI_PERPS_REFERENCE",resolution};
  // Exchange REST tickers have no trade timestamp. Their response receipt time is not an exchange event time.
  for(const [name,feed] of [["Coinbase BTC/USD",snapshot?.coinbase],["Kraken BTC/USD",snapshot?.kraken],["Binance.US BTC/USDT",snapshot?.binance]]){
   const p=Number(feed?.price),at=Date.parse(feed?.observed_at||"");
@@ -1263,7 +1266,7 @@ function renderLiveSpot(now=Date.now()){
  const svg=$("liveSpotChart"),m=liveSpotMarket,points=m?.ticker&&m.ticker===liveSpotState?.ticker?liveSpotState.points||[]:[],last=points.at(-1),fresh=!!last&&now-last.at<=10000&&last.at<=now+2000&&now<Date.parse(m?.close_time||"");
  const w=Math.max(300,Math.round(svg.getBoundingClientRect().width)||800),h=w<500?235:225,left=6,right=w<500?74:90,top=15,bottom=20,pw=w-left-right,ph=h-top-bottom;
  svg.setAttribute("viewBox","0 0 "+w+" "+h);
- $("liveSpotStatus").textContent=!m?.ticker?"No active contract. Waiting for verified current-window samples.":!last?"Awaiting verified live spot samples.":(liveSpotState.kind==="OFFICIAL_BRTI"?(fresh?"SAMPLED BRTI":"LAST BRTI"):(fresh?"LIVE PROXY":"LAST PROXY"))+" · "+liveSpotState.source+" · "+points.length+" observed sample"+(points.length===1?"":"s")+" · "+(liveSpotState.kind==="OFFICIAL_BRTI"?"index ":"received ")+new Date(last.at).toLocaleTimeString();
+ $("liveSpotStatus").textContent=!m?.ticker?"No active contract. Waiting for verified current-window samples.":!last?"Awaiting verified live spot samples.":(liveSpotState.kind==="OFFICIAL_BRTI"?(fresh?"SAMPLED BRTI":"LAST BRTI"):liveSpotState.kind==="KALSHI_PERPS_REFERENCE"?(fresh?"SAMPLED REFERENCE":"LAST REFERENCE"):(fresh?"LIVE PROXY":"LAST PROXY"))+" · "+liveSpotState.source+" · "+points.length+" observed sample"+(points.length===1?"":"s")+" · "+(liveSpotState.kind==="EXCHANGE_PROXY"?"received ":"source ")+new Date(last.at).toLocaleTimeString();
  if(!last){svg.innerHTML='<text x="'+w/2+'" y="'+h/2+'" text-anchor="middle" fill="#a6a9ad" font-size="13">Waiting for verified live spot</text>';return;}
  const prices=points.map(p=>p.price),min=Math.min(...prices),max=Math.max(...prices),pad=Math.max(2,(max-min)*.15),lo=min-pad,hi=max+pad,span=hi-lo,start=Math.min(points[0].at,last.at-15000),end=last.at,x=t=>left+(t-start)/Math.max(1,end-start)*(pw-10),y=v=>top+(hi-v)/span*ph;
  let out=['<defs><linearGradient id="liveSpotFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f3a443" stop-opacity=".34"/><stop offset="100%" stop-color="#f3a443" stop-opacity=".015"/></linearGradient></defs>'];
@@ -1284,12 +1287,12 @@ function renderChartSpot(snapshot){
  if(updated.kind==="EXCHANGE_PROXY"){try{localStorage.setItem(LIVE_SPOT_KEY,JSON.stringify(updated));}catch{}}
  }
  // If the owner feed loses entitlement/freshness, never keep showing an old entitled series.
- if(liveSpotState?.kind==="OFFICIAL_BRTI"&&tick?.kind!=="OFFICIAL_BRTI"){liveSpotState=null;}
- $("chartNowLabel").textContent=tick?.kind==="OFFICIAL_BRTI"?"Now · BRTI":"Now · proxy";
- $("chartSpotTick").textContent=tick?chartDollarLabel(tick.price):"—";$("chartSpotSource").textContent=tick?tick.source+" · "+(tick.kind==="OFFICIAL_BRTI"?"index ":"received ")+new Date(tick.at).toLocaleTimeString():"No verified fresh spot observation";
- $("chartReferenceNote").textContent=tick?.kind==="OFFICIAL_BRTI"?"Official BRTI sampled at most every 3s, not every index tick. Settlement uses the final 60-second average.":"Exchange proxy only; Kalshi uses CF Benchmarks BRTI (final 60-second average). Prices can differ.";
+ if(liveSpotState?.kind&&liveSpotState.kind!=="EXCHANGE_PROXY"&&tick?.kind!==liveSpotState.kind){liveSpotState=null;}
+ $("chartNowLabel").textContent=tick?.kind==="OFFICIAL_BRTI"?"Now · BRTI":tick?.kind==="KALSHI_PERPS_REFERENCE"?"Now · reference":"Now · proxy";
+ $("chartSpotTick").textContent=tick?(tick.kind==="KALSHI_PERPS_REFERENCE"?"≈ ":"")+chartDollarLabel(tick.price):"—";$("chartSpotSource").textContent=tick?tick.source+" · "+(tick.kind==="EXCHANGE_PROXY"?"received ":"source ")+new Date(tick.at).toLocaleTimeString():"No verified fresh spot observation";
+ $("chartReferenceNote").textContent=tick?.kind==="OFFICIAL_BRTI"?"Official BRTI sampled at most every 3s, not every index tick. Settlement uses the final 60-second average.":tick?.kind==="KALSHI_PERPS_REFERENCE"?"Kalshi’s rounded BTC perp reference, derived from BRTI; not the raw index or settlement average.":"Exchange proxy only; Kalshi uses CF Benchmarks BRTI (final 60-second average). Prices can differ.";
  const target=Number(m?.floor_strike??m?.cap_strike);$("chartTarget").textContent=Number.isFinite(target)&&target>0?money(target):"—";
- const gap=tick&&Number.isFinite(target)&&target>0?tick.price-target:null;const el=$("chartTargetGap");el.textContent=gap===null?"—":(gap>=0?"▲ +":"▼ −")+money(Math.abs(gap));el.className=gap===null?"neutral":gap>=0?"up":"down";
+ const gap=tick&&Number.isFinite(target)&&target>0?tick.price-target:null;const el=$("chartTargetGap"),uncertain=tick?.kind==="KALSHI_PERPS_REFERENCE"&&gap!==null&&Math.abs(gap)<tick.resolution;el.textContent=gap===null?"—":uncertain?"≈ TARGET":(tick.kind==="KALSHI_PERPS_REFERENCE"?"≈ ":"")+(gap>=0?"▲ +":"▼ −")+(tick.kind==="KALSHI_PERPS_REFERENCE"?chartDollarLabel(Math.round(Math.abs(gap)/tick.resolution)*tick.resolution):money(Math.abs(gap)));el.className=gap===null||uncertain?"neutral":gap>=0?"up":"down";
  renderLiveSpot();
 }
 function lightweightFeedDescription(){return (chartFeedHealthy?"Verified":"Historical / degraded")+" "+chartFeedSource+" · exchange spot proxy, not BRTI or Kalshi contract prices";}

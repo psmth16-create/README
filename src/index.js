@@ -1,5 +1,6 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
 import {createOwnerBrtiReader} from "./owner-brti.js";
+import {createOwnerKalshiReferenceReader} from "./owner-kalshi-reference.js";
 import { VisitorAdmissions, visitorTicket, digestVisitorTicket, stableVisitorId, visitorPasswordIsValid, visitorClientKey, admissionCall, visitorStatus, sameOriginPost, boundedForm, visitorAllowed, accessLogin, visitorLogin, waitingPage, logoutPage, revokeRedirectScript, ownerAdmissionPanel, ownerAdmissionScript } from "./visitor-admission.js";
 import { PaperDecisionTape, collectPaperTape, readPaperTape, readPaperTapeHealth } from "./paper-tape.js";
 export { VisitorAdmissions, PaperDecisionTape };
@@ -16,6 +17,7 @@ const TRACKING_START = "1970-01-01T00:00:00.000Z";
 // Source-matched exploratory research only; the global frozen model remains historical.
 const readLiveResearch=createUsLiveShadowReader();
 const readOwnerBrti=createOwnerBrtiReader();
+const readOwnerKalshiReference=createOwnerKalshiReferenceReader();
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
 // Reuse the latest exchange snapshot between rapid browser polls.
 let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
@@ -761,7 +763,9 @@ ${ownerAdmissionScript}
       // never attach it to visitor/monitor/signal responses, never make requests unless explicitly enabled.
       if(isOwner&&!monitorAuth&&request.method==="GET"&&url.pathname==="/api/snapshot"&&url.searchParams.get("chart_index")==="1"){
         const official_index=await readOwnerBrti(env,true);
-        return new Response(JSON.stringify({...d,release_version:releaseVersion(env),official_index}),{headers:{"Content-Type":"application/json","Cache-Control":"private, no-store","Vary":"Cookie"}});
+        // Alternative source is not a workaround for a denied or limited entitled CF feed.
+        const kalshi_reference=official_index?.status==="DISABLED"?await readOwnerKalshiReference(env,true):null;
+        return new Response(JSON.stringify({...d,release_version:releaseVersion(env),official_index,kalshi_reference}),{headers:{"Content-Type":"application/json","Cache-Control":"private, no-store","Vary":"Cookie"}});
       }
       return json({...d,release_version:releaseVersion(env)});
     }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString(),release_version:releaseVersion(env)},502);}

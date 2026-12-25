@@ -192,6 +192,11 @@ test('live spot readout only accepts a fresh independent spot snapshot, not comp
  assert.equal(ctx.verifiedChartSpot({...data,timestamp:new Date(now+11000).toISOString()},now+11000),null);
  const official_index={ok:true,symbol:"BRTI",kind:"OFFICIAL_BRTI",price:90200,time_ms:now-1000};
  assert.equal(ctx.verifiedChartSpot({...data,official_index},now).kind,"OFFICIAL_BRTI");
+ const kalshi_reference={ok:true,kind:"KALSHI_PERPS_REFERENCE",symbol:"BRTI",price:90123,time_ms:now,resolution_usd:1};
+ assert.equal(ctx.verifiedChartSpot({...data,kalshi_reference},now).kind,"KALSHI_PERPS_REFERENCE");
+ assert.equal(ctx.verifiedChartSpot({...data,official_index,kalshi_reference},now).kind,"OFFICIAL_BRTI");
+ assert.equal(ctx.verifiedChartSpot({...data,kalshi_reference:{...kalshi_reference,time_ms:now-10001}},now).kind,"EXCHANGE_PROXY");
+
  assert.equal(ctx.verifiedChartSpot({...data,official_index:{...official_index,time_ms:now-21000}},now).kind,"EXCHANGE_PROXY");
  assert.equal(ctx.verifiedChartSpot({...data,official_index:{...official_index,symbol:"BTCUSD"}},now).kind,"EXCHANGE_PROXY");
  assert.equal(ctx.verifiedChartSpot({...data,coinbase:{ok:true,price:91000}},now),null);
