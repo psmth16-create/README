@@ -1,7 +1,7 @@
 name: Deploy BTC Kalshi Dashboard
 
 concurrency:
-  group: deploy-\${{ github.ref }}
+  group: deploy-${{ github.ref }}
   cancel-in-progress: false
 
 on:
@@ -40,13 +40,13 @@ jobs:
           test -n "$DB_ID"
           python -c "p='wrangler.toml'; s=open(p).read(); s=s.replace('00000000-0000-0000-0000-000000000000', '$DB_ID'); open(p,'w').write(s)"
         env:
-          CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Detect database migration changes
         id: migration_changes
         shell: bash
         env:
-          BEFORE_SHA: \${{ github.event.before }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" || "$BEFORE_SHA" =~ ^0+$ ]]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -59,10 +59,10 @@ jobs:
         if: steps.migration_changes.outputs.changed == 'true'
         run: wrangler d1 migrations apply btc-kalshi-trades --remote
         env:
-          CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy Worker and static assets
         run: wrangler deploy
         env:
-          CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
