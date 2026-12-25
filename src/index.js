@@ -62,7 +62,8 @@ async function snapshot(){
       out.candles={ok:candles.length>=35,count:candles.length,source:"Coinbase Exchange BTC-USD 1-minute candles (fallback)",error:null};
     }catch(e){out.candles={ok:false,count:0,source:null,error:String(e.message||e)};}
   }
-  out.candles.series=candles.slice(-180);\n  out.signal=analyzeMarket({candles,market:out.kalshi.market,now:Date.now()});
+  out.candles.series=candles.slice(-180);
+  out.signal=analyzeMarket({candles,market:out.kalshi.market,now:Date.now()});
   return out;
 }
 export default {async fetch(request,env){
