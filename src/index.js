@@ -1,6 +1,7 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
 import { VisitorAdmissions, visitorTicket, digestVisitorTicket, stableVisitorId, visitorPasswordIsValid, visitorClientKey, admissionCall, visitorStatus, sameOriginPost, boundedForm, visitorAllowed, accessLogin, waitingPage, logoutPage, revokeRedirectScript, ownerAdmissionPanel, ownerAdmissionScript } from "./visitor-admission.js";
-export { VisitorAdmissions };
+import { PaperDecisionTape, collectPaperTape, readPaperTape } from "./paper-tape.js";
+export { VisitorAdmissions, PaperDecisionTape };
 import { detectMarketFlip, applyMarketFlipProtection } from "./market-flip.js";
 import { createUsLiveShadowReader,US_RESEARCH_ID,US_RESEARCH_SOURCE } from "./us-research.js";
 import { evaluatePaperEntry, paperDirectionFromStrategy } from "./trade-decision.js";
@@ -566,6 +567,11 @@ export default {async fetch(request,env,ctx){
     if(hasVisitor)await admissionCall(env,"/end",{ticketHash:await digestVisitorTicket(session.ticket)});
     return authRedirect("/login");
   }
+  if(url.pathname==="/api/paper-tape"){
+    if(!isOwner)return json({ok:false,error:"Owner sign-in required."},401);
+    if(request.method!=="GET")return json({ok:false,error:"Read-only report."},405);
+    const report=await readPaperTape(env);return new Response(JSON.stringify(report),{status:report.ok?200:503,headers:{"Content-Type":"application/json","Cache-Control":"private, no-store","Vary":"Cookie"}});
+  }
   if(url.pathname==="/api/admission/owner"){
     if(!isOwner)return json({ok:false,error:"Owner sign-in required."},401);
     if(request.method==="GET"){
@@ -610,7 +616,7 @@ export default {async fetch(request,env,ctx){
     if(!isOwner)return accessLogin(true);
     return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b0e13"><title>Owner Console · BTC Dashboard</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;padding:24px 16px;background:radial-gradient(ellipse at top left,#1c2733,#0b0e13 60%);color:#f4f7fa;font:15px/1.55 system-ui,sans-serif}main{max-width:880px;margin:auto}.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#aab3be}h1{font-size:clamp(26px,5vw,38px);margin:.35em 0}.muted{color:#aab3be}.panel,.metric{background:linear-gradient(150deg,#151c25,#10151b);border:1px solid #303946;border-radius:18px;padding:18px}.panel{margin:20px 0}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}.metric small{display:block;color:#aab3be}.metric strong{display:block;font-size:clamp(24px,5vw,42px);line-height:1.25;margin-top:8px;font-variant-numeric:tabular-nums}.live{color:#68e3a4}button,a{color:#c8d7e8}button{border:1px solid #404c5d;border-radius:10px;background:#1e2834;padding:10px 14px;font:inherit;cursor:pointer}.toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.status{font-size:13px}.warn{color:#f6c477}.foot{font-size:12px}.links{display:flex;gap:16px;flex-wrap:wrap}@media(max-width:560px){.metrics{grid-template-columns:1fr}.metric{padding:14px}}
-</style></head><body><main><header><div class="eyebrow">Owner console · restricted</div><h1>Dashboard administration</h1><p class="muted">Owner-only audience analytics and system controls.</p></header>${ownerAdmissionPanel}<section class="panel" aria-labelledby="audience"><div class="toolbar"><h2 id="audience" style="margin:0;flex:1">Live audience</h2><button id="refreshAudience" type="button">Refresh</button></div><div class="metrics"><div class="metric"><small>Active browsers · last 2 minutes</small><strong id="activeVisitors" class="live">—</strong></div><div class="metric"><small>New browsers today · UTC</small><strong id="todayVisitors">—</strong></div><div class="metric"><small>Recorded browsers · total</small><strong id="totalVisitors">—</strong></div></div><div id="audienceStatus" class="status muted" aria-live="polite">Loading verified counts…</div><p class="muted foot">Approximate active browser count, not unique people or account activity. Only an anonymous random browser ID and first/last seen timestamps are stored. Hidden dashboard tabs do not send recurring heartbeats. No visitor identities, credentials or raw IDs are displayed.</p></section><section class="panel"><h2>Deployment & runtime</h2><p class="muted">Cloudflare Worker, static assets and D1 persistent storage. Trading remains paper-only. Dashboard viewing requires either the owner login or the owner's explicit visitor approval. Audience counts and access controls are owner-only.</p><div class="links"><a href="/">Open dashboard</a><a href="/api/health">View collector health</a><a href="/auth/logout">Sign out</a></div></section></main><script>
+</style></head><body><main><header><div class="eyebrow">Owner console · restricted</div><h1>Dashboard administration</h1><p class="muted">Owner-only audience analytics and system controls.</p></header>${ownerAdmissionPanel}<section class="panel" aria-labelledby="audience"><div class="toolbar"><h2 id="audience" style="margin:0;flex:1">Live audience</h2><button id="refreshAudience" type="button">Refresh</button></div><div class="metrics"><div class="metric"><small>Active browsers · last 2 minutes</small><strong id="activeVisitors" class="live">—</strong></div><div class="metric"><small>New browsers today · UTC</small><strong id="todayVisitors">—</strong></div><div class="metric"><small>Recorded browsers · total</small><strong id="totalVisitors">—</strong></div></div><div id="audienceStatus" class="status muted" aria-live="polite">Loading verified counts…</div><p class="muted foot">Approximate active browser count, not unique people or account activity. Only an anonymous random browser ID and first/last seen timestamps are stored. Hidden dashboard tabs do not send recurring heartbeats. No visitor identities, credentials or raw IDs are displayed.</p></section><section class="panel"><h2>Deployment & runtime</h2><p class="muted">Cloudflare Worker, static assets and D1 persistent storage. Trading remains paper-only. Dashboard viewing requires either the owner login or the owner's explicit visitor approval. Audience counts and access controls are owner-only.</p><div class="links"><a href="/">Open dashboard</a><a href="/api/health">View collector health</a><a href="/api/paper-tape">Independent paper decision tape (JSON)</a><a href="/auth/logout">Sign out</a></div></section></main><script>
 const el=id=>document.getElementById(id);let reading=false,hasCounts=false;const fmt=n=>Number.isFinite(n)?n.toLocaleString():"—";
 async function refreshAudience(){if(reading)return;reading=true;try{
 const response=await fetch("/api/visitors/stats",{cache:"no-store",credentials:"same-origin"}),d=await response.json();
@@ -732,6 +738,9 @@ ${ownerAdmissionScript}
  const startedAt=new Date().toISOString(),runId="cron-"+crypto.randomUUID();
  try{
   const d=await snapshot(),scheduledAt=controller?.scheduledTime??Date.now();
+  // Start independent capture immediately, before D1 mutations or quota errors.
+  const tapeTask=collectPaperTape(env,d,ticker=>getJson(BASE+"/markets/"+encodeURIComponent(ticker))).then(result=>{if(!result.ok)console.error("independent paper tape:",result.error);});
+  ctx.waitUntil(tapeTask);
   await runTrackingCycle(env,d,{runId,startedAt,scheduledAt});
   // Complete the core paper/settlement/health ledger before maintenance or
   // report generation. Only scheduled invocations may compute large reports.

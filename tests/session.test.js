@@ -61,7 +61,7 @@ test("visitor password setup never implicitly enables; pending device, approval,
  assert.equal((await s.ownerAction(owner,{action:"approve",id:rec.id})).status,200);
  const home=await s.fetch("/",{headers});assert.match(await home.text(),/PRIVATE_DASHBOARD/);assert.match(home.headers.get("Cache-Control"),/no-store/);
  assert.equal((await s.fetch("/api/market-result",{headers})).status,400); // validly reaches the safe public-data handler
- for(const path of ["/api/health","/api/visitors/stats","/api/admission/owner","/api/unknown"]){assert.ok([401,403].includes((await s.fetch(path,{headers})).status));}
+ for(const path of ["/api/health","/api/visitors/stats","/api/admission/owner","/api/paper-tape","/api/unknown"]){assert.ok([401,403].includes((await s.fetch(path,{headers})).status));}
  assert.doesNotMatch(await (await s.fetch("/admin",{headers})).text(),/Live audience/);
  assert.equal((await s.ownerAction(owner,{action:"revoke",id:rec.id})).status,200);
  const ended=await s.fetch("/api/snapshot",{headers});assert.equal(ended.status,401);assert.equal(ended.headers.get("X-Visitor-Ended"),"1");
