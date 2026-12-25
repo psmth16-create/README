@@ -17,6 +17,6 @@ export function safeHistoryIssue(value){
  const message=typeof value==="string"?value:JSON.stringify(value||{});
  if(/no such table:\s*dashboard_reports|dashboard report table not yet created/i.test(message))return "Dashboard report table not yet created; migration retry pending.";
  if(/quota|daily.*limit|row reads|rows_read|free tier|too many requests/i.test(message))return "Database quota or rate limit; retry after reset.";
- if(/no verified dashboard report/i.test(message))return "Waiting for next verified dashboard report.";
+ if(/no verified dashboard report|next verified dashboard report/i.test(message))return "Waiting for next verified dashboard report.";
  return "History unavailable; inspect authorized deployment diagnostics.";
 }
