@@ -207,7 +207,7 @@ function renderSimTicket(s,f,m){
  const pnl=settled.reduce((a,x)=>a+Number(x.net_pnl_per_contract)*qtyOf(x),0),balance=2000+pnl,wins=settled.filter(x=>x.won===1||x.won===true).length;
  const committed=pending.reduce((a,x)=>a+((Number(x.entry_ask)||0)+(Number(x.fee_per_contract)||0))*qtyOf(x),0),available=balance-committed;
  const el=id=>$(id),blockedReason=decision.reason||"A valid Kalshi quote is not available.";
- el("simDirection").textContent=active?"HOLD "+direction+" · OPEN":decision.eligible?"PAPER BUY "+direction+" · OPEN":"NO OPEN POSITION";
+ el("simDirection").textContent=active||decision.eligible?"BUY "+direction+" · OPEN":"WAIT · NO ENTRY";
  el("simDirection").className="value signal "+(active||decision.eligible?(direction==="UP"?"up":"down"):"neutral");
  el("simStatus").textContent=active?"POSITION HELD":decision.eligible?"ENTRY ELIGIBLE":"ENTRY BLOCKED";
  el("simSetup").textContent=active?"Open position · "+direction+" · "+qty+" contracts · held through official settlement.":decision.eligible?"Two-sided Kalshi quote passed the paper-entry checks. Profitability is not yet validated.":"No paper position opened · "+blockedReason;
