@@ -26,10 +26,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Run 10,000-candle early-entry historical backtest
-        run: npm run backtest:early
       - name: Test signal engine
         run: npm test
+      - name: Determine fresh historical backtest requirement
+        id: history_gate
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: node scripts/needs-history-backtest.mjs
+      - name: Run 10,000-candle early-entry historical backtest
+        if: ${{ steps.history_gate.outputs.required == 'true' }}
+        run: npm run backtest:early
       - name: Install Wrangler
         run: npm install --global wrangler
       - name: Ensure persistent D1 database exists
