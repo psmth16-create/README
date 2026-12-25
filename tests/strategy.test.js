@@ -170,3 +170,16 @@ test("bearish local trend can trigger DOWN before 5m and 15m EMA alignment flips
  assert.equal(result.direction,"DOWN");
  assert.ok(["EARLY CONTINUATION","CONFIRMED REJECTION","CONFIRMED CONTINUATION","STRICT DOWN CONFIRMATION"].includes(result.setup));
 });
+
+
+test("a bullish 15m forecast cannot keep BUY active when live entry conditions fail",()=>{
+ const now=Date.now(),start=Math.floor((now-500*60000)/60000)*60000,candles=[];
+ for(let i=0;i<500;i++){
+  const close=65000+i*2+Math.sin(i/5)*.5;
+  candles.push({time:start+i*60000,open:close-.2,high:close+.5,low:close-.5,close,volume:100+(i%4)});
+ }
+ const result=analyzeMarket({candles,now,market:{ticker:"KXBTC15M-EXPIRE",close_time:new Date(now+600000).toISOString()}});
+ assert.equal(result.forecast.bias,"UP");
+ assert.equal(result.forecast.entry,"UP");
+ assert.equal(result.direction,"WAIT");
+});
