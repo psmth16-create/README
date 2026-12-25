@@ -1,3 +1,4 @@
+import {coherentSnapshot} from "./snapshot-cache.js";
 // Versioned, bounded, **prospective associations**, not explanations inferred
 // from settlement. Every category is a fixed enum; never retain raw text here.
 const HORIZONS=[2,3,4];
@@ -8,7 +9,7 @@ const DIMENSIONS=Object.freeze({
  alignment:["UP_4","UP_3","DOWN_4","DOWN_3","MIXED"],
  momentum:["UP_AGREES","DOWN_AGREES","MIXED_OR_FLAT"],
  flip:["CONFIRMED_UP","CONFIRMED_DOWN","WATCH_UP","WATCH_DOWN","NO_FLIP","NOT_READY","UNAVAILABLE"],
- pressure_basis:["CONFIRMED_FLIP","LIVE_SPOT_PRESSURE","WATCH_FLIP","SHORT_TERM_WATCH","DIRECTIONAL_SETUP","MIXED"],
+ pressure_basis:["CONFIRMED_FLIP","LIVE_SPOT_PRESSURE","WATCH_FLIP","SHORT_TERM_WATCH","DIRECTIONAL_SETUP","MIXED","UNAVAILABLE"],
  setup:["CONFIRMED_CONTINUATION","CONFIRMED_RECLAIM","CONFIRMED_REJECTION","EARLY_CONTINUATION","DEVELOPING_CONTINUATION","NONE"],
  entry_gate:["ELIGIBLE_QUOTE","QUOTE_RECHECK_FAILED","NO_DIRECTION_NO_SETUP","NO_DIRECTION_SETUP_EXPIRED","NO_DIRECTION_DATA","NO_DIRECTION_FLIP","BLOCKED_TIME","BLOCKED_MARKET","BLOCKED_DATA","BLOCKED_BOOK_CONFLICT","BLOCKED_QUOTE_MISSING","BLOCKED_QUOTE_CROSSED","BLOCKED_SPREAD","BLOCKED_FEE","BLOCKED_OTHER"],
  source_validity:["CANDLE_STALE","CANDLE_GAPS","CANDLE_HISTORY","CANDLE_UNAVAILABLE","SPOT_INSUFFICIENT","SPOT_DIVERGENT","BOOK_ONE_SIDED_OR_MISSING","INPUTS_AVAILABLE"]
@@ -96,8 +97,14 @@ export function displayedPressure(signal,forecast){
  return hit?{side:hit[1],basis:hit[0]}:{side:"WAIT",basis:"MIXED"};
 }
 // Called at capture time, before settlement and without changing the signal.
-export function captureDecisionAttribution(snapshot,quoteValid){
- const s=snapshot?.signal||{},f=s.forecast||{},source=sourceStatus(snapshot,s),pressure=displayedPressure(snapshot?.signal,f);
+export function captureDecisionAttribution(snapshot,quoteValid,now=Date.now()){
+ const s=snapshot?.signal||{},f=s.forecast||{},source=sourceStatus(snapshot,s);
+ // Scheduled raw snapshots do not carry browser cache status. Require the same
+ // server coherent-data gate and the dashboard's stricter 10s age bound before
+ // describing which pressure side its presentation would show. Do not alter
+ // the existing forecast or pre-D1 quote scoring for those older observations.
+ const origin=Date.parse(snapshot?.snapshot_started_at||snapshot?.timestamp),fresh=Number.isFinite(origin)&&origin<=now&&now-origin<10000&&snapshot?.snapshot_stale!==true&&snapshot?.ok!==false&&(!snapshot?.snapshot_status||snapshot.snapshot_status==="LIVE")&&coherentSnapshot(snapshot,now);
+ const pressure=fresh?displayedPressure(snapshot?.signal,f):{side:null,basis:"UNAVAILABLE"};
  return {version:1,pressure_side:pressure.side,codes:{forecast_basis:forecastBasis(f,s,source),alignment:alignment(f,s),momentum:momentum(f),flip:flipCode(s.market_flip),pressure_basis:pressure.basis,setup:known("setup",typeof s.setup==="string"?s.setup.replaceAll(" ","_"):null),entry_gate:entryGate(s,quoteValid),source_validity:source}};
 }
 export function sanitizeAttribution(input){
@@ -166,7 +173,7 @@ export function reasonAttributionSummary(buckets,start,now,allFinalized){
   }
  }
  return {version:1,status:Number.isFinite(start)?"FORWARD_ONLY":"NOT_STARTED",start_at:Number.isFinite(start)?new Date(start).toISOString():null,as_of:new Date(now).toISOString(),
-  scope:"Decision-time categories, finalized binary outcomes only. Older windows have no reason attribution; UNKNOWN marks missing/unrecognized capture fields; MISSING/LATE mark unavailable exact-minute samples, not inferred reasons. Each dimension is a separate association: do not add counts across dimensions or treat association as causal explanation. Pre-D1 strategy/quote eligibility; displayed pressure is the dashboard priority rule applied to the scheduled observation and its terminal-outcome comparison is descriptive (pressure can be short-term), not an official settlement forecast or actual observed browser label. No real trades, paid fees or outcome inference.",
+  scope:"Decision-time categories, finalized binary outcomes only. Older windows have no reason attribution; UNKNOWN marks missing/unrecognized capture fields; MISSING/LATE mark unavailable exact-minute samples, not inferred reasons. Each dimension is a separate association: do not add counts across dimensions or treat association as causal explanation. Pre-D1 strategy/quote eligibility; displayed pressure is the dashboard priority rule applied only to a server-coherent scheduled observation within 10s; stale/unavailable pressure is unknown, and its terminal-outcome comparison is descriptive (pressure can be short-term), not an official settlement forecast or actual observed browser label. No real trades, paid fees or outcome inference.",
   attributed_finalized_contracts:out.contracts,prior_unattributed_finalized_contracts:Math.max(0,allFinalized-out.contracts),
   horizons:HORIZONS.map(h=>{
    const total=empty();for(const v of Object.values(out.horizons[h].forecast_basis||{}))add(total,v);
