@@ -37,8 +37,8 @@ for (let i = 0; i + 15 < candles.length; ) {
   const aligned = Math.ceil(candles[i].time / WINDOW) * WINDOW;
   if (candles[i].time !== aligned) { i++; continue; }
   const start = candles[i].time;
-  const startPrice = candles[i].open;
-  const finalPrice = candles[i + 14].close;
+  const startPrice = (candles[i].high + candles[i].low + candles[i].close) / 3;
+  const finalPrice = (candles[i + 14].high + candles[i + 14].low + candles[i + 14].close) / 3;
   const pct = (finalPrice / startPrice - 1) * 100;
   const atrProxy = Math.max(...candles.slice(Math.max(0, i - 14), i).map(c => c.high - c.low));
   const deadband = Math.max(0.02, startPrice > 0 ? atrProxy / startPrice * 100 * 0.15 : 0.02);
@@ -51,6 +51,14 @@ for (let i = 0; i + 15 < candles.length; ) {
   const momentum12 = (candles[i + 2].close / candles[i - 3].close - 1) * 100;
   const momentum13Direction = Math.abs(momentum13) < 0.005 ? "WAIT" : momentum13 > 0 ? "UP" : "DOWN";
   const momentum12Direction = Math.abs(momentum12) < 0.005 ? "WAIT" : momentum12 > 0 ? "UP" : "DOWN";
+  const spotOpen13 = candles[i + 1].close >= startPrice ? "UP" : "DOWN";
+  const spotOpen12 = candles[i + 2].close >= startPrice ? "UP" : "DOWN";
+  const majority = (items, tie) => {
+    const up = items.filter(x => x === "UP").length, down = items.filter(x => x === "DOWN").length;
+    return up === down ? tie : up > down ? "UP" : "DOWN";
+  };
+  const majority13 = majority([spotOpen13, momentum13Direction, at13.forecast?.bias, at13.forecast?.short_term_bias], spotOpen13);
+  const majority12 = majority([spotOpen12, momentum12Direction, at12.forecast?.bias, at12.forecast?.short_term_bias], spotOpen12);
   const hybrid = at13.forecast?.bias === "UP" || at13.forecast?.bias === "DOWN"
     ? at13.forecast.bias
     : at13.forecast?.short_term_bias === "UP" || at13.forecast?.short_term_bias === "DOWN"
@@ -58,7 +66,7 @@ for (let i = 0; i + 15 < candles.length; ) {
   results.push({
     time: new Date(start).toISOString(), outcome, move_pct: Number(pct.toFixed(5)),
     at13: at13.direction, forecast13: at13.forecast?.bias || "NEUTRAL", short13: at13.forecast?.short_term_bias || "NEUTRAL",
-    hybrid13: hybrid, forced13: hybrid === "WAIT" ? (at13.forecast?.score >= 0 ? "UP" : "DOWN") : hybrid, momentum13: momentum13Direction, at12: at12.direction,
+    hybrid13: hybrid, forced13: hybrid === "WAIT" ? (at13.forecast?.score >= 0 ? "UP" : "DOWN") : hybrid, momentum13: momentum13Direction, spotOpen13, majority13, at12: at12.direction,
     forecast12: at12.forecast?.bias || "NEUTRAL", short12: at12.forecast?.short_term_bias || "NEUTRAL",
     hybrid12: at12.forecast?.bias === "UP" || at12.forecast?.bias === "DOWN" ? at12.forecast.bias :
       at12.forecast?.short_term_bias === "UP" || at12.forecast?.short_term_bias === "DOWN" ? at12.forecast.short_term_bias :
@@ -66,13 +74,13 @@ for (let i = 0; i + 15 < candles.length; ) {
     forced12: at12.forecast?.bias === "UP" || at12.forecast?.bias === "DOWN" ? at12.forecast.bias :
       at12.forecast?.short_term_bias === "UP" || at12.forecast?.short_term_bias === "DOWN" ? at12.forecast.short_term_bias :
       (at12.forecast?.score >= 0 ? "UP" : "DOWN"),
-    momentum12: momentum12Direction,
+    momentum12: momentum12Direction, spotOpen12, majority12,
   });
   i += 15;
 }
 const split = Math.floor(results.length * 0.7);
 const train = results.slice(0, split), holdout = results.slice(split);
-const candidates = ["at13","forecast13","short13","hybrid13","forced13","momentum13","at12","forecast12","short12","hybrid12","forced12","momentum12"];
+const candidates = ["at13","forecast13","short13","hybrid13","forced13","momentum13","spotOpen13","majority13","at12","forecast12","short12","hybrid12","forced12","momentum12","spotOpen12","majority12"];
 const report = {
   source: fixture.source, retrieved_at: fixture.retrieved_at, range_start: fixture.range_start,
   range_end: fixture.range_end, candle_count: candles.length, total_windows: results.length,
@@ -81,6 +89,6 @@ const report = {
   candidates: Object.fromEntries(candidates.map(key => [key, {
     all: stats(results,key), training: stats(train,key), untouched_holdout: stats(holdout,key)
   }])),
-  warning: "BTC spot direction proxy, not official Kalshi BRTI settlement or profitable trade proof. Entry quotes, spreads, fees and slippage are not included. Historical signals use only candles completed by the decision timestamp."
+  warning: "BTC spot proxy: first and last 1m typical prices approximate the contract opening/settlement minute averages but are not official BRTI observations. No historical Kalshi quotes, spreads, fees, slippage or fills are included."
 };
 console.log("EARLY_ENTRY_HISTORICAL_BACKTEST " + JSON.stringify(report));
