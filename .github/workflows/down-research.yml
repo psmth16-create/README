@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - 'src/down-research*'
+      - 'tests/down-research.test.js'
       - 'scripts/down-research-replay.mjs'
       - '.github/workflows/down-research.yml'
 concurrency:
@@ -25,5 +26,5 @@ jobs:
           node-version: '22'
       - name: Verify frozen model parity and input guards
         run: node --test tests/down-research.test.js
-      - name: Replay recent official Kalshi settlements
+      - name: Score recent official Kalshi settlements at 13, 12 and 11 minutes
         run: node scripts/down-research-replay.mjs
