@@ -38,6 +38,17 @@ export function evaluateRegime({market,rawKlines=[],quoteCandles=[],source}={}){
  const rows=rawKlines.filter(x=>Array.isArray(x)&&finite(x[0])&&+x[0]>=now-359*60000&&+x[0]<now).sort((a,b)=>+a[0]-+b[0]);
  if(rows.length!==359||rows.some((r,i)=>!valid(r,now-(359-i)*60000)))return fail("Exact 359 completed Binance.US rows missing, duplicated or invalid.");
  const candles=rows.map(x=>({time:+x[0],open:+x[1],high:+x[2],low:+x[3],close:+x[4],volume:+x[5]}));
+ return evaluateRegimeCandles({market,candles,quoteCandles,source});
+}
+// Same exact completed candle evaluator for already-normalized owner core data.
+// No quote data is required to reconstruct the technical side; quote eligibility is optional.
+export function evaluateRegimeCandles({market,candles=[],quoteCandles=[],source}={}){
+ if(source!==REGIME_SOURCE)return fail("Exact Binance.US source required.");
+ if(!market?.ticker||!Number.isInteger(market.open_ts)||!Number.isInteger(market.close_ts)||market.close_ts-market.open_ts!==900||!finite(market.strike)||+market.strike<=0)return fail("Verified 15-minute contract and strike required.");
+ if(market.open_ts<REGIME_OPEN_LOCK)return fail("Before frozen prospective open cutoff.");
+ const t=market.close_ts-720,now=t*1000;
+ candles=candles.filter(c=>c&&Number.isFinite(c.time)&&c.time>=now-359*60000&&c.time<now).sort((a,b)=>a.time-b.time);
+ if(candles.length!==359||candles.some((c,i)=>c.time!==now-(359-i)*60000||!["open","high","low","close","volume"].every(k=>typeof c[k]==="number"&&Number.isFinite(c[k]))||!(c.low>0&&c.low<=Math.min(c.open,c.close)&&c.high>=Math.max(c.open,c.close)&&c.volume>=0)))return fail("Exact 359 completed Binance.US rows missing, duplicated or invalid.");
  const vol=classifyVolatility(candles.slice(-76).map(c=>c.close));if(!vol)return fail("Rolling volatility regime unavailable.");
  const z=Math.log(candles.at(-1).close/+market.strike)/(vol.short*Math.sqrt(12)),abs=Math.abs(z);
  const q=exactQuote(quoteCandles,t),m={ticker:market.ticker,open_time:new Date(market.open_ts*1000).toISOString(),close_time:new Date(market.close_ts*1000).toISOString(),floor_strike:+market.strike,...(q?{yes_bid_dollars:q.bid,yes_ask_dollars:q.ask,no_bid_dollars:1-q.ask,no_ask_dollars:1-q.bid}:{})};
