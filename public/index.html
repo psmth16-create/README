@@ -647,14 +647,14 @@ async function refreshPerformance(){
 
 function renderSignalLifecycle(data={}){const s=data.signal_lifecycle_summary||{};$("lifecycleActive").textContent=Number(s.active||0).toLocaleString();$("lifecycleInvalidated").textContent=Number(s.invalidated||0).toLocaleString();$("lifecycleExpired").textContent=Number(s.expired||0).toLocaleString();$("lifecycleSettled").textContent=Number(s.settled||0).toLocaleString();const rows=data.signal_lifecycle||[];$("signalLifecycleHistory").textContent=rows.slice(0,12).map(x=>{const when=x.started_at?new Date(x.started_at).toLocaleString(): "Time unavailable";return when+" | "+x.direction+" | "+x.setup+" | "+x.status+(x.invalidation_reason?" | "+x.invalidation_reason:"")+(x.won===null||x.won===undefined?"":(Number(x.won)===1?" | WON":" | LOST"));}).join("\n")||"No signal lifecycle records yet.";}
 function renderSimpleOverview(signal={},forecast={},exitReport={}){ if(Object.keys(signal).length)window.latestSimpleSignal=signal;else signal=window.latestSimpleSignal||{};if(Object.keys(forecast).length)window.latestSimpleForecast=forecast;else forecast=window.latestSimpleForecast||{};if(Object.keys(exitReport).length)window.latestExitReport=exitReport;else exitReport=window.latestExitReport||{};
- const bias=["UP","DOWN"].includes(forecast.bias)?forecast.bias:"WAIT";
+ const bias=["UP","DOWN"].includes(forecast.live_bias)?forecast.live_bias:(["UP","DOWN"].includes(forecast.bias)?forecast.bias:"WAIT");
  const direction=$("simpleDirection"),action=$("simpleAction"),connected=$("simpleConnection");
  direction.textContent=bias==="WAIT"?"WAIT":bias+" BIAS";
  direction.className=bias==="UP"?"up":bias==="DOWN"?"down":"neutral";
- $("simpleDirectionWhy").textContent=forecast.reason||"Best-estimate direction: "+bias+". Signal strength: "+(forecast.strength||"LOW")+".";
+ $("simpleDirectionWhy").textContent=(forecast.live_pressure?forecast.live_pressure+" ":"")+(forecast.reason||"Best-estimate direction: "+bias+". Signal strength: "+(forecast.strength||"LOW")+".";
  const eligible=signal.paper_entry?.eligible===true;
  const entryDirection=["UP","DOWN"].includes(signal.direction)?signal.direction:null;
- const watchDirection=["UP","DOWN"].includes(forecast.bias)?forecast.bias:null;const nextCheck=forecast.next_check_at?new Date(forecast.next_check_at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit",second:"2-digit"}):null;
+ const watchDirection=["UP","DOWN"].includes(forecast.live_bias)?forecast.live_bias:(["UP","DOWN"].includes(forecast.bias)?forecast.bias:null);const nextCheck=forecast.next_check_at?new Date(forecast.next_check_at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit",second:"2-digit"}):null;
  action.textContent=eligible&&entryDirection?"BUY "+entryDirection:watchDirection?"WATCH "+watchDirection+" · "+(nextCheck||"NEXT 1M CLOSE"):"WAIT · NO SETUP";
  action.className=eligible&&entryDirection?(entryDirection==="UP"?"up":"down"):watchDirection?(watchDirection==="UP"?"up":"down"):"neutral";
  $("simpleActionWhy").textContent=eligible&&entryDirection?"All paper-entry checks passed for "+entryDirection+". No real order was sent.":watchDirection?(watchDirection+" plan: check again at "+(nextCheck||"the next completed 1m candle")+". "+(forecast.trigger_rule||"Wait for the trigger and fresh entry checks.")+" Trigger price: "+money(forecast.watch_trigger??forecast.trigger)+". "+(signal.paper_entry?.reason||"No entry yet.")):(signal.paper_entry?.reason||signal.reasons?.[0]||"The bot is waiting for stronger confirmation.");
