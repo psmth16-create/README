@@ -134,7 +134,7 @@ test("backtest reports a separate strict DOWN shadow holdout",()=>{
  const r=backtest15m(candles);
  assert.ok(r.strict_down_shadow);
  assert.ok(r.strict_down_shadow.out_of_sample);
- assert.equal(r.strict_down_shadow.method.includes("shadow test only"),true);
+ assert.equal(r.strict_down_shadow.method.includes("every test window"),true);
 });
 
 test("restored prior strategy keeps DOWN forecast behind strict confirmation",()=>{
