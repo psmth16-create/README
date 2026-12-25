@@ -1,3 +1,4 @@
+import {ownerExperimentalPriceForecast} from "./owner-experimental-forecast.js";
 import { analyzeMarket, backtest15m } from "./strategy.js";
 import {createSnapshotReader,within,coherentSnapshot,staleSnapshot} from "./snapshot-cache.js";
 import {createOwnerBrtiReader} from "./owner-brti.js";
@@ -688,7 +689,7 @@ async function refreshTape(){
   el("reasonStatus").textContent=attribution?.start_at?"Forward only since "+new Date(attribution.start_at).toLocaleString()+" · "+attribution.attributed_finalized_contracts+" finalized observed windows · "+attribution.prior_unattributed_finalized_contracts+" older without reason attribution.":"Reason tracking has not started.";
   for(const h of attribution?.horizons||[]){
    const heading=document.createElement("h4");heading.textContent="+"+h.elapsed_minute+" min ("+h.nominal_minutes_remaining+"m nominal remaining)";el("reasonResults").append(heading);
-   for(const [title,metric] of [["Pre-D1 strategy direction vs settlement",h.strategy_vs_settlement],["Displayed pressure vs settlement (descriptive, not a forecast)",h.displayed_pressure_vs_settlement]]){
+   for(const [title,metric] of [["Pre-D1 strategy direction vs settlement",h.strategy_vs_settlement],["Underlying market pressure vs settlement (descriptive, not a forecast)",h.displayed_pressure_vs_settlement]]){
     const p=document.createElement("p"),m=metric||{},u=m.by_direction?.UP||{},dn=m.by_direction?.DOWN||{};
     p.textContent=title+": "+(m.correct??0)+" right / "+(m.incorrect??0)+" wrong ("+pct(m.accuracy)+") · "+pct(m.coverage)+" coverage · "+(m.abstain??0)+" abstain / "+(m.missing??0)+" missing / "+(m.late??0)+" late / "+(m.unknown??0)+" unknown · UP "+(u.correct??0)+" / "+(u.incorrect??0)+" · DOWN "+(dn.correct??0)+" / "+(dn.incorrect??0);
     el("reasonResults").append(p);
@@ -810,7 +811,11 @@ el("admissionRefreshTop").addEventListener("click",()=>el("admissionRefresh").cl
       const live=core.snapshot_status==="LIVE"&&coherentSnapshot(core,Date.now());
       const freshCore=live||core.snapshot_status!=="LIVE"?core:staleSnapshot(core,Date.now());
       const d={...freshCore,exit_advisor:live?exit_advisor:noExit,...(!exit_advisor.ok?{database_status:"DEGRADED",database_warning:noExit.reason}:{})};
-      return await refreshApprovedCookie(json({...d,release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()}));
+      // Owner-only descriptive model; reads the already-verified core snapshot.
+      // Never pass it to analyzeMarket, entry eligibility, tracking or paper tape.
+      const ownerExperiment=isOwner&&!monitorAuth&&request.method==="GET"&&url.pathname==="/api/snapshot";
+      const experimental=ownerExperiment?{experimental_price_forecast:ownerExperimentalPriceForecast(freshCore,Date.now())}:{};
+      return await refreshApprovedCookie(json({...d,...experimental,release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()}));
     }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString(),release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);

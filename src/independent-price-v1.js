@@ -22,7 +22,7 @@ export function independentPriceFeatures(w,strike){
  const priorRange=mean(w.slice(-30,-15).map(c=>c.high-c.low)),volRegime=atr/last.close*10000,range=Math.max(last.high-last.low,1e-9),wick=((last.close-last.low)-(last.high-last.close))/range;
  return [(strike-last.close)/atr,(w.at(-3).open-last.close)/atr,-rel(1),-rel(3),-rel(5),-rel(15),sd/atr,(last.high-last.close)/range,last.volume/Math.max(mean(vols.slice(-21,-1)),1e-9),Math.log(Math.max(1e-8,volRegime)),Math.log(Math.max(1e-8,atr/Math.max(priorRange,1e-8))),wick,rel(1)-rel(5)/5,rel(3)-rel(15)/5,Math.sign(rel(1))*Math.sign(rel(5)),Math.abs(last.close-strike)/atr];
 }
-export function evaluateIndependentPrice({market,candles=[],source,developmentOnly=false}={}){
+export function evaluateIndependentPrice({market,candles=[],source,developmentOnly=false,includeStrict=true}={}){
  if(source!==INDEPENDENT_PRICE_SOURCE)return fail("Exact Binance.US source required.");
  if(!market||!Number.isInteger(market.open_ts)||!Number.isInteger(market.close_ts)||market.close_ts-market.open_ts!==900||!finite(market.strike)||Number(market.strike)<=0)return fail("Verified 15-minute contract and strike required.");
  if(!developmentOnly&&market.open_ts<INDEPENDENT_PRICE_OPEN_LOCK)return fail("Contract opened before prospective lock.");
@@ -32,7 +32,7 @@ export function evaluateIndependentPrice({market,candles=[],source,developmentOn
  if(!features||features.some(x=>!Number.isFinite(x)))return fail("Price-only features unavailable.");
  const model=parameters.model,z=model.b+features.reduce((a,v,i)=>a+Math.max(-8,Math.min(8,(v-model.m[i])/model.s[i]))*model.w[i],0),p=1/(1+Math.exp(-Math.max(-40,Math.min(40,z))));
  const forecast=p>.5?"DOWN":p<.5?"UP":null,watch=probabilityDirection(p,parameters.watchThreshold),strong=probabilityDirection(p,parameters.strongThreshold),last=w.at(-1).close,naive=last>strike?"UP":last<strike?"DOWN":null;
- const strictHistory=exactPast(candles,t,360),strictReading=strictHistory?predictiveRead(strictHistory,t,market.close_ts*1000,strike,market.open_ts*1000):null;
+ const strictHistory=includeStrict===true?exactPast(candles,t,360):null,strictReading=strictHistory?predictiveRead(strictHistory,t,market.close_ts*1000,strike,market.open_ts*1000):null;
  const strictAvailable=!!strictReading&&["UP","DOWN","NEUTRAL"].includes(strictReading.bias);
  return {model:INDEPENDENT_PRICE_ID,mode:"FORECAST_RESEARCH_ONLY",source:INDEPENDENT_PRICE_SOURCE,available:true,decision_ts:decision,history_kind:developmentOnly?"DEVELOPMENT_ONLY":"FROZEN_FORWARD_REPLAY",down_probability_estimate:p,forecast,watch,strong,naive,strict_available:strictAvailable,strict:strictAvailable?dir(strictReading.bias):null,reversal_hypothesis:!!watch&&!!naive&&watch!==naive,executable:false};
 }
