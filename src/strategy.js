@@ -37,13 +37,17 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  if(r1!==null&&r1>=75)bull.push("1m RSI is overbought; long entries are blocked.");if(r1!==null&&r1<=25)bear.push("1m RSI is oversold; short entries are blocked.");
  const bullishConfirm=upTrend&&upBreak&&mac?.histogram>0&&r1>30&&r1<75;
  const bearishConfirm=downTrend&&downBreak&&mac?.histogram<0&&r1>25&&r1<70;
+ const earlyBull=upTrend&&one.last.close>one.ema9&&mac?.histogram>0&&r1>=42&&r1<=70&&volRatio!==null&&volRatio>=.85;
+ const earlyBear=downTrend&&one.last.close<one.ema9&&mac?.histogram<0&&r1>=30&&r1<=58&&volRatio!==null&&volRatio>=.85;
  const bullReversal=upSweep&&one.ema9>one.ema21&&three.ema9>three.ema21&&mac?.histogram>0&&r1>35&&r1<70;
  const bearReversal=downSweep&&one.ema9<one.ema21&&three.ema9<three.ema21&&mac?.histogram<0&&r1>30&&r1<65;
  if(bullishConfirm){direction="UP";setup="CONFIRMED CONTINUATION";score=75+(upFrames===4?10:0)+(volRatio>=1.8?5:0)+(r5>50?5:0);}
  else if(bearishConfirm){direction="DOWN";setup="CONFIRMED CONTINUATION";score=75+(downFrames===4?10:0)+(volRatio>=1.8?5:0)+(r5<50?5:0);}
  else if(bullReversal){direction="UP";setup="CONFIRMED RECLAIM";score=65+(upFrames>=3?10:0)+(r5>50?5:0);}
  else if(bearReversal){direction="DOWN";setup="CONFIRMED REJECTION";score=65+(downFrames>=3?10:0)+(r5<50?5:0);}
- else reasons.push("No setup passed all directional, momentum, candle-close and volume checks.");
+ else if(earlyBull){direction="UP";setup="EARLY CONTINUATION";score=55+(upFrames===4?5:0)+(r5>50?5:0);reasons.push("Provisional UP setup: 3+ timeframe alignment, positive MACD and price holding above 1m EMA9; breakout confirmation is not present.");}
+ else if(earlyBear){direction="DOWN";setup="EARLY CONTINUATION";score=55+(downFrames===4?5:0)+(r5<50?5:0);reasons.push("Provisional DOWN setup: 3+ timeframe alignment, negative MACD and price holding below 1m EMA9; breakdown confirmation is not present.");}
+ else reasons.push("No setup passed directional and momentum checks.");
  if(seconds!==null&&seconds<90){direction="WAIT";setup="NONE";score=0;reasons.push("Main entry blocked: less than 90 seconds remain.");}
  const nearestDemand=supplyDemand.filter(z=>z.type==="DEMAND").at(-1)||null,nearestSupply=supplyDemand.filter(z=>z.type==="SUPPLY").at(-1)||null;
  let scalpDirection=upBreak&&mac?.histogram>0?"UP":downBreak&&mac?.histogram<0?"DOWN":"WAIT";
