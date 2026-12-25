@@ -398,3 +398,20 @@ test('decision fields separate proxy settlement lean, live pressure and paper-on
  assert.equal(ctx.decisionPresentation({...eligible,settlement_forecast:{direction:"UP",source:"VERIFIED",probability:.81}},f,{remaining:400,now}).forecastHint,"Official forecast · uncalibrated");
  assert.match(html,/Paper trade entry/);assert.match(script,/const decisionEligible=presented\.eligible===true/);assert.doesNotMatch(script,/DOWN requires 1m, 3m, 5m and 15m/);assert.match(script,/Strict DOWN path:/);assert.match(script,/recordLocalDecision\(manualMarket,s,\$\("signalDirection"\)\.textContent==="ENTER NOW"/);
 });
+
+test('market midpoint outlook only supplements neutral model on fresh coherent two-sided quotes',()=>{
+ const nodes=new Proxy({}, {get:(o,k)=>o[k]??={hidden:false,textContent:""}});
+ const ctx=vm.createContext({Date,Number,Math,$:k=>nodes[k]});
+ vm.runInContext(extract('function directionalContextDisplay(','function compactForecastState('),ctx);
+ const q=(bid,ask,bidDepth=5,askDepth=5)=>({valid:true,bid,ask,bidDepth,askDepth});
+ const up=ctx.marketMidpointOutlook(q(.54,.58),q(.42,.46));assert.equal(up.side,"UP");assert.equal(up.implied,56);assert.match(up.line,/Market leans UP/);
+ const down=ctx.marketMidpointOutlook(q(.42,.46),q(.54,.58));assert.equal(down.side,"DOWN");assert.equal(down.implied,56);
+ assert.equal(ctx.marketMidpointOutlook(q(.50,.54),q(.46,.50)).side,"UP");assert.equal(ctx.marketMidpointOutlook(q(.46,.50),q(.50,.54)).side,"DOWN");assert.equal(ctx.marketMidpointOutlook(q(.4999,.54),q(.46,.5001)).side,null);assert.equal(ctx.marketMidpointOutlook(q(.46,.5001),q(.4999,.54)).side,null);
+ for(const [a,b] of [[q(.54,.58),q(.40,.46)],[q(0,.10),q(.90,1)],[q(.55,.55),q(.45,.45)],[q(.54,.58,0,5),q(.42,.46)],[{valid:false},q(.42,.46)]])assert.equal(ctx.marketMidpointOutlook(a,b),null);
+ const base={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION"}},neutral={bias:"NEUTRAL"};
+ const d=ctx.renderDecisionFields(base,neutral,{fresh:true,marketOutlook:up});assert.equal(d.forecastLabel,"UNCLEAR");assert.equal(d.entryLabel,"NO ENTRY");assert.equal(nodes.marketOutlookLine.hidden,false);assert.match(nodes.marketOutlookLine.title,/not a calibrated probability/);
+ ctx.renderDecisionFields(base,{bias:"UP"},{fresh:true,marketOutlook:down});assert.equal(nodes.marketOutlookLine.hidden,true);
+ ctx.renderDecisionFields(base,{bias:"NEUTRAL",directional_lean:{direction:"DOWN",basis:"UNCONFIRMED_CONTEXT_ONLY",reason:"evidence agrees"}},{fresh:true,marketOutlook:up});assert.equal(nodes.marketOutlookLine.hidden,true);
+ ctx.renderDecisionFields(base,neutral,{fresh:false,marketOutlook:up});assert.equal(nodes.marketOutlookLine.hidden,true);assert.equal(nodes.marketOutlookLine.textContent,"");
+ assert.match(html,/marketOutlookLine" hidden/);assert.match(html,/<span>Forecast Outlook<\/span><strong id="simpleDirection"/);
+});
