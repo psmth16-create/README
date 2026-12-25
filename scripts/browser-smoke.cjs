@@ -32,7 +32,7 @@ async function scenario(owner, viewport) {
     const context=await browser.newContext({viewport,serviceWorkers:"block"});
     const page=await context.newPage();page.setDefaultTimeout(15_000);
     const market=fixtureMarket(Date.now());
-    function withResearch(d){if(owner){const ts=Math.floor(Date.parse(market.close_time)/1000)-720;d.experimental_price_forecast={model:"INDEPENDENT_PRICE_FORECAST_V1",mode:"FORECAST_RESEARCH_ONLY",source:"Binance.US BTCUSDT",status:"AVAILABLE",available:true,ticker:market.ticker,decision_ts:ts,direction:"DOWN",estimated_model_confidence:.63,reason:"Synthetic research"};d.signal.research_candidate={model:"BINANCE_US_BOTH_12M_20261225_V1",mode:"SHADOW_ONLY",status:"EXPLORATORY_CANDIDATE",available:true,eligible:true,direction:"DOWN",decision_ts:ts,down:{ask:.41},reason:"Synthetic research"};}return d;}
+    function withResearch(d){if(owner){const ts=Math.floor(Date.parse(market.close_time)/1000)-720;d.experimental_price_forecast={model:"INDEPENDENT_PRICE_FORECAST_V1",mode:"FORECAST_RESEARCH_ONLY",source:"Binance.US BTCUSDT",status:"AVAILABLE",available:true,ticker:market.ticker,decision_ts:ts,direction:"DOWN",estimated_model_confidence:.63,reason:"Synthetic research"};d.experimental_volatility_research={model:"BINANCE_US_TECHNICAL_VOLATILITY_DIAGNOSTICS_V1",mode:"DESCRIPTIVE_RESEARCH_ONLY",source:"Binance.US BTCUSDT",status:"AVAILABLE",available:true,ticker:market.ticker,decision_ts:ts,normal_down:true,regime:"NORMAL",technical_direction:"DOWN",executable:false};d.signal.research_candidate={model:"BINANCE_US_BOTH_12M_20261225_V1",mode:"SHADOW_ONLY",status:"EXPLORATORY_CANDIDATE",available:true,eligible:true,direction:"DOWN",decision_ts:ts,down:{ask:.41},reason:"Synthetic research"};}return d;}
     let coreMode="good",coreReads=0,refReads=0;
     const pageErrors=[],coreQueries=[],outboundProviders=[];
     page.on("pageerror",error=>pageErrors.push(String(error.message||error)));
@@ -76,7 +76,7 @@ async function scenario(owner, viewport) {
     // The historic renderer exception was caught by refresh(), so pageerror alone would miss it.
     assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
     assert.equal(await page.locator("#simpleAction").textContent(),"BUY UP");
-    if(owner){assert.match(await page.locator("#experimentalPriceLine").textContent(),/Experimental 12m call · DOWN/);assert.match(await page.locator("#experimentalPriceMeta").textContent(),/score 0.63 uncal./);assert.match(await page.locator("#researchCandidateText").textContent(),/Experimental paper candidate · DOWN · fixed 12m hypothetical ask/);assert.equal(await page.locator("#researchCandidateDisclosureHint").isVisible(),true);}else{assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);}
+    if(owner){assert.match(await page.locator("#ownerVolatilityLine").textContent(),/Normal-vol DOWN research · MATCH · history 81\.8%/);assert.match(await page.locator("#experimentalPriceLine").textContent(),/Experimental 12m call · DOWN/);assert.match(await page.locator("#experimentalPriceMeta").textContent(),/score 0.63 uncal./);assert.match(await page.locator("#researchCandidateText").textContent(),/Experimental paper candidate · DOWN · fixed 12m hypothetical ask/);assert.equal(await page.locator("#researchCandidateDisclosureHint").isVisible(),true);}else{assert.equal(await page.locator("#ownerVolatilityLine").isHidden(),true);assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);}
     assert.match(await page.locator("#entryHint").textContent(),/UP · paper at 62¢/);
     assert.equal(await page.locator("#simpleDirection").textContent(),"UP");
     assert.equal(await page.locator("#feederrors").textContent(),"All requested feeds responded.");
@@ -111,7 +111,7 @@ async function scenario(owner, viewport) {
       await page.waitForFunction(()=>document.querySelector("#simpleAction").textContent==="WAIT");
       assert.equal(await page.locator("#manualOpenTrade").isDisabled(),true);
       assert.equal(await page.locator("#manualFocusSell").isDisabled(),true);
-      assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);
+      assert.equal(await page.locator("#ownerVolatilityLine").isHidden(),true);assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);
       assert.equal(await page.locator("#chartBuyUp").isDisabled(),true);
       assert.equal(await page.locator("#chartNowLabel").textContent(),"Now · reference");
       assert.match(await page.locator("#chartSpotSource").textContent(),/contract last verified/);
