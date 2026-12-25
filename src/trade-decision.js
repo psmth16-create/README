@@ -1,11 +1,11 @@
-export function evaluatePaperEntry({direction,market,secondsRemaining,maximumSpread=0.10,blockedReason=null}={}) {
+export function evaluatePaperEntry({direction,market,secondsRemaining,maximumSpread=0.12,blockedReason=null}={}) {
   const side = direction === "UP" || direction === "DOWN" ? direction : null;
   const result = (status,reason,extra={}) => ({status,eligible:false,direction:side,reason,...extra});
   if (!side) return result("NO_DIRECTION","No live UP or DOWN entry setup is available.");
   if (blockedReason) return result("BLOCKED",String(blockedReason));
   if (!market?.ticker) return result("BLOCKED","No verified active Kalshi contract is available.");
-  if (!Number.isFinite(Number(secondsRemaining)) || Number(secondsRemaining) <= 90)
-    return result("BLOCKED","More than 90 seconds must remain in the contract.");
+  if (!Number.isFinite(Number(secondsRemaining)) || Number(secondsRemaining) <= 60)
+    return result("BLOCKED","More than 60 seconds must remain in the contract.");
   const dollars = value => {
     if (value === null || value === undefined || value === "") return null;
     const n = Number(value);
@@ -19,7 +19,7 @@ export function evaluatePaperEntry({direction,market,secondsRemaining,maximumSpr
   if (bid >= ask) return result("BLOCKED","Kalshi bid/ask is crossed or locked; no simulated fill.",{bid,ask});
   const spread = ask - bid;
   if (spread > maximumSpread)
-    return result("BLOCKED","Kalshi spread is wider than the 10¢ paper-entry limit.",{bid,ask,spread,maximum_spread:maximumSpread});
+    return result("BLOCKED","Kalshi spread is wider than the 12¢ paper-entry limit.",{bid,ask,spread,maximum_spread:maximumSpread});
   const fee = Math.ceil((0.07 * ask * (1 - ask) - 1e-10) * 100) / 100;
   if (ask + fee >= 1)
     return result("BLOCKED","Entry price plus estimated taker fee leaves no positive maximum payout.",{bid,ask,spread,fee});
