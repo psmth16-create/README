@@ -3,6 +3,10 @@ main = "src/index.js"
 compatibility_date = "2026-12-24"
 preview_urls = false
 
+# Owner-authorized private display only; the raw entitled CF route remains disabled.
+[vars]
+KALSHI_PUBLIC_REFERENCE_ENABLED = "true"
+
 [secrets]
 required = ["ADMIN_PASSWORD", "AUTH_SECRET", "MONITOR_TOKEN"]
 
