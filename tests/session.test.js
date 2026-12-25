@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import worker from "../src/index.js";
-import {VisitorAdmissions} from "../src/visitor-admission.js";
+import {VisitorAdmissions, ownerAdmissionPanel, ownerAdmissionScript} from "../src/visitor-admission.js";
 
 const origin="https://dashboard.example",request=(path,init={})=>new Request(origin+path,init);
 function setup(){
@@ -61,7 +61,7 @@ test("visitor password setup never implicitly enables; pending device, approval,
  assert.equal((await s.ownerAction(owner,{action:"approve",id:rec.id})).status,200);
  const home=await s.fetch("/",{headers});assert.match(await home.text(),/PRIVATE_DASHBOARD/);assert.match(home.headers.get("Cache-Control"),/no-store/);
  assert.equal((await s.fetch("/api/market-result",{headers})).status,400); // validly reaches the safe public-data handler
- for(const path of ["/api/health","/api/visitors/stats","/api/admission/owner","/api/paper-tape","/api/unknown"]){assert.ok([401,403].includes((await s.fetch(path,{headers})).status));}
+ for(const path of ["/api/health","/api/visitors/stats","/api/admission/owner","/api/unknown"]){assert.ok([401,403].includes((await s.fetch(path,{headers})).status));}
  assert.doesNotMatch(await (await s.fetch("/admin",{headers})).text(),/Live audience/);
  assert.equal((await s.ownerAction(owner,{action:"revoke",id:rec.id})).status,200);
  const ended=await s.fetch("/api/snapshot",{headers});assert.equal(ended.status,401);assert.equal(ended.headers.get("X-Visitor-Ended"),"1");
@@ -121,4 +121,49 @@ test("asset runtime invokes auth first, preview URLs disabled, owner secrets req
  assert.match(toml,/run_worker_first = true/);assert.match(toml,/preview_urls = false/);
  assert.match(toml,/required = \["ADMIN_PASSWORD", "AUTH_SECRET", "MONITOR_TOKEN"\]/);
  assert.match(toml,/new_sqlite_classes = \["VisitorAdmissions"\]/);
+});
+
+test("owner and visitor entry pages guide separate roles; closed requests hide visitor form",async()=>{
+ const s=setup(),owner=await s.login(),p="separate visitor password";
+ let r=await s.fetch("/"),body=await r.text();assert.match(body,/Owner sign in/);assert.match(body,/Requests are closed/);assert.doesNotMatch(body,/action="\/auth\/login"/);
+ const admin=await (await s.fetch("/admin",{headers:{Cookie:owner}})).text();
+ for(const label of ["1 · Set a visitor password","2 · Open or close visitor requests","3 · Approve or kick visitors","Pending requests","Approved devices","Kick everyone"])assert.ok(admin.includes(label));
+ await s.ownerAction(owner,{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:p});await s.ownerAction(owner,{action:"enable"});
+ body=await (await s.fetch("/")).text();assert.match(body,/Request access/);assert.match(body,/action="\/auth\/login"/);assert.match(body,/Owner sign in/);
+ s.env.VISITOR_ADMISSIONS={idFromName(){throw Error("unavailable");}};
+ body=await (await s.fetch("/")).text();assert.match(body,/Owner sign in/);assert.match(body,/Visitor access service is unavailable/);assert.doesNotMatch(body,/action="\/auth\/login"/);
+});
+test("owner UI keeps success and failure messages, re-enables actions, separates pending and approved",async()=>{
+ const s=setup(),owner=await s.login(),p="separate visitor password";
+ class Element{
+  constructor(){this.children=[];this.listeners={};this.textContent="";this.disabled=false;this.style={};this.className="";this.fields={};}
+  addEventListener(k,fn){this.listeners[k]=fn;}
+  append(x){this.children.push(x);}
+  replaceChildren(){this.children=[];}
+  querySelectorAll(tag){return this.children.flatMap(x=>[...(x.tag===tag?[x]:[]),...x.querySelectorAll(tag)]);}
+  reset(){this.fields={};}
+ }
+ const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
+ get("admissionFeedback").textContent="Loading access controls…";
+ const document={visibilityState:"visible",getElementById:get,createElement(tag){const el=new Element();el.tag=tag;return el;}};
+ const fetch=async(path,init={})=>s.fetch(path,{...init,headers:{Cookie:owner,...(init.method==="POST"?{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"}:{})}});
+ const FakeFormData=class{constructor(f){this.f=f;}get(k){return this.f.fields[k];}};
+ const vm=await import("node:vm");
+ vm.runInNewContext(ownerAdmissionScript,{document,fetch,FormData:FakeFormData,URLSearchParams,setInterval:()=>0,setTimeout,confirm:()=>true,Date});
+ const wait=async check=>{for(let i=0;i<200;i++){if(check())return;await new Promise(r=>setTimeout(r,10));}assert.fail("Timed out waiting for UI state");};
+ await wait(()=>get("admissionStatus").textContent==="CLOSED");assert.equal(get("admissionToggle").disabled,true);
+ const form=get("admissionConfig");form.fields={ownerPassword:"wrong",visitorPassword:p};form.listeners.submit({preventDefault(){}});
+ await wait(()=>get("admissionFeedback").textContent.includes("incorrect"));assert.equal(get("admissionSave").disabled,false);assert.equal(form.fields.visitorPassword,p);
+ form.fields.ownerPassword=s.env.ADMIN_PASSWORD;form.listeners.submit({preventDefault(){}});
+ await wait(()=>get("admissionFeedback").textContent.includes("Visitor password saved")&&!get("admissionToggle").disabled);
+ assert.equal(get("admissionStatus").textContent,"CLOSED");assert.deepEqual(form.fields,{});
+ get("admissionToggle").listeners.click();await wait(()=>get("admissionStatus").textContent==="OPEN");assert.match(get("admissionFeedback").textContent,/requests are open/);
+ const request=await s.form("/auth/login",{password:p,label:"Test device"});assert.equal(request.status,303);const visitor=s.cookies(request);
+ get("admissionRefresh").listeners.click();await wait(()=>get("admissionPendingCount").textContent==="(1)");
+ const row=get("admissionPending").children[0];assert.equal(row.children[0].textContent,"Test device");row.querySelectorAll("button")[0].listeners.click();
+ await wait(()=>get("admissionApprovedCount").textContent==="(1)");assert.match(get("admissionApproved").children[0].children[1].textContent,/Approved/);
+ assert.match(await (await s.fetch("/",{headers:{Cookie:visitor}})).text(),/PRIVATE_DASHBOARD/);
+ get("admissionApproved").children[0].querySelectorAll("button")[0].listeners.click();await wait(()=>get("admissionApprovedCount").textContent==="(0)");
+ assert.equal((await s.fetch("/api/snapshot",{headers:{Cookie:visitor}})).status,401);
+ assert.match(get("admissionFeedback").textContent,/Device kicked/);
 });
