@@ -1,4 +1,5 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
+import {createSnapshotReader,within,coherentSnapshot,staleSnapshot} from "./snapshot-cache.js";
 import {createOwnerBrtiReader} from "./owner-brti.js";
 import {createOwnerKalshiReferenceReader} from "./owner-kalshi-reference.js";
 import { VisitorAdmissions, visitorTicket, digestVisitorTicket, stableVisitorId, visitorPasswordIsValid, visitorClientKey, admissionCall, visitorStatus, sameOriginPost, boundedForm, visitorAllowed, accessLogin, visitorLogin, waitingPage, logoutPage, revokeRedirectScript, ownerAdmissionPanel, ownerAdmissionScript } from "./visitor-admission.js";
@@ -20,7 +21,7 @@ const readOwnerBrti=createOwnerBrtiReader();
 const readOwnerKalshiReference=createOwnerKalshiReferenceReader();
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
 // Reuse the latest exchange snapshot between rapid browser polls.
-let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
+const getCachedSnapshot=createSnapshotReader({read:()=>snapshot()});
 let settlementCheckAt=0,settlementCheckInFlight=null;
 // Dashboard reads are cached; the scheduled collector is the single persistence writer.
 const dashboardReports=createDashboardReportReader({edge:globalThis.caches?.default||null});
@@ -30,12 +31,6 @@ let exitAdvisorCache=null,exitAdvisorCacheAt=0,exitAdvisorInFlight=null,exitAdvi
 let healthCache=null,healthCacheAt=0;
 let flipQuoteKey=null,flipQuoteData=null,flipQuoteAt=0,flipQuoteInFlight=null;
 let trackingSchemaCheckAt=0,trackingSchemaReady=false;
-async function getCachedSnapshot(){
-  if(snapshotCache && Date.now()-snapshotCacheAt<1800)return {data:snapshotCache,fresh:false};
-  if(snapshotInFlight)return {data:await snapshotInFlight,fresh:false};
-  snapshotInFlight=(async()=>{const data=await snapshot();snapshotCache=data;snapshotCacheAt=Date.now();return data;})();
-  try{return {data:await snapshotInFlight,fresh:true};}finally{snapshotInFlight=null;}
-}
 // Only the non-secret serving version ID. Never serialize the metadata binding or tags.
 function releaseVersion(env){const id=env.CF_VERSION_METADATA?.id;return typeof id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)?id.toLowerCase():null;}
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...CORS,"Content-Type":"application/json"}});
@@ -142,6 +137,7 @@ async function readFlipQuotes(market,now){
 }
 function observedSpot(promise){return promise.then(payload=>({payload,observed_at:new Date().toISOString()}));}
 async function snapshot(includeHistory=false){
+  const snapshotStartedAt=new Date(Date.now()).toISOString();
   let flipQuotesPromise=null,researchPromise=null;
   const results=await Promise.allSettled([
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
@@ -151,7 +147,7 @@ async function snapshot(includeHistory=false){
     observedSpot(getJson("https://api.kraken.com/0/public/Ticker?pair=XBTUSD")),
     getJson("https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1")
   ]);
-  const out={timestamp:new Date().toISOString(),kalshi:{ok:false,error:null,market:null,orderbook:null},coinbase:{ok:false,price:null,error:null},binance:{ok:false,price:null,error:null},kraken:{ok:false,price:null,error:null},candles:{ok:false,count:0,source:null,error:null},signal:{direction:"WAIT",setup:"NONE",confidence:null,reasons:["Signal not evaluated."],executable:false,mode:"PAPER_ONLY"}};
+  const out={timestamp:new Date(Date.now()).toISOString(),snapshot_started_at:snapshotStartedAt,kalshi:{ok:false,error:null,market:null,orderbook:null},coinbase:{ok:false,price:null,error:null},binance:{ok:false,price:null,error:null},kraken:{ok:false,price:null,error:null},candles:{ok:false,count:0,source:null,error:null},signal:{direction:"WAIT",setup:"NONE",confidence:null,reasons:["Signal not evaluated."],executable:false,mode:"PAPER_ONLY"}};
   if(results[0].status==="fulfilled"){
     try{
       const markets=results[0].value.markets||[],now=Date.now();
@@ -755,18 +751,24 @@ ${ownerAdmissionScript}
   }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
     try{
-      const cached=await getCachedSnapshot(),d=cached.data;
-      try{d.exit_advisor=await readExitAdvisor(env,d);}
-      catch(e){d.exit_advisor={ok:false,reason:"Exit history temporarily unavailable because the database is restricted.",positions:[],advisory_only:true,automatic_exit:false};d.database_warning=String(e.message||e);}
-      if(d.database_warning)d.database_status="DEGRADED";
-      // Licensed index is display-only and owner-only. Never mutate the shared exchange snapshot,
-      // never attach it to visitor/monitor/signal responses, never make requests unless explicitly enabled.
-      if(isOwner&&!monitorAuth&&request.method==="GET"&&url.pathname==="/api/snapshot"&&url.searchParams.get("chart_index")==="1"){
+      const core=await getCachedSnapshot(ctx);
+      const noExit={ok:false,reason:"Exit history temporarily unavailable; wait for a verified quote.",positions:[],advisory_only:true,automatic_exit:false};
+      // Optional history and display-only owner index never gate the core price data.
+      // Don't do D1 advisory reads on stale/unavailable data.
+      const advisory=core.snapshot_status==="LIVE"?within(Promise.resolve().then(()=>readExitAdvisor(env,core)),650,noExit,ctx):Promise.resolve(noExit);
+      const ownerIndex=isOwner&&!monitorAuth&&request.method==="GET"&&url.pathname==="/api/snapshot"&&url.searchParams.get("chart_index")==="1";
+      const index=ownerIndex?within((async()=>{
         const official_index=await readOwnerBrti(env,true);
-        // Alternative source is not a workaround for a denied or limited entitled CF feed.
         const kalshi_reference=official_index?.status==="DISABLED"?await readOwnerKalshiReference(env,true):null;
-        return new Response(JSON.stringify({...d,release_version:releaseVersion(env),official_index,kalshi_reference}),{headers:{"Content-Type":"application/json","Cache-Control":"private, no-store","Vary":"Cookie"}});
-      }
+        return {official_index,kalshi_reference};
+      })(),1800,{official_index:{ok:false,status:"UNAVAILABLE"},kalshi_reference:null},ctx):Promise.resolve(null);
+      const [exit_advisor,ownerFields]=await Promise.all([advisory,index]);
+      // The optional read delay can cross expiry or freshness limits. Never
+      // label a now-expired core as executable (next poll retries normally).
+      const live=core.snapshot_status==="LIVE"&&coherentSnapshot(core,Date.now());
+      const freshCore=live||core.snapshot_status!=="LIVE"?core:staleSnapshot(core,Date.now());
+      const d={...freshCore,exit_advisor:live?exit_advisor:noExit,...(!exit_advisor.ok?{database_status:"DEGRADED",database_warning:noExit.reason}:{})};
+      if(ownerIndex)return new Response(JSON.stringify({...d,release_version:releaseVersion(env),...ownerFields}),{headers:{"Content-Type":"application/json","Cache-Control":"private, no-store","Vary":"Cookie"}});
       return json({...d,release_version:releaseVersion(env)});
     }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString(),release_version:releaseVersion(env)},502);}
   }
