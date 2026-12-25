@@ -1,0 +1,11 @@
+# Binance.US aggregate flow diagnostic benchmark (2026-12-25)
+Protocol fixed before any eligible contract opens: UTC open >= 2026-12-25 21:45:00, exact 12 minutes remaining; source Binance.US BTCUSDT only, no substitute. Existing forward replay requests unchanged. Official Kalshi settlement is scored after close. This is descriptive, not a predictor or an entry or order. Never infer whale identities, unique participants, or maximum print sizes from aggregate data.
+Use exact 21 completed candles, strict timestamp/close timestamp and fields (see https://docs.binance.us/ Get Candlestick Data). Quote volume in USDT, trade count, taker-buy quote fraction, weighted 3m taker-buy fraction, average ticket=quote volume/count, last quote volume divided by prior 20-minute mean, average ticket relative to prior pooled quote/count. Null ratios for missing or zero denominator. No raw storage or extra provider queries.
+Fixed bands relative volume and mean ticket <1, 1–1.5/2, >=1.5/2; taker buy >=65% UP, <=35% DOWN, else mixed. Fixed descriptive rules:
+- FLOW_65: dominant taker fraction.
+- ACTIVE_FLOW_65: relative quote volume >=1.5.
+- FLOW_DISPLACEMENT: active, directional last close change >=0.5 prior 15-bar ATR, directional body and close location >=0.65.
+- PERSISTENT_FLOW_DISPLACEMENT: also weighted 3-minute same-side aggressive fraction >=60%.
+- LARGE_MEAN_TICKET_PROXY: displacement and relative average ticket >=2, count >=5. Not large-print identification.
+- FLOW_MARKET_STRIKE_AGREEMENT: persistent plus exact quote midpoint >=60% for flow side and corresponding strike side.
+Record paired midpoint accuracy on same windows, side counts, coverage, and a purely illustrative one-contract settlement payout less historical close ask and estimated taker fee, only if existing quote gate passes. Fees/fill depth/latency not guaranteed; no actual entry. Missing/conflicting quote retains flow only, no inferred price or net. Deduplicate overlapping replay logs by model/ticker/horizon. No promotion; previously viewed 1,859 dev and 620 validation contracts rejected all six aggregate flow variants (negative after-cost simulated net). The final viewed segment was not used. Review as diagnostic after >=100 settled calls per side, with coverage, paired baseline, cost and uncertainty; no automatic strategy changes.
