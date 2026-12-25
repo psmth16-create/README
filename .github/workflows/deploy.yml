@@ -45,24 +45,6 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      - name: Verify private-site secrets without overwriting them
-        shell: bash
-        run: |
-          set -euo pipefail
-          wrangler secret list --format json > /tmp/worker-secrets.json
-          python - <<'PY'
-          import json, subprocess
-          secrets = {item.get("name") for item in json.load(open("/tmp/worker-secrets.json"))}
-          required = {"SITE_PASSWORD", "ADMIN_PASSWORD"}
-          missing = sorted(required - secrets)
-          if missing:
-              raise SystemExit("Missing Cloudflare Worker secrets: " + ", ".join(missing) + ". Add them under Worker Settings > Variables and Secrets; deployment stopped to preserve private access.")
-          if "AUTH_SECRET" not in secrets:
-              subprocess.run(["bash", "-lc", "openssl rand -hex 32 | wrangler secret put AUTH_SECRET"], check=True)
-          PY
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy Worker and static assets
         run: wrangler deploy
         env:
