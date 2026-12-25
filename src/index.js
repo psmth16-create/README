@@ -84,6 +84,12 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:CORS});
   if(url.pathname==="/api/health")return json({ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"PAPER_ONLY"});
+  if(url.pathname==="/api/market-result"){
+    const ticker=url.searchParams.get("ticker")||"";
+    if(!/^KXBTC15M-[A-Z0-9-]+$/i.test(ticker))return json({ok:false,error:"Invalid BTC 15-minute market ticker."},400);
+    try{const data=await getJson(BASE+"/markets/"+encodeURIComponent(ticker));const m=data.market||{};return json({ok:true,ticker:m.ticker||ticker,status:m.status||null,result:m.result||null,settlement_value_dollars:m.settlement_value_dollars??null,settlement_ts:m.settlement_ts||m.settled_time||null});}
+    catch(e){return json({ok:false,ticker,error:String(e.message||e)},502);}
+  }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
     try{return json(await snapshot());}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
   }
