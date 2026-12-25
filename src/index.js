@@ -99,14 +99,25 @@ async function persistSignal(env,d){
  if(!env.DB)return;
  const m=d?.kalshi?.market,s=d?.signal||{},f=s.forecast||{};
  if(!m?.ticker)return;
- // One held-to-settlement paper position per active 15-minute contract.
  const direction=["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(f.bias)?f.bias:null);
  if(!direction||!(Number(s.seconds_remaining)>90))return;
  const raw=direction==="UP"?(m.yes_ask_dollars??m.yes_ask):(m.no_ask_dollars??m.no_ask);
  const v=raw==null?null:Number(raw),ask=v==null?null:(v>1?v/100:v);
  if(ask===null||!Number.isFinite(ask)||ask<=0||ask>=1)return;
- const fee=Math.ceil((.07*ask*(1-ask)-1e-10)*100)/100,createdAt=new Date().toISOString(),setup="15M_HOLD";
- const diagnostic={snapshot_time:d.timestamp||createdAt,position_policy:"ONE_CONTRACT_HELD_TO_OFFICIAL_KALSHI_SETTLEMENT",direction_source:s.direction===direction?"CONFIRMED_SETUP":"FULL_WINDOW_FORECAST_BIAS",window_direction:f.bias||direction,window_score:f.score??null,metrics:s.metrics||{},reasons:s.reasons||[],bullish_evidence:s.bullish_evidence||[],bearish_evidence:s.bearish_evidence||[],forecast:f,scalp:s.scalp||null,main:s.main||null,bucko_signal:s.bucko_signal||null,settlement_forecast:s.settlement_forecast||null,cf_benchmarks_reference:m.reference_price??null,kalshi:{ticker:m.ticker,yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null,strike:m.floor_strike??m.cap_strike??null,orderbook:d.kalshi?.orderbook||null},candle_source:d.candles?.source||null,candle_source_time:s.candle_source_time||null,fee_per_contract:fee};
+ const fee=Math.ceil((.07*ask*(1-ask)-1e-10)*100)/100,unitCost=ask+fee,createdAt=new Date().toISOString(),setup="15M_HOLD";
+ // Adaptive risk is based only on completed, settlement-verified paper outcomes.
+ const history=(await env.DB.prepare("SELECT won FROM trade_calls WHERE status='RESOLVED' AND won IS NOT NULL ORDER BY settled_at DESC LIMIT 20").all()).results||[];
+ const wins=history.filter(x=>Number(x.won)===1).length,winRate=history.length?wins/history.length:null;
+ const riskPct=history.length<20?.05:(winRate<.40?.025:winRate>=.60?.06:.04);
+ const settled=(await env.DB.prepare("SELECT net_pnl_per_contract,diagnostic_json FROM trade_calls WHERE status IN ('RESOLVED','VOID')").all()).results||[];
+ const realized=settled.reduce((sum,x)=>{let q=1;try{q=Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{}return sum+(Number(x.net_pnl_per_contract)||0)*q;},0);
+ const equity=Math.max(0,2000+realized);
+ const pending=(await env.DB.prepare("SELECT entry_ask,fee_per_contract,diagnostic_json FROM trade_calls WHERE status='PENDING'").all()).results||[];
+ const committed=pending.reduce((sum,x)=>{let q=1;try{q=Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{}return sum+((Number(x.entry_ask)||0)+(Number(x.fee_per_contract)||0))*q;},0);
+ const maxNewSpend=Math.min(equity*riskPct,Math.max(0,equity*.20-committed),Math.max(0,equity-committed));
+ const contracts=Math.floor(maxNewSpend/unitCost);
+ if(contracts<1)return;
+ const diagnostic={snapshot_time:d.timestamp||createdAt,position_policy:"RISK_LIMITED_PAPER_POSITION_HELD_TO_OFFICIAL_KALSHI_SETTLEMENT",contracts,unit_cost:unitCost,risk_budget_pct:riskPct,adaptive_review:{settled_sample:history.length,rolling_win_rate:winRate,policy:"5% base; 2.5% after <40% rolling win rate; 6% after >=60% with 20 outcomes; total open exposure capped at 20% of equity"},direction_source:s.direction===direction?"CONFIRMED_SETUP":"FULL_WINDOW_FORECAST_BIAS",window_direction:f.bias||direction,window_score:f.score??null,metrics:s.metrics||{},reasons:s.reasons||[],bullish_evidence:s.bullish_evidence||[],bearish_evidence:s.bearish_evidence||[],forecast:f,scalp:s.scalp||null,main:s.main||null,bucko_signal:s.bucko_signal||null,settlement_forecast:s.settlement_forecast||null,cf_benchmarks_reference:m.reference_price??null,kalshi:{ticker:m.ticker,yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null,strike:m.floor_strike??m.cap_strike??null,orderbook:d.kalshi?.orderbook||null},candle_source:d.candles?.source||null,candle_source_time:s.candle_source_time||null,fee_per_contract:fee};
  await env.DB.prepare("INSERT OR IGNORE INTO trade_calls(call_key,ticker,direction,setup,created_at,entry_ask,confidence,diagnostic_json,status,fee_per_contract) VALUES(?,?,?,?,?,?,?,?, 'PENDING',?)")
  .bind(m.ticker+"|15M_HOLD",m.ticker,direction,setup,createdAt,ask,f.score??s.confidence??null,JSON.stringify(diagnostic),fee).run();
 }
@@ -122,10 +133,10 @@ async function resolvePending(env){
 }
 async function performance(env){
  if(!env.DB)return {ok:false,error:"Persistent database is not configured.",calls:[],summary:{}};
- const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason FROM trade_calls ORDER BY created_at DESC LIMIT 1000").all();
+ const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason,diagnostic_json FROM trade_calls ORDER BY created_at DESC LIMIT 1000").all();
  const observationCount=(await env.DB.prepare("SELECT COUNT(*) AS n FROM market_observations").first())?.n||0;
  const done=results.filter(x=>x.status==="RESOLVED"),wins=done.filter(x=>x.won===1).length,losses=done.filter(x=>x.won===0).length;
- return {ok:true,calls:results,summary:{total:results.length,observations:observationCount,settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:done.reduce((a,x)=>a+(Number(x.net_pnl_per_contract)||0),0)}};
+ return {ok:true,calls:results,summary:{total:results.length,observations:observationCount,settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:done.reduce((a,x)=>{let q=1;try{q=Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{}return a+(Number(x.net_pnl_per_contract)||0)*q;},0)}};
 }
 
 export default {async fetch(request,env,ctx){
