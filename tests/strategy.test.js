@@ -137,3 +137,26 @@ test("paper trader still blocks wide, crossed, invalid and near-settlement quote
   assert.equal(evaluatePaperEntry({direction:"UP",market:{...base,yes_bid:0.45,yes_ask:0.40},secondsRemaining:120}).eligible,false);
   assert.equal(evaluatePaperEntry({direction:"UP",market:base,secondsRemaining:60}).eligible,false);
 });
+
+test("bearish local trend can trigger DOWN before 5m and 15m EMA alignment flips",()=>{
+ const now=Date.now(),start=Math.floor((now-500*60000)/60000)*60000,candles=[];
+ let close=65000;
+ for(let i=0;i<500;i++){
+   const drift=i<430?0.12:-0.38;
+   const wave=Math.sin(i/3)*1.8;
+   const next=close+drift+wave*0.12;
+   const open=close;
+   candles.push({time:start+i*60000,open,high:Math.max(open,next)+1.2,low:Math.min(open,next)-1.2,close:next,volume:100});
+   close=next;
+ }
+ const last=candles.at(-1),prev=candles.at(-2);
+ last.open=last.close+1.1;last.close=last.open-2.4;last.high=last.open+.2;last.low=last.close-.3;
+ prev.high=Math.max(prev.high,last.open+.1);
+ const result=analyzeMarket({candles,now,market:{ticker:"KXBTC15M-EARLYDOWN",close_time:new Date(now+600000).toISOString()}});
+ assert.equal(result.metrics.down_shadow.checks.local_trend,true);
+ assert.equal(result.metrics.down_shadow.checks.price_below_ema,true);
+ assert.equal(result.metrics.down_shadow.checks.negative_macd,true);
+ assert.equal(result.metrics.down_shadow.eligible,true,JSON.stringify(result.metrics.down_shadow));
+ assert.equal(result.direction,"DOWN");
+ assert.ok(["EARLY CONTINUATION","CONFIRMED REJECTION","CONFIRMED CONTINUATION","STRICT DOWN CONFIRMATION"].includes(result.setup));
+});
