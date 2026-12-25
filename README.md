@@ -57,3 +57,7 @@ The collector continues saving BTC candles when Kalshi market discovery is unava
 The deploy workflow always applies pending D1 migrations before deploying the Worker. It also retries the deploy daily at 00:10 UTC, after Cloudflare's UTC daily D1 quota reset, so a temporary free-tier row-read limit does not leave the schema permanently pending. A manual workflow dispatch is also available after the quota resets.
 
 If the D1 free-tier daily row-read quota is exhausted, the Worker remains schema-aware: it continues writing to the existing market-observation, candle, session-forecast, and paper-trade tables, while the new health and signal-lifecycle ledger stays visibly marked as pending. The deployment workflow allows that compatible fallback to deploy and retries the migration automatically at 00:10 UTC.
+
+### Generic early-entry candle backtest
+
+The automated `npm run backtest:early` comparison retrieves completed unique BTCUSDT 1-minute candles only from Binance.US, up to 30 days (1,000 bars per public request). If the permitted source is unavailable or insufficient, it uses the existing committed offline archive by itself, reports `source_kind: ARCHIVED_FIXTURE`, and explicitly identifies it as not verified Binance.US and not current. Online source and offline fixture are never mixed. The generic candle-only proxy is not an official Kalshi settlement or executable-return test; its existing strategy and coverage calculations are unchanged. The separate Binance.US forward replay uses official Kalshi outcomes and quotes.
