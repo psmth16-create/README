@@ -86,8 +86,15 @@ test("snapshot preserves permitted primary Kraken fallback and fails research cl
   return Response.json({}, {status:404});
  };
  try{
-  const r=await worker.fetch(new Request("https://example.test/api/snapshot",{headers:{Authorization:"Bearer fixture-monitor"}}),{MONITOR_TOKEN:"fixture-monitor"},{waitUntil(){}});
+  const req=new Request("https://example.test/api/snapshot",{headers:{Authorization:"Bearer fixture-monitor"}}),env={MONITOR_TOKEN:"fixture-monitor",CF_VERSION_METADATA:{id:"dc8dcd28-271b-4367-9840-6c244f84cb40",tag:"private-test-tag",timestamp:"2026-12-25T00:00:00Z"}};
+  const r=await worker.fetch(req,env,{waitUntil(){}});
   assert.equal(r.status,200);const snapshot=await r.json();
+  assert.equal(snapshot.release_version,"dc8dcd28-271b-4367-9840-6c244f84cb40");assert.doesNotMatch(JSON.stringify(snapshot),/private-test-tag/);
+  const same=await (await worker.fetch(req,env,{waitUntil(){}})).json();assert.equal(same.release_version,snapshot.release_version);
+  env.CF_VERSION_METADATA.id="c5cb99fc-b361-4648-90f2-081994cb57d1";
+  const changed=await (await worker.fetch(req,env,{waitUntil(){}})).json();assert.notEqual(changed.release_version,snapshot.release_version);assert.equal(changed.timestamp,snapshot.timestamp);
+  env.CF_VERSION_METADATA.id='<script>secret</script>';assert.equal((await (await worker.fetch(req,env,{waitUntil(){}})).json()).release_version,null);
+  delete env.CF_VERSION_METADATA;assert.equal((await (await worker.fetch(req,env,{waitUntil(){}})).json()).release_version,null);
   assert.equal(snapshot.binance.ok,false);
   assert.match(snapshot.candles.source,/Kraken XBT\/USD/);assert.equal(snapshot.candles.ok,true);
   assert.equal(snapshot.signal.research_candidate.source,US_RESEARCH_SOURCE);

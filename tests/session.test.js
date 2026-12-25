@@ -59,7 +59,8 @@ test("visitor password setup never implicitly enables; pending device, approval,
  assert.deepEqual(Object.keys(rec).sort(),["expiresAt","id","label","requestedAt","status"].sort());
  assert.equal((await s.ownerAction(visitor,{action:"approve",id:rec.id})).status,401);
  assert.equal((await s.ownerAction(owner,{action:"approve",id:rec.id})).status,200);
- const home=await s.fetch("/",{headers});assert.match(await home.text(),/PRIVATE_DASHBOARD/);assert.match(home.headers.get("Cache-Control"),/no-store/);
+ s.env.CF_VERSION_METADATA={id:"dc8dcd28-271b-4367-9840-6c244f84cb40"};
+ const home=await s.fetch("/",{headers});const visitorHtml=await home.text();assert.match(visitorHtml,/PRIVATE_DASHBOARD/);assert.match(visitorHtml,/btc-release-version/);assert.match(visitorHtml,/window.fetch/);assert.match(home.headers.get("Cache-Control"),/no-store/);
  assert.equal((await s.fetch("/api/market-result",{headers})).status,400); // validly reaches the safe public-data handler
  for(const path of ["/api/health","/api/visitors/stats","/api/admission/owner","/api/unknown"]){assert.ok([401,403].includes((await s.fetch(path,{headers})).status));}
  assert.doesNotMatch(await (await s.fetch("/admin",{headers})).text(),/Live audience/);
@@ -166,4 +167,16 @@ test("owner UI keeps success and failure messages, re-enables actions, separates
  get("admissionApproved").children[0].querySelectorAll("button")[0].listeners.click();await wait(()=>get("admissionApprovedCount").textContent==="(0)");
  assert.equal((await s.fetch("/api/snapshot",{headers:{Cookie:visitor}})).status,401);
  assert.match(get("admissionFeedback").textContent,/Device kicked/);
+});
+
+test("version metadata is injected only into authenticated dashboard HTML; release binding can be unavailable",async()=>{
+ const s=setup(),version="dc8dcd28-271b-4367-9840-6c244f84cb40";
+ s.env.CF_VERSION_METADATA={id:version,tag:"private-tag",timestamp:"private-timestamp"};
+ assert.doesNotMatch(await (await s.fetch("/")).text(),/btc-release-version/);
+ const publicApi=await s.fetch("/api/snapshot");assert.equal(publicApi.status,401);assert.doesNotMatch(await publicApi.text(),/release_version|private-tag/);
+ const owner=await s.login(),headers={Cookie:owner},page=await s.fetch("/",{headers});
+ assert.match(await page.text(),new RegExp('<meta name="btc-release-version" content="'+version+'">'));assert.equal(page.headers.get("Cache-Control"),"private, no-store");
+ s.env.CF_VERSION_METADATA.id='<script>private-tag</script>';assert.doesNotMatch(await (await s.fetch("/",{headers})).text(),/btc-release-version|private-tag/);
+ delete s.env.CF_VERSION_METADATA;assert.doesNotMatch(await (await s.fetch("/",{headers})).text(),/btc-release-version/);
+ assert.match(fs.readFileSync(new URL("../wrangler.toml",import.meta.url),"utf8"),/\[version_metadata\]\s+binding = "CF_VERSION_METADATA"/);
 });

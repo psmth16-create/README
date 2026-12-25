@@ -32,6 +32,8 @@ async function getCachedSnapshot(){
   snapshotInFlight=(async()=>{const data=await snapshot();snapshotCache=data;snapshotCacheAt=Date.now();return data;})();
   try{return {data:await snapshotInFlight,fresh:true};}finally{snapshotInFlight=null;}
 }
+// Only the non-secret serving version ID. Never serialize the metadata binding or tags.
+function releaseVersion(env){const id=env.CF_VERSION_METADATA?.id;return typeof id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)?id.toLowerCase():null;}
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...CORS,"Content-Type":"application/json"}});
 async function retryTracking(task, attempts=3){
  let lastError=null;
@@ -748,15 +750,19 @@ ${ownerAdmissionScript}
       try{d.exit_advisor=await readExitAdvisor(env,d);}
       catch(e){d.exit_advisor={ok:false,reason:"Exit history temporarily unavailable because the database is restricted.",positions:[],advisory_only:true,automatic_exit:false};d.database_warning=String(e.message||e);}
       if(d.database_warning)d.database_status="DEGRADED";
-      return json(d);
-    }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
+      return json({...d,release_version:releaseVersion(env)});
+    }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString(),release_version:releaseVersion(env)},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   const asset=await env.ASSETS.fetch(request);
   const headers=new Headers(asset.headers);headers.set("Cache-Control","private, no-store");headers.set("Vary","Cookie");
-  if(approvedVisitor&&headers.get("Content-Type")?.includes("text/html")){
-    const page=(await asset.text()).replace(/<head([^>]*)>/i,(_m,attrs)=>"<head"+attrs+">"+revokeRedirectScript);
-    headers.delete("Content-Length");
+  const version=releaseVersion(env);
+  if(request.method==="GET"&&asset.status===200&&headers.get("Content-Type")?.includes("text/html")&&(approvedVisitor||version)){
+    // Stamp the version that served the HTML, not the first market snapshot.
+    // Existing visitor revocation remains active; only authenticated HTML is reached.
+    const meta=version?'<meta name="btc-release-version" content="'+version+'">':"";
+    const page=(await asset.text()).replace(/<head([^>]*)>/i,(_m,attrs)=>"<head"+attrs+">"+meta+(approvedVisitor?revokeRedirectScript:""));
+    headers.delete("Content-Length");headers.delete("ETag");
     return new Response(page,{status:asset.status,headers});
   }
   return new Response(asset.body,{status:asset.status,headers});
