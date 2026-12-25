@@ -243,3 +243,55 @@ test("a bullish 15m forecast cannot keep BUY active when live entry conditions f
  assert.equal(result.forecast.entry,"UP");
  assert.equal(result.direction,"WAIT");
 });
+
+function unconfirmedLeanFixture(side){
+ const now=Date.UTC(2026,11,25,19,7),sign=side==="UP"?1:-1;
+ const amp=side==="UP"?25:195,period=side==="UP"?12:3;
+ const candles=Array.from({length:500},(_,i)=>{
+   const close=65000+sign*(i*1.5+Math.sin(i/period)*amp);
+   return {time:now-(500-i)*60000,open:close-sign*.4,high:close+2,low:close-2,close,volume:20+(i%9)};
+ });
+ const last=candles.at(-1).close;
+ return {candles,now,market:{ticker:"KXBTC15M-LEAN-TEST",open_time:new Date(now-7*60000).toISOString(),close_time:new Date(now+8*60000).toISOString(),floor_strike:last-sign*50},spotFeeds:{coinbase:{ok:true,price:last},kraken:{ok:true,price:last}},orderbook:{yes_ask:sign>0?.66:.36,no_ask:sign>0?.36:.66,yes_bid_size:50,no_bid_size:50}};
+}
+test("unconfirmed direction is visible mid-window without changing strict forecast, paper entry, or settlement",()=>{
+ for(const side of ["UP","DOWN"]){
+  const r=analyzeMarket(unconfirmedLeanFixture(side));
+  assert.equal(r.forecast.bias,"NEUTRAL");
+  assert.equal(r.forecast.best_estimate,"NEUTRAL");
+  assert.equal(r.forecast.directional_lean.direction,side);
+  assert.equal(r.forecast.directional_lean.strength,"LOW");
+  assert.equal(r.forecast.directional_lean.basis,"UNCONFIRMED_CONTEXT_ONLY");
+  assert.match(r.forecast.directional_lean.reason,/not a confirmed forecast, settlement probability or BUY/);
+  assert.equal(r.forecast.watch_direction,null);
+  assert.equal(r.direction,"WAIT");
+  assert.equal(paperDirectionFromStrategy(r),null);
+  assert.equal(r.settlement_forecast.direction,"UNAVAILABLE");
+  assert.equal(r.settlement_forecast.probability,null);
+ }
+});
+test("unconfirmed lean abstains on neutral, opposing, crossed, or one-sided quotes",()=>{
+ const input=unconfirmedLeanFixture("UP");
+ for(const orderbook of [{...input.orderbook,yes_ask:.51,no_ask:.51},{...input.orderbook,yes_ask:.36,no_ask:.66},{...input.orderbook,yes_ask:.59,no_ask:.36},{...input.orderbook,no_bid_size:0},{...input.orderbook,yes_ask:NaN},{...input.orderbook,no_bid_size:Infinity},null]){
+  const r=analyzeMarket({...input,orderbook});
+  assert.equal(r.forecast.bias,"NEUTRAL");
+  assert.equal(r.forecast.directional_lean.direction,null);
+  assert.equal(r.direction,"WAIT");
+ }
+});
+test("unconfirmed lean abstains on missing or conflicting price evidence and expired windows",()=>{
+ const input=unconfirmedLeanFixture("UP"),last=input.candles.at(-1).close;
+ for(const changes of [
+  {spotFeeds:{coinbase:{ok:true,price:last}}},
+  {spotFeeds:{coinbase:{ok:true,price:last},kraken:{ok:true,price:last*.995}}},
+  {spotFeeds:{coinbase:{ok:true,price:last*.999},kraken:{ok:true,price:last*.999}}},
+  {market:{...input.market,floor_strike:last+50}},
+  {market:{...input.market,floor_strike:last}},
+  {market:{...input.market,open_time:null}},
+  {now:Date.parse(input.market.close_time)},
+  {candles:input.candles.slice(0,-4)}
+ ]){
+   const r=analyzeMarket({...input,...changes});
+   assert.equal(r.forecast.directional_lean.direction,null);
+ }
+});
