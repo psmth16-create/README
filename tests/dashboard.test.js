@@ -29,7 +29,7 @@ test("dashboard script parses and premium forecast-first layout with reduced pol
  assert.match(html,/short_term_bias/);
  assert.match(html,/strategyDirection/);
  assert.match(html,/const livePressureDirection=\["UP","DOWN"\]\.includes\(f\.live_bias\)\?f\.live_bias:null/);
- assert.match(html,/LIVE PRESSURE \+livePressureDirection\+" · WATCH · NO ENTRY/);
+ assert.ok(html.includes("\"LIVE PRESSURE \"+livePressureDirection+\" · WATCH · NO ENTRY\""));
  assert.match(html,/DOWN PRESSURE/);
  assert.ok(html.includes('"SETUP "+strategyDirection'));
  assert.doesNotMatch(html,/PAPER BUY/);
