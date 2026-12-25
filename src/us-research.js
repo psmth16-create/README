@@ -42,3 +42,39 @@ export function evaluateUsLiveShadow({market,candles=[],quoteCandles=[],source,n
  if(history.length!==360||history.some((c,i)=>!validCandle(c,d*1000-(360-i)*60000)))return {...fail("Exact 360-minute source history not complete."),status:"COLLECTING"};
  return evaluateUsResearch({market,candles:history,quoteCandles,source});
 }
+
+/** Optional isolated live diagnostics with exact Binance.US input. Not imported by Worker. */
+export function createUsLiveShadowReader({now=()=>Date.now(),fetchJson=async url=>{
+ const r=await fetch(url,{headers:{Accept:"application/json"},signal:AbortSignal.timeout(8000),cache:"no-store"});
+ if(!r.ok)throw Error("Public source unavailable.");
+ return r.json();
+}}={}){
+ let key=null,completed=null,inFlight=null,lastAttempt=-Infinity;
+ return async function read(market){
+  const t=now(),d=market?.close_ts-720;
+  if(!market||!/^KXBTC15M-[A-Z0-9-]+$/.test(market.ticker||"")||!Number.isInteger(d)||market.close_ts-market.open_ts!==900||!finite(market.strike)||Number(market.strike)<=0)return fail("Verified current contract and strike required.");
+  if(t<d*1000)return {...fail("Research decision window has not opened yet."),status:"WAIT_FOR_WINDOW"};
+  if(t>=market.close_ts*1000)return {...fail("Research decision window expired."),status:"EXPIRED"};
+  const nextKey=market.ticker+"|"+d;
+  if(key!==nextKey){key=nextKey;completed=null;inFlight=null;lastAttempt=-Infinity;}
+  if(completed)return completed;
+  if(inFlight)return inFlight;
+  if(t-lastAttempt<10000)return {...fail("Waiting for exact-window source retry."),status:"COLLECTING"};
+  lastAttempt=t;
+  const pending=(async()=>{
+   try{
+    const k=new URL("https://api.binance.us/api/v3/klines");
+    for(const [name,value] of Object.entries({symbol:"BTCUSDT",interval:"1m",startTime:(d-360*60)*1000,endTime:d*1000-1,limit:360}))k.searchParams.set(name,value);
+    const q=new URL("https://external-api.kalshi.com/trade-api/v2/series/KXBTC15M/markets/"+encodeURIComponent(market.ticker)+"/candlesticks");
+    for(const [name,value] of Object.entries({start_ts:d-60,end_ts:d,period_interval:1}))q.searchParams.set(name,value);
+    const [raw,quoteData]=await Promise.all([fetchJson(k),fetchJson(q)]);
+    const candles=Array.isArray(raw)?raw.map(x=>({time:+x[0],open:+x[1],high:+x[2],low:+x[3],close:+x[4],volume:+x[5]})):[];
+    const result=evaluateUsLiveShadow({market,candles,quoteCandles:quoteData?.candlesticks||[],source:US_RESEARCH_SOURCE,now:now()});
+    if(key===nextKey&&result.available)completed=result;
+    return result;
+   }catch{return {...fail("Binance.US or Kalshi research source unavailable; no alternative source substituted."),status:"COLLECTING"};}
+   finally{if(key===nextKey){inFlight=null;lastAttempt=now();}}
+  })();
+  inFlight=pending;return pending;
+ };
+}
