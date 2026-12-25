@@ -2,7 +2,7 @@ import { analyzeMarket, backtest15m } from "./strategy.js";
 import { evaluatePaperEntry } from "./trade-decision.js";
 
 const BASE="https://external-api.kalshi.com/trade-api/v2";
-const TRACKING_START = "2026-12-25T00:00:00.000Z";
+const TRACKING_START = "1970-01-01T00:00:00.000Z";
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
 // Reuse the latest exchange snapshot between rapid browser polls.
 let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
