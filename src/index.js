@@ -9,7 +9,9 @@ async function getJson(url,init={}){
   return r.json();
 }
 function binanceCandle(row){return {time:Number(row[0]),open:Number(row[1]),high:Number(row[2]),low:Number(row[3]),close:Number(row[4]),volume:Number(row[5])};}
-function coinbaseCandle(row){return {time:Number(row[0])*1000,low:Number(row[1]),high:Number(row[2]),open:Number(row[3]),close:Number(row[4]),volume:Number(row[5])};}\nfunction krakenCandle(row){return {time:Number(row[0])*1000,open:Number(row[1]),high:Number(row[2]),low:Number(row[3]),close:Number(row[4]),volume:Number(row[6])};}\nfunction firstKrakenResult(result){return result?.result?Object.entries(result.result).find(([key])=>key!=="last")?.[1]:null;}
+function coinbaseCandle(row){return {time:Number(row[0])*1000,low:Number(row[1]),high:Number(row[2]),open:Number(row[3]),close:Number(row[4]),volume:Number(row[5])};}
+function krakenCandle(row){return {time:Number(row[0])*1000,open:Number(row[1]),high:Number(row[2]),low:Number(row[3]),close:Number(row[4]),volume:Number(row[6])};}
+function firstKrakenResult(result){return result?.result?Object.entries(result.result).find(([key])=>key!=="last")?.[1]:null;}
 function bestBid(levels){if(!Array.isArray(levels)||!levels.length)return null;return Number(levels.reduce((a,b)=>Number(b[0])>Number(a[0])?b:a,levels[0])[0]);}
 function topSize(levels){if(!Array.isArray(levels)||!levels.length)return null;return Number(levels.reduce((a,b)=>Number(b[0])>Number(a[0])?b:a,levels[0])[1]);}
 async function snapshot(){
@@ -49,7 +51,8 @@ async function snapshot(){
     }catch(e){out.kalshi.error=String(e.message||e);}
   }else out.kalshi.error=String(results[0].reason);
   if(results[1].status==="fulfilled"){out.coinbase.ok=true;out.coinbase.price=Number(results[1].value.data?.amount);}else out.coinbase.error=String(results[1].reason);
-  if(results[2].status==="fulfilled"){out.binance.ok=true;out.binance.price=Number(results[2].value.price);}else out.binance.error=String(results[2].reason);\n  if(results[4].status==="fulfilled"){const ticker=firstKrakenResult(results[4].value);out.kraken.ok=!!ticker;out.kraken.price=ticker?Number(ticker.c?.[0]):null;if(!ticker||!Number.isFinite(out.kraken.price))out.kraken.error="Kraken returned no usable BTC/USD ticker";}else out.kraken.error=String(results[4].reason);
+  if(results[2].status==="fulfilled"){out.binance.ok=true;out.binance.price=Number(results[2].value.price);}else out.binance.error=String(results[2].reason);
+  if(results[4].status==="fulfilled"){const ticker=firstKrakenResult(results[4].value);out.kraken.ok=!!ticker;out.kraken.price=ticker?Number(ticker.c?.[0]):null;if(!ticker||!Number.isFinite(out.kraken.price))out.kraken.error="Kraken returned no usable BTC/USD ticker";}else out.kraken.error=String(results[4].reason);
   let candles=[];
   if(results[3].status==="fulfilled"){
     candles=(results[3].value||[]).map(binanceCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
