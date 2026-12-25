@@ -71,6 +71,12 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Bootstrap single-slot independent research table
+        continue-on-error: true
+        run: wrangler d1 execute btc-kalshi-trades --remote --file migrations/0008_published_research.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Ensure tracking-health tables exist
         # Idempotent DDL is safe to rerun. Avoid a sqlite_master read here:
         # Cloudflare's exhausted free-tier read quota can block verification
@@ -85,7 +91,7 @@ jobs:
           umask 077
           MONITOR_FILE=$(mktemp /tmp/btc-monitor-secret.XXXXXX.json)
           trap 'rm -f "$MONITOR_FILE"' EXIT
-          node -e 'const c=require("node:crypto");const fs=require("node:fs");const t=process.env.CLOUDFLARE_API_TOKEN;if(!t)throw Error("Missing deployment credential");fs.writeFileSync(process.argv[1],JSON.stringify({MONITOR_TOKEN:c.createHmac("sha256",t).update("btc-dashboard-health-monitor-v1").digest("hex")}));' "$MONITOR_FILE"
+          node -e 'const c=require("node:crypto");const fs=require("node:fs");const t=process.env.CLOUDFLARE_API_TOKEN;if(!t)throw Error("Missing deployment credential");fs.writeFileSync(process.argv[1],JSON.stringify({MONITOR_TOKEN:c.createHmac("sha256",t).update("btc-dashboard-health-monitor-v1").digest("hex"),RESEARCH_WRITER_SECRET:c.createHmac("sha256",t).update("btc-dashboard-research-writer-v1").digest("hex")}));' "$MONITOR_FILE"
           wrangler deploy --secrets-file "$MONITOR_FILE"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
