@@ -6,8 +6,8 @@ const html=fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8
 const script=html.slice(html.lastIndexOf('<script>')+8,html.lastIndexOf('</script>'));
 const context=vm.createContext({Date,Number,Math,Map,Set,price:n=>String(n),money:n=>String(n)});
 const extract=(start,end)=>script.slice(script.indexOf(start),script.indexOf(end));
-vm.runInContext('const MANUAL_FRESH_MS=10000,LOCAL_DECISION_MAX=200;'+script.split('\n').filter(l=>l.startsWith('function asDollars(')||l.startsWith('function takerFeePerContract(')).join('\n')+extract('function manualQuote(','function manualNote(')+extract('function localDecisionCandidate(','let localDecisionStorage'),context);
-const {manualQuote,manualEntryPlan,manualClosePlan,manualSettlePlan,localDecisionCandidate,localDecisionFirst,localDecisionOutcome,localDecisionTotals}=context;
+vm.runInContext('const MANUAL_FRESH_MS=10000,LOCAL_DECISION_MAX=200;'+script.split('\n').filter(l=>l.startsWith('function asDollars(')||l.startsWith('function takerFeePerContract(')).join('\n')+extract('function manualQuote(','function manualNote(')+extract('function localDecisionCandidate(','let localDecisionStorage')+extract('function compactDecisionLabel(','function renderSimpleOverview('),context);
+const {manualQuote,manualEntryPlan,manualClosePlan,manualSettlePlan,localDecisionCandidate,localDecisionFirst,localDecisionOutcome,localDecisionTotals,manualTopDepth,manualTicketPlan,manualExitPlan,compactDecisionLabel}=context;
 const now=Date.now(), market={ticker:'KXBTC15M-26DEC251230-30',open_time:new Date(now-60000).toISOString(),close_time:new Date(now+600000).toISOString(),yes_bid_dollars:0.59,yes_ask_dollars:0.62,no_bid_dollars:0.38,no_ask_dollars:0.41};
 test('manual simulation respects live ask, limit, fees and cash',()=>{
  const q=manualQuote(market,now,'UP',now);
@@ -50,10 +50,9 @@ test('dashboard entry is prominent; local and server scorecards stay separate',(
 });
 test('the first compact workspace contains direction, decision, time and both live buy asks',()=>{
  const summary=html.slice(html.indexOf('<div class="market-summary">'),html.indexOf('id="entryCheck"'));
- for(const id of ['simpleDirection','simpleAction','signalDirection','countdown','topUpAsk','topDownAsk','quickPracticeUp','quickPracticeDown'])assert.ok(summary.includes('id="'+id+'"'),id);
- assert.ok(script.includes('$("quickPractice"+side).disabled=!q.valid'));
+ for(const id of ['simpleDirection','simpleAction','signalDirection','countdown','topUpAsk','topDownAsk'])assert.ok(summary.includes('id="'+id+'"'),id);
  assert.ok(script.includes('q.valid?price(q.ask):"—"'));
- assert.ok(script.includes('chooseManualDirection(side.toUpperCase())'));
+ assert.ok(!summary.includes("quickPractice"));
 });
 test('chart controls and practice ticket preview are connected to actual render calculations',()=>{
  for(const id of ['chartIndicators','chartZones','chartVolume','chartLastPrice','chartTarget','manualPreviewFill','manualPreviewFee','manualPreviewCost','manualPreviewWin','manualPreviewLoss'])assert.ok(html.includes('id="'+id+'"'),id);
@@ -62,4 +61,38 @@ test('chart controls and practice ticket preview are connected to actual render 
  assert.ok(script.includes('if($("chartVolume").checked)'));
  assert.ok(script.includes('money(plan.cost)'));
  assert.ok(script.includes('updateManualEntry()'));
+});
+
+test('fixed compact action labels never contain verbose or split-prone diagnostic strings',()=>{
+ for(const [eligible,entry,watch,expected] of [[true,'UP','DOWN','BUY UP'],[true,'DOWN',null,'BUY DOWN'],[false,'DOWN','DOWN','WATCH DOWN'],[false,null,'UP','WATCH UP'],[false,null,'LIVE PRESSURE DOWN WATCH NO ENTRY','WAIT'],[false,null,null,'WAIT']]){
+  const label=compactDecisionLabel(eligible,entry,watch);assert.equal(label,expected);assert.ok(label.length<=10);
+ }
+ const start=html.indexOf('id="marketWorkspace"'),chart=html.indexOf('id="priceChart"'),forecast=html.indexOf('id="forecastWorkspace"');
+ assert.ok(start<chart&&chart<forecast);
+ assert.ok(html.includes('<details class="entry-disclosure" id="entryDisclosure">'));
+ assert.ok(html.includes('white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important'));
+ assert.ok(html.includes('grid-template-columns:minmax(0,1fr) 330px'));
+ assert.ok(!html.includes('id="chartIndicators" checked'));
+});
+test('paper order ticket can fit dollar budget and refuses fills without matching top depth',()=>{
+ const quote=manualQuote(market,now,'UP',now),book={yes_asks_top:[[.62,20],[.63,300]],yes_bids_top:[[.59,6]]};
+ assert.equal(manualTopDepth(book,'UP','BUY',.62),20);
+ assert.equal(manualTopDepth(book,'UP','BUY',.61),0);
+ assert.equal(manualTopDepth(book,'UP','SELL',.59),6);
+ const plan=manualTicketPlan(quote,'DOLLARS',10,99.9,200,20);
+ assert.equal(plan.valid,true);assert.equal(plan.qty,15);assert.ok(plan.cost<=10);
+ assert.equal(manualTicketPlan(quote,'CONTRACTS',21,99.9,200,20).valid,false);
+ assert.equal(manualTicketPlan(quote,'DOLLARS',10,99.9,200,0).valid,false);
+ assert.equal(manualTicketPlan(quote,'DOLLARS',10,61,200,20).valid,false);
+ assert.equal(manualTicketPlan(quote,'DOLLARS',10,99.9,9,20).valid,false);
+ const trade={qty:7,entry:.62,entryFee:.02};
+ assert.equal(manualExitPlan(trade,quote,6).valid,false);
+ assert.equal(manualExitPlan(trade,quote,7).valid,true);
+});
+test('real rain is silent, decorative and motion-sensitive without synthetic overlays',()=>{
+ assert.match(html,/<video id="rainGlass"[^>]*autoplay muted loop playsinline preload="metadata" src="\/rain-glass\.webm"/);
+ assert.match(html,/body::before,body::after\{content:none!important;display:none!important;animation:none!important/);
+ assert.match(html,/@media\(prefers-reduced-motion:reduce\)\{#rainGlass\{display:none!important\}\}/);
+ assert.ok(script.includes('video.pause()'));
+ assert.ok(script.includes('video.muted=true'));
 });

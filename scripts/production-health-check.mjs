@@ -1,4 +1,5 @@
 import {createHmac} from "node:crypto";
+import {classifyResearchHealth,safeHistoryIssue} from "./health-status.mjs";
 const base = process.env.DASHBOARD_URL || "https://autumn-dawn-7169.psmth16.workers.dev";
 const timeoutMs = 45000;
 const monitorToken=process.env.CLOUDFLARE_API_TOKEN?createHmac("sha256",process.env.CLOUDFLARE_API_TOKEN).update("btc-dashboard-health-monitor-v1").digest("hex"):null;
@@ -10,14 +11,14 @@ async function read(path) {
     signal: AbortSignal.timeout(timeoutMs)
   });
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(path + " returned HTTP " + response.status + ": " + JSON.stringify(body));
+  if (!response.ok) throw new Error(path+" returned HTTP "+response.status+(path==="/api/performance"?": "+safeHistoryIssue(body):""));
   if (!body || typeof body !== "object") throw new Error(path + " did not return JSON.");
   return body;
 }
 
 const failures = [];
 const warnings = [];
-const report = { checked_at: new Date().toISOString(), target: base, checks: [] };
+const report = { checked_at: new Date().toISOString(), target: new URL(base).origin, checks: [] };
 function check(name, ok, detail) {
   report.checks.push({ name, status: ok ? "PASS" : "FAIL", detail });
   if (!ok) failures.push(name + ": " + detail);
@@ -30,34 +31,42 @@ function warn(name, detail) {
 try {
   const health = await read("/api/health");
   check("Worker health", health.ok === true && health.service === "btc-kalshi-auto-analysis-bot", "service health returned");
-  check("D1 database", health.database === true, "database=" + health.database);
+  check("D1 database", health.database === true, health.database===true?"Database binding present":"Database binding missing");
 
   const snapshot = await read("/api/snapshot");
-  check("Snapshot response", !!snapshot.timestamp && !!snapshot.signal && !!snapshot.kalshi, "timestamp=" + snapshot.timestamp);
+  check("Snapshot response", !!snapshot.timestamp && !!snapshot.signal && !!snapshot.kalshi, "Snapshot structure returned");
   check("Kalshi active contract", snapshot.kalshi?.ok === true && !!snapshot.kalshi?.market?.ticker, snapshot.kalshi?.ok?"Active contract returned":"Contract unavailable");
   check("Kalshi order book", !!snapshot.kalshi?.orderbook && (snapshot.kalshi.orderbook.yes_bids_top?.length || snapshot.kalshi.orderbook.no_bids_top?.length), "Order book returned");
   check("Coinbase spot", snapshot.coinbase?.ok === true && Number.isFinite(snapshot.coinbase.price), snapshot.coinbase?.ok?"Coinbase connected":"Coinbase unavailable");
   check("Kraken spot", snapshot.kraken?.ok === true && Number.isFinite(snapshot.kraken.price), snapshot.kraken?.ok?"Kraken connected":"Kraken unavailable");
   check("Binance spot", snapshot.binance?.ok === true && Number.isFinite(snapshot.binance.price), snapshot.binance?.ok?"Binance connected":"Binance unavailable");
-  check("Completed candle feed", snapshot.candles?.ok === true && Number(snapshot.candles.count) >= 35, "count=" + snapshot.candles?.count + "; source=" + snapshot.candles?.source + "; error=" + snapshot.candles?.error);
+  check("Completed candle feed", snapshot.candles?.ok === true && Number(snapshot.candles.count) >= 35, "count=" + (Number(snapshot.candles?.count)||0) + "; " + (snapshot.candles?.ok?"available":"source unavailable"));
   check("Signal engine", !!snapshot.signal && ["UP", "DOWN", "WAIT"].includes(snapshot.signal.direction), "Signal engine response verified");
+
+  const researchHealth=classifyResearchHealth(snapshot.signal?.research_candidate);
+  if(researchHealth.status==="WARN")warn("Research candidate",researchHealth.detail);
+  else check("Research candidate",researchHealth.status==="PASS",researchHealth.detail);
 
   // Performance history is a secondary D1-backed feature. A quota or temporary
   // history failure must not hide a healthy live market feed, but it is reported.
   try {
     const performance = await read("/api/performance");
-    check("Performance endpoint", performance.ok === true && !!performance.summary, performance.error || "summary returned");
+    if(performance.ok===true&&performance.summary)check("Performance endpoint",true,performance.stale?"Last verified summary returned; stale.":"Verified summary returned.");
+    else warn("Performance endpoint",safeHistoryIssue(performance.error));
+    if(performance.stale)warn("Performance freshness","Last verified history is stale; current results are not confirmed.");
     if (performance.ok === true && performance.summary) {
-      check("Learning feedback", performance.learning?.model === "SETTLEMENT_FEEDBACK_V2", "model=" + performance.learning?.model);
+      check("Learning feedback", performance.learning?.model === "SETTLEMENT_FEEDBACK_V2", performance.learning?.model==="SETTLEMENT_FEEDBACK_V2"?"Expected model returned":"Expected learning model missing");
     } else {
       warn("Learning feedback", "Skipped because the performance summary is unavailable.");
     }
   } catch (error) {
-    warn("Performance / learning history", String(error?.message || error));
+    warn("Performance / learning history", safeHistoryIssue(String(error?.message || error)));
   }
 } catch (error) {
-  failures.push("Monitor execution: " + String(error?.stack || error));
-  report.execution_error = String(error?.message || error);
+  const message=String(error?.message||"");
+  const safe=/^\/api\/(health|snapshot) returned HTTP \d{3}$/.test(message)?message:"Monitor request or response unavailable.";
+  failures.push("Monitor execution: "+safe);
+  report.execution_error=safe;
 }
 
 report.ok = failures.length === 0;
