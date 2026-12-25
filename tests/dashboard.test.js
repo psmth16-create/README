@@ -32,8 +32,8 @@ test("dashboard script parses and premium forecast-first trading layout is prese
  assert.match(html,/btOosAccuracy/);
  assert.match(html,/id="paperTrader"/);
  assert.match(html,/setInterval\(refresh,3000\)/);
- assert.match(html,/setInterval\(refreshPerformance,300000\)/);
- assert.match(html,/setInterval\(refreshBacktest,300000\)/);
+ assert.match(html,/setInterval\(refreshPerformance,900000\)/);
+ assert.match(html,/setInterval\(refreshBacktest,1800000\)/);
  assert.match(html,/Visible rain layer/);
  assert.match(html,/body\{isolation:isolate/);
  assert.match(html,/id="upBidLevels"/);
