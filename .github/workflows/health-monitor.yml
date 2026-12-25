@@ -26,6 +26,8 @@ jobs:
           node-version: 22
       - name: Run complete automated test suite
         run: npm test
+      - name: Allow deployment workflow to finish after a push
+        run: sleep 90
       - name: Check production Worker, D1, Kalshi, spot feeds and candles
         run: node scripts/production-health-check.mjs
         env:
