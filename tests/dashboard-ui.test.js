@@ -135,7 +135,7 @@ test('official TradingView engine is pinned locally and fallback is visible by d
  assert.doesNotMatch(html,/<iframe|<script[^>]+src="https?:/);
  assert.ok(html.includes('id="tradingViewPanel" hidden'));
  assert.ok(html.includes('id="internalChartPanel" hidden>'));assert.ok(html.includes('id="liveSpotPanel">'));
- assert.ok(html.includes("Chart uses this dashboard’s verified BTC spot candles, not TradingView-hosted market data"));
+ assert.ok(html.includes("exchange spot proxy, not BRTI or Kalshi contract prices"));
  assert.match(fs.readFileSync(new URL('../public/vendor/lightweight-charts-LICENSE.txt',import.meta.url),'utf8'),/Apache License/);
  assert.match(fs.readFileSync(new URL('../public/vendor/lightweight-charts-NOTICE.txt',import.meta.url),'utf8'),/TradingView, Inc/);
 });
@@ -185,10 +185,17 @@ test('current-order readiness rejects invalid contract or missing book, and roll
 test('live spot readout only accepts a fresh independent spot snapshot, not completed-candle ticker fallback',()=>{
  const ctx=vm.createContext({Date,Number,Math});
  vm.runInContext(extract('function verifiedChartSpot(','function renderChartSpot('),ctx);
- const data={timestamp:new Date(now).toISOString(),coinbase:{ok:true,price:90100},kraken:{ok:true,price:90000,source:'Kraken latest completed 1-minute candle (ticker fallback)'}};
+ const data={timestamp:new Date(now).toISOString(),coinbase:{ok:true,price:90100,observed_at:new Date(now).toISOString()},kraken:{ok:true,price:90000,observed_at:new Date(now).toISOString(),source:'Kraken latest completed 1-minute candle (ticker fallback)'}};
  assert.equal(ctx.verifiedChartSpot(data,now).price,90100);
  assert.equal(ctx.verifiedChartSpot({...data,coinbase:{ok:false}},now),null);
  assert.equal(ctx.verifiedChartSpot(data,now+11000),null);
+ assert.equal(ctx.verifiedChartSpot({...data,timestamp:new Date(now+11000).toISOString()},now+11000),null);
+ const official_index={ok:true,symbol:"BRTI",kind:"OFFICIAL_BRTI",price:90200,time_ms:now-1000};
+ assert.equal(ctx.verifiedChartSpot({...data,official_index},now).kind,"OFFICIAL_BRTI");
+ assert.equal(ctx.verifiedChartSpot({...data,official_index:{...official_index,time_ms:now-21000}},now).kind,"EXCHANGE_PROXY");
+ assert.equal(ctx.verifiedChartSpot({...data,official_index:{...official_index,symbol:"BTCUSD"}},now).kind,"EXCHANGE_PROXY");
+ assert.equal(ctx.verifiedChartSpot({...data,coinbase:{ok:true,price:91000}},now),null);
+
  assert.ok(html.includes('id="chartSpotTick"'));assert.ok(script.includes('scrollToRealTime()'));
 });
 
@@ -227,7 +234,7 @@ test('live spot recorder never mixes sources, contracts, stale/duplicate samples
  state=ctx.recordLiveSpot(state,market,{price:90104,at:now+3000,source:'Coinbase'},now+3000);assert.equal(state.points.length,2);
  const switched=ctx.recordLiveSpot(state,market,{price:90106,at:now+4000,source:'Kraken'},now+4000);assert.equal(switched.points.length,1);assert.equal(switched.source,'Kraken');
  const next=ctx.recordLiveSpot(switched,{...market,ticker:'KXBTC15M-NEW'},null,now+4000);assert.equal(next.points.length,0);
- assert.ok(html.includes('id="liveSpotChart"'));assert.ok(script.includes('>15000)segments.push([])'));
+ assert.ok(html.includes('id="liveSpotChart"'));assert.ok(script.includes('>10000)segments.push([])'));
  assert.ok(html.includes('data-market-chart="5M"'));assert.ok(html.includes('data-market-chart="15M"'));assert.ok(html.includes('data-market-chart="1H"'));
 });
 test('market pills label executable book midpoint and gross ask payout, not bot probability',()=>{

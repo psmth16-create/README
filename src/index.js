@@ -1,4 +1,5 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
+import {createOwnerBrtiReader} from "./owner-brti.js";
 import { VisitorAdmissions, visitorTicket, digestVisitorTicket, stableVisitorId, visitorPasswordIsValid, visitorClientKey, admissionCall, visitorStatus, sameOriginPost, boundedForm, visitorAllowed, accessLogin, visitorLogin, waitingPage, logoutPage, revokeRedirectScript, ownerAdmissionPanel, ownerAdmissionScript } from "./visitor-admission.js";
 import { PaperDecisionTape, collectPaperTape, readPaperTape, readPaperTapeHealth } from "./paper-tape.js";
 export { VisitorAdmissions, PaperDecisionTape };
@@ -14,6 +15,7 @@ const BASE="https://external-api.kalshi.com/trade-api/v2";
 const TRACKING_START = "1970-01-01T00:00:00.000Z";
 // Source-matched exploratory research only; the global frozen model remains historical.
 const readLiveResearch=createUsLiveShadowReader();
+const readOwnerBrti=createOwnerBrtiReader();
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
 // Reuse the latest exchange snapshot between rapid browser polls.
 let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
@@ -136,14 +138,15 @@ async function readFlipQuotes(market,now){
  }catch{return [];}finally{if(flipQuoteKey===key){flipQuoteAt=Date.now();flipQuoteInFlight=null;}}})();
  flipQuoteInFlight=request;return request;
 }
+function observedSpot(promise){return promise.then(payload=>({payload,observed_at:new Date().toISOString()}));}
 async function snapshot(includeHistory=false){
   let flipQuotesPromise=null,researchPromise=null;
   const results=await Promise.allSettled([
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
-    getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot"),
-    getBinanceJson("/api/v3/ticker/price?symbol=BTCUSDT"),
+    observedSpot(getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot")),
+    observedSpot(getBinanceJson("/api/v3/ticker/price?symbol=BTCUSDT")),
     getBinanceKlines(includeHistory?1000:360,includeHistory?900:330),
-    getJson("https://api.kraken.com/0/public/Ticker?pair=XBTUSD"),
+    observedSpot(getJson("https://api.kraken.com/0/public/Ticker?pair=XBTUSD")),
     getJson("https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1")
   ]);
   const out={timestamp:new Date().toISOString(),kalshi:{ok:false,error:null,market:null,orderbook:null},coinbase:{ok:false,price:null,error:null},binance:{ok:false,price:null,error:null},kraken:{ok:false,price:null,error:null},candles:{ok:false,count:0,source:null,error:null},signal:{direction:"WAIT",setup:"NONE",confidence:null,reasons:["Signal not evaluated."],executable:false,mode:"PAPER_ONLY"}};
@@ -179,9 +182,9 @@ async function snapshot(includeHistory=false){
       }
     }catch(e){out.kalshi.error=String(e.message||e);}
   }else out.kalshi.error=String(results[0].reason);
-  if(results[1].status==="fulfilled"){out.coinbase.ok=true;out.coinbase.price=Number(results[1].value.data?.amount);}else out.coinbase.error=String(results[1].reason);
-  if(results[2].status==="fulfilled"){out.binance.ok=true;out.binance.price=Number(results[2].value.data.price);out.binance.source=results[2].value.source;}else out.binance.error=String(results[2].reason);
-  if(results[4].status==="fulfilled"){const ticker=firstKrakenResult(results[4].value);out.kraken.ok=!!ticker;out.kraken.price=ticker?Number(ticker.c?.[0]):null;if(!ticker||!Number.isFinite(out.kraken.price))out.kraken.error="Kraken returned no usable BTC/USD ticker";}else out.kraken.error=String(results[4].reason);
+  if(results[1].status==="fulfilled"){out.coinbase.ok=true;out.coinbase.price=Number(results[1].value.payload.data?.amount);out.coinbase.observed_at=results[1].value.observed_at;}else out.coinbase.error=String(results[1].reason);
+  if(results[2].status==="fulfilled"){out.binance.ok=true;out.binance.price=Number(results[2].value.payload.data.price);out.binance.source=results[2].value.payload.source;out.binance.observed_at=results[2].value.observed_at;}else out.binance.error=String(results[2].reason);
+  if(results[4].status==="fulfilled"){const ticker=firstKrakenResult(results[4].value.payload);out.kraken.observed_at=results[4].value.observed_at;out.kraken.ok=!!ticker;out.kraken.price=ticker?Number(ticker.c?.[0]):null;if(!ticker||!Number.isFinite(out.kraken.price))out.kraken.error="Kraken returned no usable BTC/USD ticker";}else out.kraken.error=String(results[4].reason);
   let candles=[];
   if(results[3].status==="fulfilled"){
     candles=(results[3].value.data||[]).map(binanceCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
@@ -754,6 +757,12 @@ ${ownerAdmissionScript}
       try{d.exit_advisor=await readExitAdvisor(env,d);}
       catch(e){d.exit_advisor={ok:false,reason:"Exit history temporarily unavailable because the database is restricted.",positions:[],advisory_only:true,automatic_exit:false};d.database_warning=String(e.message||e);}
       if(d.database_warning)d.database_status="DEGRADED";
+      // Licensed index is display-only and owner-only. Never mutate the shared exchange snapshot,
+      // never attach it to visitor/monitor/signal responses, never make requests unless explicitly enabled.
+      if(isOwner&&!monitorAuth&&request.method==="GET"&&url.pathname==="/api/snapshot"&&url.searchParams.get("chart_index")==="1"){
+        const official_index=await readOwnerBrti(env,true);
+        return new Response(JSON.stringify({...d,release_version:releaseVersion(env),official_index}),{headers:{"Content-Type":"application/json","Cache-Control":"private, no-store","Vary":"Cookie"}});
+      }
       return json({...d,release_version:releaseVersion(env)});
     }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString(),release_version:releaseVersion(env)},502);}
   }
