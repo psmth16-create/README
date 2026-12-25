@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-test("dashboard script parses and premium forecast-first trading layout is present",async()=>{
+test("dashboard script parses and premium forecast-first layout with reduced polling is present",async()=>{
  const html=await readFile(new URL("../public/index.html",import.meta.url),"utf8");
  const match=html.match(/<script>([\s\S]*?)<\/script>/);
  assert.ok(match,"dashboard script block exists");
