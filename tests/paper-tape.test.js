@@ -75,15 +75,26 @@ test("owner-only read route: no public/monitor access, owner can read with no D1
  delete env.PAPER_DECISION_TAPE;assert.equal((await fetch("/api/paper-tape",{headers})).status,503);
 });
 
+// Privacy is a schema invariant, not a substring match against time digits.
+function assertCoarseTapeHealth(h){
+ assert.deepEqual(Object.keys(h).sort(),["ok","status","as_of","first_attempt_at","latest_attempt_at","latest_observation_at","latest_gap_at","observations_recorded","scope","freshness_limit_ms","initial_grace_ms"].sort());
+ assert.equal(h.ok,true);assert.ok(["COLLECTING","EMPTY","GAP","STALE","HEALTHY"].includes(h.status));
+ assert.equal(h.scope,"Since health tracking enabled");
+ assert.equal(new Date(h.as_of).toISOString(),h.as_of);
+ for(const k of ["first_attempt_at","latest_attempt_at","latest_observation_at","latest_gap_at"])assert.ok(h[k]===null||Number.isSafeInteger(h[k]));
+ assert.ok(Number.isSafeInteger(h.observations_recorded)&&h.observations_recorded>=0);
+ assert.equal(h.freshness_limit_ms,180000);assert.equal(h.initial_grace_ms,300000);
+}
+
 test("tape health is one-row metadata only; empty/grace/gap/stale/failure and duplicate captures",async()=>{
- const {env,map}=envFor(),realNow=Date.now;let now=Math.floor(realNow()/MIN)*MIN,open=now;Date.now=()=>now;
+ const {env,map}=envFor(),realNow=Date.now;let now=Date.parse("2026-12-25T20:36:00Z"),open=now;Date.now=()=>now;
  try{
   const empty=await readPaperTapeHealth(env);assert.equal(empty.status,"EMPTY");assert.equal(map.size,0);
   await collectPaperTape(env,null,async()=>({}));assert.equal((await readPaperTapeHealth(env)).status,"COLLECTING");
   now+=6*MIN;assert.equal((await readPaperTapeHealth(env)).status,"EMPTY");
   await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));
   const h=await readPaperTapeHealth(env);assert.equal(h.status,"HEALTHY");assert.equal(h.observations_recorded,1);assert.equal(h.latest_observation_at,now);
-  assert.doesNotMatch(JSON.stringify(h),/KXBTC|DOWN|UP|0.42|87500|evidence|quote|visitor/);
+  assertCoarseTapeHealth(h);
   await collectPaperTape(env,makeSnapshot(now,open,"DOWN"),async()=>({}));assert.equal((await readPaperTapeHealth(env)).observations_recorded,1);
   now+=MIN;await collectPaperTape(env,null,async()=>({}));assert.equal((await readPaperTapeHealth(env)).status,"GAP");
   now+=3*MIN;assert.equal((await readPaperTapeHealth(env)).status,"STALE");
@@ -101,7 +112,7 @@ test("authenticated monitor health contains coarse paper tape only and owner con
  const origin="https://dashboard.example",fetch=(p,init)=>worker.fetch(new Request(origin+p,init),env,{});
  assert.equal((await fetch("/api/health")).status,401);
  const h=await (await fetch("/api/health",{headers:{Authorization:"Bearer "+env.MONITOR_TOKEN}})).json();
- assert.equal(h.paper_tape.status,"HEALTHY");assert.equal(h.paper_tape.observations_recorded,1);assert.doesNotMatch(JSON.stringify(h.paper_tape),/KXBTC|DOWN|UP|0.42|87500|evidence|quote|visitor/);
+ assert.equal(h.paper_tape.status,"HEALTHY");assert.equal(h.paper_tape.observations_recorded,1);assertCoarseTapeHealth(h.paper_tape);
  assert.equal((await fetch("/api/paper-tape",{headers:{Authorization:"Bearer "+env.MONITOR_TOKEN}})).status,401);
  const login=await fetch("/auth/admin",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({password:env.ADMIN_PASSWORD})});
  const headers={Cookie:login.headers.get("Set-Cookie").split(";")[0]};
