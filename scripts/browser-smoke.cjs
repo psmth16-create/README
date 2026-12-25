@@ -76,7 +76,7 @@ async function scenario(owner, viewport) {
     // The historic renderer exception was caught by refresh(), so pageerror alone would miss it.
     assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
     assert.equal(await page.locator("#simpleAction").textContent(),"BUY UP");
-    if(owner){assert.match(await page.locator("#experimentalPriceLine").textContent(),/Experimental 12m call · DOWN/);assert.match(await page.locator("#experimentalPriceMeta").textContent(),/score 0.63 uncal./);assert.match(await page.locator("#researchCandidateText").textContent(),/Experimental paper candidate · DOWN · fixed 12m hypothetical ask/);}else{assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);}
+    if(owner){assert.match(await page.locator("#experimentalPriceLine").textContent(),/Experimental 12m call · DOWN/);assert.match(await page.locator("#experimentalPriceMeta").textContent(),/score 0.63 uncal./);assert.match(await page.locator("#researchCandidateText").textContent(),/Experimental paper candidate · DOWN · fixed 12m hypothetical ask/);assert.equal(await page.locator("#researchCandidateDisclosureHint").isVisible(),true);}else{assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);}
     assert.match(await page.locator("#entryHint").textContent(),/UP · paper at 62¢/);
     assert.equal(await page.locator("#simpleDirection").textContent(),"UP");
     assert.equal(await page.locator("#feederrors").textContent(),"All requested feeds responded.");
@@ -111,7 +111,7 @@ async function scenario(owner, viewport) {
       await page.waitForFunction(()=>document.querySelector("#simpleAction").textContent==="WAIT");
       assert.equal(await page.locator("#manualOpenTrade").isDisabled(),true);
       assert.equal(await page.locator("#manualFocusSell").isDisabled(),true);
-      assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);
+      assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);
       assert.equal(await page.locator("#chartBuyUp").isDisabled(),true);
       assert.equal(await page.locator("#chartNowLabel").textContent(),"Now · reference");
       assert.match(await page.locator("#chartSpotSource").textContent(),/contract last verified/);

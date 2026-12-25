@@ -461,6 +461,6 @@ test("owner-only existing experimental entry research shows fixed hypothetical q
  const v=ctx.researchCandidatePresentation(candidate,opts);assert.match(v,/Experimental paper candidate · DOWN/);assert.match(v,/fixed 12m hypothetical ask/);assert.match(v,/73.3%/);assert.match(v,/not live proof/);assert.match(extract("function markSnapshotUnavailable(","function verifiedReferenceTick("),/renderResearchCandidate\(null\)/);
  assert.equal(ctx.researchCandidatePresentation(candidate,{...opts,owner:false}),null);assert.equal(ctx.researchCandidatePresentation(candidate,{...opts,fresh:false}),null);
  assert.match(ctx.researchCandidatePresentation({...candidate,decision_ts:candidate.decision_ts+60},opts),/no research entry/);
- ctx.renderResearchCandidate(candidate,opts);assert.equal(nodes.researchCandidate.hidden,false);
- ctx.renderResearchCandidate(candidate,{...opts,owner:false});assert.equal(nodes.researchCandidate.hidden,true);assert.equal(nodes.researchCandidateText.textContent,"");
+ ctx.renderResearchCandidate(candidate,opts);assert.equal(nodes.researchCandidate.hidden,false);assert.equal(nodes.researchCandidateDisclosureHint.hidden,false);
+ ctx.renderResearchCandidate(candidate,{...opts,owner:false});assert.equal(nodes.researchCandidate.hidden,true);assert.equal(nodes.researchCandidateDisclosureHint.hidden,true);assert.equal(nodes.researchCandidateText.textContent,"");
 });
