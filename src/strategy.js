@@ -12,7 +12,7 @@ function predictiveRead(input,now=Date.now(),closeTime=null,strike=null,openTime
  const cs=input.slice(-360),one=frame(cs),three=frame(aggregate(cs,3,now)),five=frame(aggregate(cs,5,now)),fifteen=frame(aggregate(cs,15,now),10);
  if(!one.last||!three.last||!five.last||!fifteen.last||![one.ema21,three.ema21,five.ema21,fifteen.ema21].every(Number.isFinite))return {bias:"NEUTRAL",score:0,entry:null,watch_direction:null,strength:"LOW",reason:"Not enough completed 1m/3m/5m/15m chart history to make a reliable 15-minute forecast.",confidence_type:"evidence_score_not_probability"};
  const closes=one.candles.map(c=>c.close),last=one.last,roc=n=>closes.length>n?(last.close/closes[closes.length-1-n]-1)*100:0;
- const mac=macd(closes),macDirection=mac?(Math.abs(mac.histogram)>1e-10?Math.sign(mac.histogram):Math.sign(mac.line)):0,r=one.rsi,volBase=mean(one.candles.slice(-21,-1).map(c=>c.volume)),vol=volBase>0?last.volume/volBase:0;
+ const mac=macd(closes),macDirection=mac?(Math.abs(mac.line)>1e-10?Math.sign(mac.line):Math.sign(mac.histogram)):0,r=one.rsi,volBase=mean(one.candles.slice(-21,-1).map(c=>c.volume)),vol=volBase>0?last.volume/volBase:0;
  const frames=[one,three,five,fifteen],upFrames=frames.filter(f=>f.ema9>f.ema21).length,downFrames=frames.filter(f=>f.ema9<f.ema21).length;
  const r3=roc(3),r5=roc(5),recent=one.candles.slice(-8),prior=one.candles.slice(-16,-8);
  const structureUp=recent.length===8&&prior.length===8&&mean(recent.map(c=>c.high))>mean(prior.map(c=>c.high))&&mean(recent.map(c=>c.low))>mean(prior.map(c=>c.low));
