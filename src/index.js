@@ -267,8 +267,7 @@ export default {async fetch(request,env,ctx){
     return new Response(null,{status:303,headers:{Location:"/", "Set-Cookie":cookie(token,8*60*60),"Cache-Control":"no-store"}});
   }
   if(url.pathname==="/auth/admin"&&request.method==="POST"){
-    const session=await readSession(request,env.AUTH_SECRET);
-    if(!session)return new Response(null,{status:303,headers:{Location:"/login","Cache-Control":"no-store"}});
+    if(!env.ADMIN_PASSWORD||!env.AUTH_SECRET)return new Response("Administrator credentials are not configured.",{status:503});
     const form=await request.formData(),password=String(form.get("password")||"");
     if(!await passwordMatches(password,env.ADMIN_PASSWORD))return loginPage(true);
     const token=await signSession({role:"admin",exp:Date.now()+4*60*60*1000},env.AUTH_SECRET);
@@ -277,7 +276,7 @@ export default {async fetch(request,env,ctx){
   if(url.pathname==="/auth/logout")return new Response(null,{status:303,headers:{Location:"/","Set-Cookie":cookie("",0),"Cache-Control":"no-store"}});
   // Public read-only dashboard: no visitor password or login session required.
   // Trading remains paper-only; owner-only analytics stay restricted.
-  const session={role:"public"};
+  const session=await readSession(request,env.AUTH_SECRET)||{role:"public"};
   if(url.pathname==="/admin"){
     if(session.role!=="admin")return loginPage(true);
     return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Owner Admin · BTC Dashboard</title><style>*{box-sizing:border-box}body{margin:0;padding:28px;background:#080c14;color:#edf3fb;font:15px/1.6 system-ui}main{max-width:900px;margin:auto}.panel{padding:24px;border:1px solid #34445c;border-radius:18px;background:#121d2d;margin:16px 0}a{color:#a9caff}code{color:#d9c7ff}</style><main><p>OWNER CONSOLE · RESTRICTED</p><h1>Admin & developer area</h1><p>Signed in with administrator access. This page is server-gated and is not available to ordinary site users.</p><section class="panel"><h2>Deployment & runtime</h2><p>Service: <code>kalshi-btc-monitor</code></p><p>Environment: Cloudflare Worker + static assets + D1 database</p><p>Access role: <strong>ADMIN</strong></p><p>Protected endpoints: market snapshot, signal, performance, backtest, visitor stats, and market result.</p></section><section class="panel"><h2>Owner controls</h2><p>Use the dashboard for market monitoring. Source code and deployment history remain available through the connected private GitHub repository.</p><p><a href="/">Open dashboard</a> · <a href="/auth/logout">Sign out</a></p></section></main></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
