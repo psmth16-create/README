@@ -9,6 +9,8 @@ const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GE
 // Reuse the latest exchange snapshot between rapid browser polls.
 let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
 let settlementCheckAt=0,settlementCheckInFlight=null;
+// Persist tracking data at a bounded cadence; live market snapshots remain fast.
+let trackingPersistAt=0,trackingPersistInFlight=null;
 // Avoid repeatedly scanning large D1 history tables when the dashboard polls.
 let performanceCache=null,performanceCacheAt=0,performanceInFlight=null;
 let healthCache=null,healthCacheAt=0;
@@ -238,10 +240,10 @@ async function readExitAdvisor(env,d){
 }
 async function performance(env){
  if(!env.DB)return {ok:false,error:"Persistent database is not configured.",calls:[],summary:{}};
- const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason,diagnostic_json FROM trade_calls WHERE created_at>=? ORDER BY created_at DESC LIMIT 1000").bind(TRACKING_START).all();
+ const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason,diagnostic_json FROM trade_calls WHERE created_at>=? ORDER BY created_at DESC LIMIT 300").bind(TRACKING_START).all();
  const observationCount=(await env.DB.prepare("SELECT COUNT(*) AS n FROM market_observations WHERE observed_at>=?").bind(TRACKING_START).first())?.n||0;
  const eligibleScans=(await env.DB.prepare("SELECT COUNT(*) AS n FROM market_observations WHERE observed_at>=? AND diagnostic_json LIKE '%\"paper_executable\":true%'").bind(TRACKING_START).first())?.n||0;
- const {results:forecasts=[]}=await env.DB.prepare("SELECT ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,status,result,won,settled_at FROM session_forecasts WHERE locked_at>=? ORDER BY locked_at DESC LIMIT 1000").bind(TRACKING_START).all();
+ const {results:forecasts=[]}=await env.DB.prepare("SELECT ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,status,result,won,settled_at FROM session_forecasts WHERE locked_at>=? ORDER BY locked_at DESC LIMIT 300").bind(TRACKING_START).all();
  const done=results.filter(x=>x.status==="RESOLVED"),wins=done.filter(x=>Number(x.won)===1).length,losses=done.filter(x=>Number(x.won)===0).length;
  const forecastDone=forecasts.filter(x=>x.status==="RESOLVED"),forecastWins=forecastDone.filter(x=>Number(x.won)===1).length;
  const qtyOf=x=>{try{return Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{return 1}};
@@ -316,7 +318,7 @@ export default {async fetch(request,env,ctx){
   }
   if(url.pathname==="/api/performance"){
     try{
-      if(performanceCache&&Date.now()-performanceCacheAt<300000)return json({...performanceCache,cache_age_ms:Date.now()-performanceCacheAt});
+      if(performanceCache&&Date.now()-performanceCacheAt<900000)return json({...performanceCache,cache_age_ms:Date.now()-performanceCacheAt});
       if(performanceInFlight)return json(await performanceInFlight);
       performanceInFlight=(async()=>{await ensureSettlementFresh(env);return await performance(env);})();
       try{const data=await performanceInFlight;if(data?.ok){performanceCache=data;performanceCacheAt=Date.now();}return json(data);}
@@ -337,11 +339,18 @@ export default {async fetch(request,env,ctx){
     try{
       const cached=await getCachedSnapshot(),d=cached.data;
       if(cached.fresh){
-        // Live market data must remain available even when D1 reaches a usage quota.
-        for(const persist of [persistSessionForecast,persistSignal,persistObservation]){
-          try{await persist(env,d);}catch(e){d.database_warning=String(e.message||e);console.error("tracking persistence unavailable",String(e));}
+        // One persistence pass per minute prevents 3-second UI polling from exhausting D1 reads.
+        if(Date.now()-trackingPersistAt>=60000&&!trackingPersistInFlight){
+          trackingPersistInFlight=(async()=>{
+            try{
+              for(const persist of [persistSessionForecast,persistSignal,persistObservation]){
+                try{await persist(env,d);}catch(e){d.database_warning=String(e.message||e);console.error("tracking persistence unavailable",String(e));}
+              }
+              trackingPersistAt=Date.now();
+            }finally{trackingPersistInFlight=null;}
+          })();
         }
-        if(ctx?.waitUntil)ctx.waitUntil(ensureSettlementFresh(env).catch(e=>console.error("background settlement check failed",String(e))));
+        if(ctx?.waitUntil)ctx.waitUntil(Promise.all([ensureSettlementFresh(env),trackingPersistInFlight||Promise.resolve()]).catch(e=>console.error("background tracking failed",String(e))));
       }
       try{d.exit_advisor=await readExitAdvisor(env,d);}
       catch(e){d.exit_advisor={ok:false,reason:"Exit history temporarily unavailable because the database is restricted.",positions:[],advisory_only:true,automatic_exit:false};d.database_warning=String(e.message||e);}
