@@ -9,7 +9,7 @@ async function getJson(url,init={}){
   return r.json();
 }
 function binanceCandle(row){return {time:Number(row[0]),open:Number(row[1]),high:Number(row[2]),low:Number(row[3]),close:Number(row[4]),volume:Number(row[5])};}
-function coinbaseCandle(row){return {time:Number(row[0])*1000,low:Number(row[1]),high:Number(row[2]),open:Number(row[3]),close:Number(row[4]),volume:Number(row[5])};}
+function coinbaseCandle(row){return {time:Number(row[0])*1000,low:Number(row[1]),high:Number(row[2]),open:Number(row[3]),close:Number(row[4]),volume:Number(row[5])};}\nfunction krakenCandle(row){return {time:Number(row[0])*1000,open:Number(row[1]),high:Number(row[2]),low:Number(row[3]),close:Number(row[4]),volume:Number(row[6])};}\nfunction firstKrakenResult(result){return result?.result?Object.entries(result.result).find(([key])=>key!=="last")?.[1]:null;}
 function bestBid(levels){if(!Array.isArray(levels)||!levels.length)return null;return Number(levels.reduce((a,b)=>Number(b[0])>Number(a[0])?b:a,levels[0])[0]);}
 function topSize(levels){if(!Array.isArray(levels)||!levels.length)return null;return Number(levels.reduce((a,b)=>Number(b[0])>Number(a[0])?b:a,levels[0])[1]);}
 async function snapshot(){
@@ -19,7 +19,7 @@ async function snapshot(){
     getJson("https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT"),
     getJson("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=500")
   ]);
-  const out={timestamp:new Date().toISOString(),kalshi:{ok:false,error:null,market:null,orderbook:null},coinbase:{ok:false,price:null,error:null},binance:{ok:false,price:null,error:null},candles:{ok:false,count:0,source:null,error:null},signal:{direction:"WAIT",setup:"NONE",confidence:null,reasons:["Signal not evaluated."],executable:false,mode:"PAPER_ONLY"}};
+  const out={timestamp:new Date().toISOString(),kalshi:{ok:false,error:null,market:null,orderbook:null},coinbase:{ok:false,price:null,error:null},binance:{ok:false,price:null,error:null},kraken:{ok:false,price:null,error:null},candles:{ok:false,count:0,source:null,error:null},signal:{direction:"WAIT",setup:"NONE",confidence:null,reasons:["Signal not evaluated."],executable:false,mode:"PAPER_ONLY"}};
   if(results[0].status==="fulfilled"){
     try{
       const markets=results[0].value.markets||[],now=Date.now();
@@ -49,7 +49,7 @@ async function snapshot(){
     }catch(e){out.kalshi.error=String(e.message||e);}
   }else out.kalshi.error=String(results[0].reason);
   if(results[1].status==="fulfilled"){out.coinbase.ok=true;out.coinbase.price=Number(results[1].value.data?.amount);}else out.coinbase.error=String(results[1].reason);
-  if(results[2].status==="fulfilled"){out.binance.ok=true;out.binance.price=Number(results[2].value.price);}else out.binance.error=String(results[2].reason);
+  if(results[2].status==="fulfilled"){out.binance.ok=true;out.binance.price=Number(results[2].value.price);}else out.binance.error=String(results[2].reason);\n  if(results[4].status==="fulfilled"){const ticker=firstKrakenResult(results[4].value);out.kraken.ok=!!ticker;out.kraken.price=ticker?Number(ticker.c?.[0]):null;if(!ticker||!Number.isFinite(out.kraken.price))out.kraken.error="Kraken returned no usable BTC/USD ticker";}else out.kraken.error=String(results[4].reason);
   let candles=[];
   if(results[3].status==="fulfilled"){
     candles=(results[3].value||[]).map(binanceCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
@@ -57,10 +57,17 @@ async function snapshot(){
   }else{
     out.candles.error=String(results[3].reason);
     try{
-      const fallback=await getJson("https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60",{headers:{"User-Agent":"BTC-Kalshi-PaperBot/1.0"}});
-      candles=(fallback||[]).map(coinbaseCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
-      out.candles={ok:candles.length>=35,count:candles.length,source:"Coinbase Exchange BTC-USD 1-minute candles (fallback)",error:null};
-    }catch(e){out.candles={ok:false,count:0,source:null,error:String(e.message||e)};}
+      if(results[5].status!=="fulfilled")throw new Error(String(results[5].reason));
+      const rows=firstKrakenResult(results[5].value)||[];
+      candles=rows.map(krakenCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
+      out.candles={ok:candles.length>=35,count:candles.length,source:"Kraken XBT/USD 1-minute OHLC",error:null};
+    }catch(krakenError){
+      try{
+        const fallback=await getJson("https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60",{headers:{"User-Agent":"BTC-Kalshi-PaperBot/1.0"}});
+        candles=(fallback||[]).map(coinbaseCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
+        out.candles={ok:candles.length>=35,count:candles.length,source:"Coinbase Exchange BTC-USD 1-minute candles (fallback)",error:null};
+      }catch(e){out.candles={ok:false,count:0,source:null,error:"Kraken: "+String(krakenError.message||krakenError)+"; Coinbase: "+String(e.message||e)};}
+    }
   }
   out.candles.series=candles.slice(-180);
   out.signal=analyzeMarket({candles,market:out.kalshi.market,now:Date.now()});
