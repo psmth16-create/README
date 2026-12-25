@@ -9,6 +9,8 @@ const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GE
 // Reuse the latest exchange snapshot between rapid browser polls.
 let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
 let settlementCheckAt=0,settlementCheckInFlight=null;
+// Avoid repeatedly scanning large D1 history tables when the dashboard polls.
+let performanceCache=null,performanceCacheAt=0,performanceInFlight=null;
 async function getCachedSnapshot(){
   if(snapshotCache && Date.now()-snapshotCacheAt<1800)return {data:snapshotCache,fresh:false};
   if(snapshotInFlight)return {data:await snapshotInFlight,fresh:false};
@@ -305,7 +307,18 @@ export default {async fetch(request,env,ctx){
     }catch(e){return json({ok:false,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/health")return json({ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database:!!env.DB});
-  if(url.pathname==="/api/performance"){try{await ensureSettlementFresh(env);return json(await performance(env));}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
+  if(url.pathname==="/api/performance"){
+    try{
+      if(performanceCache&&Date.now()-performanceCacheAt<300000)return json({...performanceCache,cache_age_ms:Date.now()-performanceCacheAt});
+      if(performanceInFlight)return json(await performanceInFlight);
+      performanceInFlight=(async()=>{await ensureSettlementFresh(env);return await performance(env);})();
+      try{const data=await performanceInFlight;if(data?.ok){performanceCache=data;performanceCacheAt=Date.now();}return json(data);}
+      finally{performanceInFlight=null;}
+    }catch(e){
+      if(performanceCache)return json({...performanceCache,stale:true,warning:"Database temporarily unavailable; showing last successful performance snapshot.",database_error:String(e.message||e)});
+      return json({ok:false,error:String(e.message||e)},502);
+    }
+  }
   if(url.pathname==="/api/backtest"){try{const d=await snapshot(true);await persistObservation(env,d);let candles=d.candles?.series||[];if(env.DB){const rows=await env.DB.prepare("SELECT time,open,high,low,close,volume FROM market_candles ORDER BY time DESC LIMIT 10000").all();if((rows.results||[]).length>candles.length)candles=(rows.results||[]).reverse();}return json({ok:true,backtest:backtest15m(candles),candle_source:d.candles?.source||null,candle_count:candles.length,history_source:env.DB?"persistent minute-candle history":"live exchange history"});}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
   if(url.pathname==="/api/market-result"){
     const ticker=url.searchParams.get("ticker")||"";
@@ -314,7 +327,20 @@ export default {async fetch(request,env,ctx){
     catch(e){return json({ok:false,ticker,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
-    try{const cached=await getCachedSnapshot(),d=cached.data;if(cached.fresh){await persistSessionForecast(env,d);await persistSignal(env,d);await persistObservation(env,d);if(ctx?.waitUntil)ctx.waitUntil(ensureSettlementFresh(env).catch(e=>console.error("background settlement check failed",String(e))));}d.exit_advisor=await readExitAdvisor(env,d);return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
+    try{
+      const cached=await getCachedSnapshot(),d=cached.data;
+      if(cached.fresh){
+        // Live market data must remain available even when D1 reaches a usage quota.
+        for(const persist of [persistSessionForecast,persistSignal,persistObservation]){
+          try{await persist(env,d);}catch(e){d.database_warning=String(e.message||e);console.error("tracking persistence unavailable",String(e));}
+        }
+        if(ctx?.waitUntil)ctx.waitUntil(ensureSettlementFresh(env).catch(e=>console.error("background settlement check failed",String(e))));
+      }
+      try{d.exit_advisor=await readExitAdvisor(env,d);}
+      catch(e){d.exit_advisor={ok:false,reason:"Exit history temporarily unavailable because the database is restricted.",positions:[],advisory_only:true,automatic_exit:false};d.database_warning=String(e.message||e);}
+      if(d.database_warning)d.database_status="DEGRADED";
+      return json(d);
+    }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   return env.ASSETS.fetch(request);
