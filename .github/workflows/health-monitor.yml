@@ -24,6 +24,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Run 10,000-candle early-entry historical backtest
+        run: npm run backtest:early
       - name: Run complete automated test suite
         run: npm test
       - name: Allow deployment workflow to finish after a push
