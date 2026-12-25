@@ -2,6 +2,7 @@ import { analyzeMarket, backtest15m } from "./strategy.js";
 import { evaluatePaperEntry } from "./trade-decision.js";
 
 const BASE="https://external-api.kalshi.com/trade-api/v2";
+const TRACKING_START = "2026-12-25T00:00:00.000Z";
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
 // Reuse the latest exchange snapshot between rapid browser polls.
 let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
@@ -148,13 +149,13 @@ async function persistSignal(env,d){
  if(!Number.isFinite(ask)||ask<=0||ask>=1)return;
  const fee=Number(decision.fee),unitCost=ask+fee,createdAt=new Date().toISOString(),setup="15M_HOLD";
  // Adaptive risk is based only on completed, settlement-verified paper outcomes.
- const history=(await env.DB.prepare("SELECT won FROM trade_calls WHERE status='RESOLVED' AND won IS NOT NULL ORDER BY settled_at DESC LIMIT 20").all()).results||[];
+ const history=(await env.DB.prepare("SELECT won FROM trade_calls WHERE status='RESOLVED' AND won IS NOT NULL AND created_at>=? ORDER BY settled_at DESC LIMIT 20").bind(TRACKING_START).all()).results||[];
  const wins=history.filter(x=>Number(x.won)===1).length,winRate=history.length?wins/history.length:null;
  const riskPct=history.length<20?.05:(winRate<.40?.025:winRate>=.60?.06:.04);
- const settled=(await env.DB.prepare("SELECT net_pnl_per_contract,diagnostic_json FROM trade_calls WHERE status IN ('RESOLVED','VOID')").all()).results||[];
+ const settled=(await env.DB.prepare("SELECT net_pnl_per_contract,diagnostic_json FROM trade_calls WHERE status IN ('RESOLVED','VOID') AND created_at>=?").bind(TRACKING_START).all()).results||[];
  const realized=settled.reduce((sum,x)=>{let q=1;try{q=Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{}return sum+(Number(x.net_pnl_per_contract)||0)*q;},0);
  const equity=Math.max(0,2000+realized);
- const pending=(await env.DB.prepare("SELECT entry_ask,fee_per_contract,diagnostic_json FROM trade_calls WHERE status='PENDING'").all()).results||[];
+ const pending=(await env.DB.prepare("SELECT entry_ask,fee_per_contract,diagnostic_json FROM trade_calls WHERE status='PENDING' AND created_at>=?").bind(TRACKING_START).all()).results||[];
  const committed=pending.reduce((sum,x)=>{let q=1;try{q=Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{}return sum+((Number(x.entry_ask)||0)+(Number(x.fee_per_contract)||0))*q;},0);
  const maxNewSpend=Math.min(equity*riskPct,Math.max(0,equity*.20-committed),Math.max(0,equity-committed));
  const contracts=Math.floor(maxNewSpend/unitCost);
@@ -164,7 +165,7 @@ async function persistSignal(env,d){
  .bind(m.ticker+"|15M_HOLD",m.ticker,direction,setup,createdAt,ask,f.score??s.confidence??null,JSON.stringify(diagnostic),fee).run();
 }
 async function resolvePending(env){
- if(!env.DB)return;const {results=[]}=await env.DB.prepare("SELECT ticker,direction,setup,entry_ask,diagnostic_json FROM trade_calls WHERE status='PENDING' ORDER BY created_at LIMIT 100").all();
+ if(!env.DB)return;const {results=[]}=await env.DB.prepare("SELECT ticker,direction,setup,entry_ask,diagnostic_json FROM trade_calls WHERE status='PENDING' AND created_at>=? ORDER BY created_at LIMIT 100").bind(TRACKING_START).all();
  for(const x of results){try{const data=await getJson(BASE+"/markets/"+encodeURIComponent(x.ticker)),m=data.market||{},result=String(m.result||"").toLowerCase();if(!["yes","no","void"].includes(result))continue;
  const won=result==="void"?null:(x.direction==="UP"?result==="yes":result==="no"),diag=JSON.parse(x.diagnostic_json||"{}"),q=diag.metrics||{},r=Number(q.rsi_1m),r5=Number(q.rsi_5m),vol=Number(q.volume_ratio),mac=Number(q.macd_1m?.histogram??q.macd_1m),why=[];
  if(x.direction==="UP"&&r>=68)why.push("UP entered overbought");if(x.direction==="DOWN"&&r<=32)why.push("DOWN entered oversold");if(x.direction==="UP"&&mac<0)why.push("MACD bearish at entry");if(x.direction==="DOWN"&&mac>0)why.push("MACD bullish at entry");if(x.direction==="UP"&&r5<45)why.push("5m momentum did not confirm");if(x.direction==="DOWN"&&r5>55)why.push("5m momentum did not confirm");if(vol<.8)why.push("weak volume");
@@ -175,9 +176,9 @@ async function resolvePending(env){
 }
 async function performance(env){
  if(!env.DB)return {ok:false,error:"Persistent database is not configured.",calls:[],summary:{}};
- const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason,diagnostic_json FROM trade_calls ORDER BY created_at DESC LIMIT 1000").all();
- const observationCount=(await env.DB.prepare("SELECT COUNT(*) AS n FROM market_observations").first())?.n||0;
- const {results:forecasts=[]}=await env.DB.prepare("SELECT ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,status,result,won,settled_at FROM session_forecasts ORDER BY locked_at DESC LIMIT 1000").all();
+ const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason,diagnostic_json FROM trade_calls WHERE created_at>=? ORDER BY created_at DESC LIMIT 1000").bind(TRACKING_START).all();
+ const observationCount=(await env.DB.prepare("SELECT COUNT(*) AS n FROM market_observations WHERE observed_at>=?").bind(TRACKING_START).first())?.n||0;
+ const {results:forecasts=[]}=await env.DB.prepare("SELECT ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,status,result,won,settled_at FROM session_forecasts WHERE locked_at>=? ORDER BY locked_at DESC LIMIT 1000").bind(TRACKING_START).all();
  const done=results.filter(x=>x.status==="RESOLVED"),wins=done.filter(x=>x.won===1).length,losses=done.filter(x=>x.won===0).length;
  const forecastDone=forecasts.filter(x=>x.status==="RESOLVED"),forecastWins=forecastDone.filter(x=>x.won===1).length;
  return {ok:true,calls:results,forecasts,summary:{total:results.length,observations:observationCount,settled:done.length,wins,losses,pending:results.filter(x=>x.status==="PENDING").length,accuracy:done.length?wins/done.length:null,net_pnl:done.reduce((a,x)=>{let q=1;try{q=Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{}return a+(Number(x.net_pnl_per_contract)||0)*q;},0),session_forecasts:forecasts.length,forecast_settled:forecastDone.length,forecast_wins:forecastWins,forecast_losses:forecastDone.length-forecastWins,forecast_accuracy:forecastDone.length?forecastWins/forecastDone.length:null}};
