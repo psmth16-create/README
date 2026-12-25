@@ -310,7 +310,7 @@ test('intermittent HTTP and explicit stale snapshots preserve last verified char
  assert.equal(nodes.chartNowLabel.textContent,'Last · reference');assert.match(nodes.chartSpotTick.textContent,/90124/);
  assert.equal(ctx.liveSpotState.points.length,2);assert.equal(nodes.liveSpotChart.style.opacity,'.55');
  assert.equal(ctx.manualQuoteAt,null);assert.equal(ctx.manualOrderBook,null);assert.equal(nodes.manualOpenTrade.disabled,true);
- assert.equal(nodes.simpleAction.textContent,'WAIT');assert.match(nodes.countdownCaption.textContent,/last verified/);
+ assert.equal(nodes.simpleAction.textContent,'WAIT');assert.match(nodes.entryPlan.textContent,/NO ENTRY/);assert.match(nodes.countdownCaption.textContent,/last verified/);
  assert.equal(nodes.countdown.textContent,'11:00');assert.equal(nodes.chartTargetGap.textContent,'—');
  ctx.markSnapshotUnavailable('Snapshot stale',{...fresh,snapshot_stale:true},now+1000);
  assert.equal(ctx.liveSpotState.points.length,2);
@@ -396,5 +396,5 @@ test('decision fields separate proxy settlement lean, live pressure and paper-on
  assert.equal(w.entryLabel,"NO ENTRY");assert.match(w.entryHint,/Strict DOWN: macd histogram, volume ratio/);assert.match(w.nextCheck,/Recheck.*CT/);
  const neutral=ctx.decisionPresentation(wait,{bias:"NEUTRAL",reason:"Mixed evidence"},{remaining:200,now});assert.equal(neutral.forecastLabel,"UNCLEAR");assert.equal(neutral.pressureLabel,"MIXED");
  assert.equal(ctx.decisionPresentation({...eligible,settlement_forecast:{direction:"UP",source:"VERIFIED",probability:.81}},f,{remaining:400,now}).forecastHint,"Official forecast · uncalibrated");
- assert.match(html,/Paper trade entry/);assert.match(script,/recordLocalDecision\(manualMarket,s,\$\("signalDirection"\)\.textContent==="ENTER NOW"/);
+ assert.match(html,/Paper trade entry/);assert.match(script,/const decisionEligible=presented\.eligible===true/);assert.doesNotMatch(script,/DOWN requires 1m, 3m, 5m and 15m/);assert.match(script,/Strict DOWN path:/);assert.match(script,/recordLocalDecision\(manualMarket,s,\$\("signalDirection"\)\.textContent==="ENTER NOW"/);
 });
