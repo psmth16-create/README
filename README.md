@@ -53,3 +53,5 @@ Signal lifecycle rows record when an UP or DOWN setup first becomes active, when
 All trading remains paper-only. The collector does not submit Kalshi orders, and the technical signal is not treated as the official settlement reference.
 
 The collector continues saving BTC candles when Kalshi market discovery is unavailable. Daily database-usage snapshots avoid repeated full-table counts during dashboard polling, and the dashboard reads those snapshots instead of rescanning the tables every few seconds. To control D1 growth, candle history is capped at 10,000 rows, minute-level market observations at 50,000 rows, tracking-run history at 10,000 rows, and terminal signal-lifecycle history at 20,000 rows. Settlement-verified trade and session-forecast history is retained for performance analysis.
+
+The deploy workflow always applies pending D1 migrations before deploying the Worker. It also retries the deploy daily at 00:10 UTC, after Cloudflare's UTC daily D1 quota reset, so a temporary free-tier row-read limit does not leave the schema permanently pending. A manual workflow dispatch is also available after the quota resets.
