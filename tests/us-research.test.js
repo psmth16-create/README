@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {paperDirectionFromStrategy} from "../src/trade-decision.js";
+import worker from "../src/index.js";
 import {evaluateUsResearch,scoreUsResearch,evaluateUsLiveShadow,createUsLiveShadowReader,US_RESEARCH_CUTOFF,US_RESEARCH_ID,US_RESEARCH_SOURCE} from "../src/us-research.js";
 import parameters from "../src/us-research-parameters.json" with {type:"json"};
 const fixtures=JSON.parse(readFileSync(new URL("./fixtures/us-research-parity.json",import.meta.url),"utf8"));
@@ -49,4 +51,49 @@ test("isolated live reader only uses exact Binance.US public history and current
  assert.equal((await read(next)).status,"WAIT_FOR_WINDOW");
  const failed=createUsLiveShadowReader({now:()=>d*1000+1,fetchJson:async()=>{throw Error("source denied")}});
  assert.equal((await failed(f.market)).status,"COLLECTING");
+});
+
+test("eligible exploratory shadow cannot force primary BUY",()=>{
+ for(const side of ["UP","DOWN"]){
+  const research_candidate={mode:"SHADOW_ONLY",exploratory:true,eligible:true,direction:side,status:"EXPLORATORY_CANDIDATE"};
+  assert.equal(paperDirectionFromStrategy({direction:"WAIT",research_candidate}),null);
+  assert.equal(paperDirectionFromStrategy({direction:"UP",research_candidate}),"UP");
+ }
+ const source=readFileSync(new URL("../src/index.js",import.meta.url),"utf8");
+ assert.match(source,/const readLiveResearch=createUsLiveShadowReader\(\)/);
+ assert.match(source,/out\.signal\.research_candidate=await/);
+ assert.match(source,/const liveEntryDirection=paperDirectionFromStrategy\(out.signal\)/);
+ assert.doesNotMatch(source,/data-api\.binance\.vision|api\d?\.binance\.com/);
+});
+test("snapshot preserves permitted primary Kraken fallback and fails research closed when Binance.US is unavailable",async()=>{
+ const f=fixtures[0],d=f.market.close_ts-720,clock=d*1000+1000,realNow=Date.now,realFetch=globalThis.fetch,urls=[];
+ const prefix=Array.from({length:325},(_,i)=>({...f.candles[0],time:f.candles[0].time-(325-i)*60000})),history=[...prefix,...f.candles];
+ const market={ticker:f.market.ticker,status:"active",open_time:new Date(f.market.open_ts*1000).toISOString(),close_time:new Date(f.market.close_ts*1000).toISOString(),floor_strike:f.market.strike,yes_bid_dollars:.4,yes_ask_dollars:.45,no_bid_dollars:.55,no_ask_dollars:.6};
+ Date.now=()=>clock;
+ globalThis.fetch=async input=>{
+  const u=new URL(input);urls.push(u.hostname);
+  if(u.hostname==="api.binance.us")return Response.json({}, {status:503});
+  if(u.hostname==="external-api.kalshi.com"){
+   if(u.pathname.endsWith("/markets"))return Response.json({markets:[market]});
+   if(u.pathname.endsWith("/orderbook"))return Response.json({orderbook:{yes:[[.4,20]],no:[[.55,20]]}});
+   if(u.pathname.endsWith("/candlesticks"))return Response.json({candlesticks:f.quoteCandles});
+  }
+  if(u.hostname==="api.coinbase.com")return Response.json({data:{amount:String(f.candles.at(-1).close)}});
+  if(u.hostname==="api.kraken.com"){
+   if(u.pathname.endsWith("/Ticker"))return Response.json({result:{XBTUSD:{c:[String(f.candles.at(-1).close)]}}});
+   if(u.pathname.endsWith("/OHLC"))return Response.json({result:{XBTUSD:history.map(c=>[c.time/1000,c.open,c.high,c.low,c.close,c.close,c.volume,1])}});
+  }
+  return Response.json({}, {status:404});
+ };
+ try{
+  const r=await worker.fetch(new Request("https://example.test/api/snapshot",{headers:{Authorization:"Bearer fixture-monitor"}}),{MONITOR_TOKEN:"fixture-monitor"},{waitUntil(){}});
+  assert.equal(r.status,200);const snapshot=await r.json();
+  assert.equal(snapshot.binance.ok,false);
+  assert.match(snapshot.candles.source,/Kraken XBT\/USD/);assert.equal(snapshot.candles.ok,true);
+  assert.equal(snapshot.signal.research_candidate.source,US_RESEARCH_SOURCE);
+  assert.equal(snapshot.signal.research_candidate.model,US_RESEARCH_ID);
+  assert.equal(snapshot.signal.research_candidate.status,"COLLECTING");assert.equal(snapshot.signal.research_candidate.available,false);assert.equal(snapshot.signal.research_candidate.eligible,false);
+  assert.ok(urls.includes("api.binance.us"));assert.ok(urls.includes("api.kraken.com"));
+  assert.ok(!urls.some(h=>h==="data-api.binance.vision"||/^api\d?\.binance\.com$/.test(h)));
+ }finally{Date.now=realNow;globalThis.fetch=realFetch;}
 });
