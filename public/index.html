@@ -737,6 +737,7 @@ async function refreshTrackingHealth(){
  try{
   const r=await fetch("/api/health",{cache:"no-store"}),d=await r.json();
   if(!r.ok||!d.ok)throw new Error(d.database_error||"Tracking health unavailable");
+  if(!d.database)throw new Error(d.database_error||"D1 database is unavailable");
   const t=d.tracking||{},status=t.status||"UNKNOWN";
   $("trackingHealth").textContent="Background collector: "+status+(t.last_run_age_seconds===null?"":" · last run "+t.last_run_age_seconds+"s ago");
   $("trackingSources").textContent="Source freshness: "+(t.sources||[]).map(x=>x.source+" "+x.status+(x.age_seconds===null?"":" ("+x.age_seconds+"s)")).join(" · ");
