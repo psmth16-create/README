@@ -107,10 +107,10 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  else if(bearReversal){direction="DOWN";setup="CONFIRMED REJECTION";score=65+(downFrames===4?10:0)+(r5<50?5:0);}
  else if(earlyBull){direction="UP";setup="EARLY CONTINUATION";score=55+(upFrames===4?5:0)+(r5>50?5:0);reasons.push("Provisional UP setup: 3+ timeframe alignment, positive MACD and price holding above 1m EMA9; breakout confirmation is not present.");}
  else reasons.push("No setup passed directional and momentum checks.");
- // Restore the earlier decision priority: the 15-minute forecast can drive UP entries;
- // DOWN remains gated by the stricter confirmation checks.
- if(forecast.entry==="UP"||(forecast.entry==="DOWN"&&downShadow.eligible)){direction=forecast.entry;setup=forecast.entry==="DOWN"?"STRICT DOWN CONFIRMATION":forecast.setup;score=Math.min(90,55+Math.round(Math.abs(forecast.score)*7));reasons.push(forecast.reason);}
- else if(forecast.entry==="DOWN"){direction="WAIT";setup="NONE";score=0;reasons.push("DOWN forecast is preserved, but the local bearish confirmation gate has not passed: "+downShadow.reason+".");}
+ // The 15-minute forecast is context only. It must never keep a BUY active
+ // after the live entry setup loses its candle/structure confirmation.
+ if(direction==="UP"&&!((bullishConfirm||bullReversal||earlyBull))){direction="WAIT";setup="NONE";score=0;reasons.push("UP entry expired: the live bullish setup is no longer confirmed.");}
+ if(direction==="DOWN"&&!downShadow.eligible){direction="WAIT";setup="NONE";score=0;reasons.push("DOWN entry expired: strict bearish confirmation is no longer valid.");}
  if(seconds!==null&&seconds<90){direction="WAIT";setup="NONE";score=0;reasons.push("Main entry blocked: less than 90 seconds remain.");}
  const nearestDemand=supplyDemand.filter(z=>z.type==="DEMAND").at(-1)||null,nearestSupply=supplyDemand.filter(z=>z.type==="SUPPLY").at(-1)||null;
  const contractOpen=market?.open_time?Date.parse(market.open_time):null;
