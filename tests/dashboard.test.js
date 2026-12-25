@@ -42,7 +42,7 @@ test("dashboard script parses and premium forecast-first trading layout is prese
  assert.match(html,/id="paperDrawdown"/);
  assert.match(html,/id="paperAverageTrade"/);
  assert.match(html,/VWAP/);
- assert.match(html,/exchange refresh ~1.8s/);
+ assert.match(html,/market snapshot refresh ~1\.8s/);
  assert.match(html,/id="simDirection"/);
  assert.match(html,/id="simAsk"/);
  assert.match(html,/id="simBalance"/);
