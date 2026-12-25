@@ -1,4 +1,5 @@
 import { analyzeMarket, backtest15m } from "./strategy.js";
+import { evaluatePaperEntry } from "./trade-decision.js";
 
 const BASE="https://external-api.kalshi.com/trade-api/v2";
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
@@ -78,6 +79,9 @@ async function snapshot(includeHistory=false){
   if(!out.kraken.ok&&candles.length&&String(out.candles.source||"").startsWith("Kraken")){out.kraken.ok=true;out.kraken.price=candles[candles.length-1].close;out.kraken.source="Kraken latest completed 1-minute candle (ticker fallback)";out.kraken.error=null;}
   out.candles.series=candles.slice(includeHistory?-1000:-180);
   out.signal=analyzeMarket({candles,market:out.kalshi.market,orderbook:out.kalshi.orderbook,spotFeeds:{coinbase:out.coinbase,kraken:out.kraken},now:Date.now()});
+  const forecastDirection=["UP","DOWN"].includes(out.signal.direction)?out.signal.direction:(["UP","DOWN"].includes(out.signal.forecast?.bias)?out.signal.forecast.bias:null);
+  out.signal.paper_entry=evaluatePaperEntry({direction:forecastDirection,market:out.kalshi.market,secondsRemaining:out.signal.seconds_remaining});
+  out.signal.paper_executable=out.signal.paper_entry.eligible;
   return out;
 }
 
@@ -99,12 +103,12 @@ async function persistSignal(env,d){
  if(!env.DB)return;
  const m=d?.kalshi?.market,s=d?.signal||{},f=s.forecast||{};
  if(!m?.ticker)return;
- const direction=["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(f.bias)?f.bias:null);
- if(!direction||!(Number(s.seconds_remaining)>90))return;
- const raw=direction==="UP"?(m.yes_ask_dollars??m.yes_ask):(m.no_ask_dollars??m.no_ask);
- const v=raw==null?null:Number(raw),ask=v==null?null:(v>1?v/100:v);
- if(ask===null||!Number.isFinite(ask)||ask<=0||ask>=1)return;
- const fee=Math.ceil((.07*ask*(1-ask)-1e-10)*100)/100,unitCost=ask+fee,createdAt=new Date().toISOString(),setup="15M_HOLD";
+ const decision=s.paper_entry;
+ const direction=decision?.eligible?decision.direction:null;
+ if(!direction)return;
+ const ask=Number(decision.ask);
+ if(!Number.isFinite(ask)||ask<=0||ask>=1)return;
+ const fee=Number(decision.fee),unitCost=ask+fee,createdAt=new Date().toISOString(),setup="15M_HOLD";
  // Adaptive risk is based only on completed, settlement-verified paper outcomes.
  const history=(await env.DB.prepare("SELECT won FROM trade_calls WHERE status='RESOLVED' AND won IS NOT NULL ORDER BY settled_at DESC LIMIT 20").all()).results||[];
  const wins=history.filter(x=>Number(x.won)===1).length,winRate=history.length?wins/history.length:null;
@@ -117,7 +121,7 @@ async function persistSignal(env,d){
  const maxNewSpend=Math.min(equity*riskPct,Math.max(0,equity*.20-committed),Math.max(0,equity-committed));
  const contracts=Math.floor(maxNewSpend/unitCost);
  if(contracts<1)return;
- const diagnostic={snapshot_time:d.timestamp||createdAt,position_policy:"RISK_LIMITED_PAPER_POSITION_HELD_TO_OFFICIAL_KALSHI_SETTLEMENT",contracts,unit_cost:unitCost,risk_budget_pct:riskPct,adaptive_review:{settled_sample:history.length,rolling_win_rate:winRate,policy:"5% base; 2.5% after <40% rolling win rate; 6% after >=60% with 20 outcomes; total open exposure capped at 20% of equity"},direction_source:s.direction===direction?"CONFIRMED_SETUP":"FULL_WINDOW_FORECAST_BIAS",window_direction:f.bias||direction,window_score:f.score??null,metrics:s.metrics||{},reasons:s.reasons||[],bullish_evidence:s.bullish_evidence||[],bearish_evidence:s.bearish_evidence||[],forecast:f,scalp:s.scalp||null,main:s.main||null,bucko_signal:s.bucko_signal||null,settlement_forecast:s.settlement_forecast||null,cf_benchmarks_reference:m.reference_price??null,kalshi:{ticker:m.ticker,yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null,strike:m.floor_strike??m.cap_strike??null,orderbook:d.kalshi?.orderbook||null},candle_source:d.candles?.source||null,candle_source_time:s.candle_source_time||null,fee_per_contract:fee};
+ const diagnostic={snapshot_time:d.timestamp||createdAt,position_policy:"RISK_LIMITED_PAPER_POSITION_HELD_TO_OFFICIAL_KALSHI_SETTLEMENT",contracts,unit_cost:unitCost,risk_budget_pct:riskPct,adaptive_review:{settled_sample:history.length,rolling_win_rate:winRate,policy:"5% base; 2.5% after <40% rolling win rate; 6% after >=60% with 20 outcomes; total open exposure capped at 20% of equity"},direction_source:s.direction===direction?"CONFIRMED_SETUP":"FULL_WINDOW_FORECAST_BIAS",paper_entry:decision,window_direction:f.bias||direction,window_score:f.score??null,metrics:s.metrics||{},reasons:s.reasons||[],bullish_evidence:s.bullish_evidence||[],bearish_evidence:s.bearish_evidence||[],forecast:f,scalp:s.scalp||null,main:s.main||null,bucko_signal:s.bucko_signal||null,settlement_forecast:s.settlement_forecast||null,cf_benchmarks_reference:m.reference_price??null,kalshi:{ticker:m.ticker,yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null,strike:m.floor_strike??m.cap_strike??null,orderbook:d.kalshi?.orderbook||null},candle_source:d.candles?.source||null,candle_source_time:s.candle_source_time||null,fee_per_contract:fee};
  await env.DB.prepare("INSERT OR IGNORE INTO trade_calls(call_key,ticker,direction,setup,created_at,entry_ask,confidence,diagnostic_json,status,fee_per_contract) VALUES(?,?,?,?,?,?,?,?, 'PENDING',?)")
  .bind(m.ticker+"|15M_HOLD",m.ticker,direction,setup,createdAt,ask,f.score??s.confidence??null,JSON.stringify(diagnostic),fee).run();
 }
