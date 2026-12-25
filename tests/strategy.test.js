@@ -25,3 +25,16 @@ test("500 candles provide completed 1m/5m/15m analysis and paper-only output",()
   assert.equal(result.contract_value_status,"UNVALIDATED_NO_CALIBRATED_PROBABILITY_OR_VERIFIED_FEE_MODEL");
   assert.ok(result.scalp);
 });
+
+test("analysis exposes MACD, divergence, supply-demand and contract-stage context",()=>{
+  const candles=[],start=Math.floor((Date.now()-510*60000)/60000)*60000;
+  for(let i=0;i<500;i++){
+    const close=65000+Math.sin(i/8)*18+i*0.05;
+    candles.push({time:start+i*60000,open:close-0.3,high:close+2,low:close-2,close,volume:25+(i%7)});
+  }
+  const result=analyzeMarket({candles,market:{close_time:new Date(Date.now()+600000).toISOString()}});
+  assert.ok("macd_1m" in result.metrics);
+  assert.ok("divergence" in result.metrics);
+  assert.ok(Array.isArray(result.metrics.nearest_demand===null?[]:[result.metrics.nearest_demand]));
+  assert.ok(["MINUTES_1_3","MINUTES_4_7","MINUTES_8_11","MINUTES_12_15","UNKNOWN"].includes(result.metrics.stage));
+});
