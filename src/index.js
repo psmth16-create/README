@@ -286,6 +286,7 @@ async function ensureSettlementFresh(env){
    const [trades,forecasts]=await Promise.all([resolvePending(env),resolveSessionForecasts(env)]);
    settlementCheckAt=Date.now();
    const checked=trades.checked+forecasts.checked,settled=trades.settled+forecasts.settled,errors=trades.errors+forecasts.errors;
+   if(errors===0)settlementCheckAt=Date.now();else settlementCheckAt=0;
    return {ok:errors===0,checked,settled,errors,error:errors?"One or more settlement lookups failed.":null};
   }finally{settlementCheckInFlight=null;}
  })();
@@ -324,7 +325,7 @@ async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new D
   const result=await retryTracking(task);attempts+=result.attempts-1;
   if(!result.ok){trackingErrors.push(name+": "+result.error);console.error("tracking task failed after retries",name,result.error);}
  }
- const settlementResult=await retryTracking(()=>ensureSettlementFresh(env));attempts+=settlementResult.attempts-1;
+ const settlementResult=await retryTracking(async()=>{const result=await ensureSettlementFresh(env);if(!result?.ok)throw new Error(result?.error||"Settlement verification is incomplete.");return result;});attempts+=settlementResult.attempts-1;
  const settlement=settlementResult.ok?settlementResult.value:{ok:false,error:settlementResult.error};
  if(!settlementResult.ok)trackingErrors.push("settlement verification: "+settlementResult.error);
  try{
