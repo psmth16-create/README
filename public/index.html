@@ -162,7 +162,7 @@ function renderSimTicket(s,f,m){
  const fee=existing&&Number.isFinite(Number(existing.fee_per_contract))?Number(existing.fee_per_contract):takerFeePerContract(ask);
  const active=!!existing,qtyOf=x=>{try{return Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{return 1}},qty=active?qtyOf(existing):0,cost=active&&ask!==null?(ask+(fee||0))*qty:null,profit=active&&ask!==null?(1-ask-(fee||0))*qty:null;
  const settled=paperLogs.filter(x=>x.status==="RESOLVED"&&Number.isFinite(Number(x.net_pnl_per_contract)));
- const qtyOf=x=>{try{return Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{return 1}},pnl=settled.reduce((a,x)=>a+Number(x.net_pnl_per_contract)*qtyOf(x),0),balance=2000+pnl,wins=settled.filter(x=>x.won===1||x.won===true).length;
+ const pnl=settled.reduce((a,x)=>a+Number(x.net_pnl_per_contract)*qtyOf(x),0),balance=2000+pnl,wins=settled.filter(x=>x.won===1||x.won===true).length;
  const committed=pending.reduce((a,x)=>a+((Number(x.entry_ask)||0)+(Number(x.fee_per_contract)||0))*qtyOf(x),0),available=balance-committed;
  const el=id=>$(id);
  el("simDirection").textContent=existing?"HOLD "+direction+" · OPEN":direction?"BUY SIGNAL "+direction+" · NO POSITION":"NO CLEAR 15M DIRECTION";
