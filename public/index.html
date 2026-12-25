@@ -522,6 +522,37 @@ main{position:relative!important;z-index:1!important}
 .market-workspace,.forecast-workspace{padding:16px!important;margin-top:14px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(145deg,#101a2a,#0a1422)}.market-workspace-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.market-workspace-head h2{margin:2px 0;font-size:19px}.market-workspace-head p{margin:2px 0;color:var(--muted);font-size:12px}.market-summary .simple-overview{margin:0 0 14px;padding:0;border:0;background:transparent;box-shadow:none}.market-summary .simple-overview:before{display:none}.market-summary .simple-heading{display:none}.market-summary .simple-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.market-summary .simple-tile{min-height:94px}.feed-strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:12px}.feed-strip .metric{padding:9px}.feed-strip .metric small{display:block;color:var(--muted);font-size:10px;margin-top:3px;overflow-wrap:anywhere}.market-live-grid{display:grid;grid-template-columns:minmax(220px,.85fr) minmax(0,1.35fr);gap:12px;align-items:stretch}.market-contract,.market-prices,.market-entry-details{min-width:0;background:linear-gradient(145deg,#142238,#0e1726);border:1px solid var(--line);border-radius:14px;padding:14px}.market-prices .booklevels{grid-template-columns:repeat(2,minmax(0,1fr))}.market-entry-details{margin-top:12px}.forecast-workspace .forecast-strip{margin:0;display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:10px}.forecast-workspace .simple-note{margin-bottom:0}.forecast-workspace .forecast-main,.forecast-workspace .forecast-level{min-width:0}.manual-simulator .cardhead p{margin:3px 0 0}.manual-sim-stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:12px 0}.manual-entry-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.manual-entry-panel{background:#101a2a;border:1px solid var(--line);border-radius:14px;padding:14px;min-width:0}.manual-entry-panel label{display:block;font-size:12px;color:var(--muted);margin:9px 0 5px}.manual-entry-panel input{width:100%;background:#080f1c;border:1px solid var(--line);border-radius:9px;padding:10px;color:var(--text);font:inherit}.manual-direction-row,.manual-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.manual-direction-row .button{width:100%;white-space:normal}.manual-up{border-color:#287b60;color:#70e5b1}.manual-down{border-color:#a44259;color:#ff91a4}.manual-fields{margin:6px 0 12px}.manual-rules{margin:8px 0;padding-left:18px;color:#c4d0e2}.manual-rules li{margin:5px 0}.manual-positions-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:18px 0 8px}.manual-positions-head h3{margin:0;font-size:15px}.manual-position{border:1px solid var(--line);background:#0d1726;border-radius:12px;padding:12px;margin:8px 0}.manual-position-top{display:flex;justify-content:space-between;gap:8px;align-items:center}.manual-position-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.manual-position-actions .button{font-size:12px;padding:7px 10px}.manual-position-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:9px}.manual-position-stats span{display:block;color:var(--muted);font-size:11px}.manual-position-stats b{font-size:13px}.manual-history-row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #263a5555;font-size:12px}.manual-history-row:last-child{border-bottom:0}
 @media(max-width:760px){.feed-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.market-live-grid,.manual-entry-grid{grid-template-columns:1fr}.forecast-detail-grid .card{grid-column:span 12}.manual-sim-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.forecast-workspace .forecast-strip{grid-template-columns:1fr 1fr}.forecast-workspace .forecast-main{grid-column:1/-1}.manual-position-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.market-workspace,.forecast-workspace{padding:12px!important}.market-summary .simple-grid{grid-template-columns:1fr 1fr}.market-summary .simple-tile{padding:10px!important}.manual-direction-row{grid-template-columns:1fr 1fr}.market-workspace-head h2{font-size:16px}}
+
+/* Final silver/graphite theme: neutral metallic accents, green/red reserved for direction */
+:root{color-scheme:dark;--bg:#080a0c;--panel:#171b1f;--panel2:#22282d;--line:#59636c;--muted:#aeb6bd;--text:#f1f3f5;--blue:#c5cbd1;--cyan:#e0e4e8;--amber:#cbd1d6}
+body{background:radial-gradient(ellipse at 50% -16%,#dce2e91c,transparent 48%),linear-gradient(180deg,#101316 0%,#07090b 62%,#0d1013 100%);color:var(--text)}
+.top{background:linear-gradient(115deg,#30373d,#121619 72%);border-color:#77818a;box-shadow:0 18px 48px #0009}
+.logo{background:linear-gradient(145deg,#fff,#c3cbd2 55%,#727c85);border:1px solid #f4f6f8;color:#090b0d;box-shadow:0 0 24px #cbd2d933,inset 0 1px 0 #fff}
+.card,.market-workspace,.forecast-workspace{background:linear-gradient(145deg,#20262b,#0c1013 82%);border-color:#59636c;box-shadow:0 12px 32px #0009,inset 0 1px 0 #ffffff0c}
+.card:before{background:linear-gradient(90deg,transparent,#e1e6ea55,transparent)}
+.card:hover{border-color:#aeb7bf!important;box-shadow:0 18px 40px #000b,0 0 18px #dce2e60a!important}
+h2{color:#e2e6e9}.eyebrow,.sub,.small,.muted,.sectionnote{color:#adb6bd}
+.simple-overview{border-color:#69747d!important;background:radial-gradient(ellipse at 88% 0%,#c6cdd51c,transparent 42%),linear-gradient(135deg,#252b30,#111619 72%)!important}
+.simple-tile{border-color:#5e6871!important;background:linear-gradient(145deg,#30373d,#171c20)!important}
+.simple-tile:hover{border-color:#b8c0c7!important;background:linear-gradient(145deg,#394148,#1b2125)!important}
+.forecast-strip{border-color:#77818a;background:linear-gradient(115deg,#30373d,#171c20 75%)}
+.forecast-main,.forecast-level{background:#111619c9}
+.forecast-kicker,.forecast-level>span{color:#d5dbe0}
+.forecast-main>span:last-child,.forecast-level small,.simple-note{color:#c2c9cf!important}
+.forecast-level strong{color:#f4f6f8}
+.quote,.metric,.evidence>div,.chartwrap,.market-contract,.market-prices,.market-entry-details,.manual-entry-panel,.manual-position{background:linear-gradient(145deg,#1b2024,#0b0e11);border-color:#505a62}
+.chartwrap{border-color:#66717a!important;background:linear-gradient(145deg,#171d21,#090c0e)!important}
+.chartbtn{border-color:#7a858e!important;background:linear-gradient(145deg,#454e56,#171c20)!important;color:#f2f4f6}
+.button{color:#0a0c0e;border:1px solid #f2f4f6;background:linear-gradient(120deg,#f4f6f7,#aeb7bf 62%,#737e87);box-shadow:0 8px 24px #c4ccd322}
+.pill{border-color:#77818a;background:#30373d;color:#eef1f3}
+.pill.warn{border-color:#87919a;background:#333a40;color:#eef1f3}
+.healthchip{border-color:#657079;background:#171c20;color:#e1e5e8}
+.market-workspace-head p,.manual-rules{color:#c1c9cf}
+#paperTrader{background:linear-gradient(145deg,#262d32,#0b0f12);border-color:#77818a}
+.manual-entry-panel input{background:#0b0f12;border-color:#59636c;color:#f1f3f5}
+.manual-position{background:#12171a}
+@media(max-width:760px){.card:hover{transform:none}}
+
 </style></head>
 <body><main>
 <header class="top"><div class="brand"><div class="logo">₿</div><div><h1>BTC / Kalshi Intelligence</h1><div class="sub">LIVE MARKET INTELLIGENCE · AUTOMATED 15-MIN CHECKS</div></div></div><a class="button admin-link" href="/admin">Owner admin</a><a class="button" href="/auth/logout">Sign out</a><button class="button" id="advancedToggle" type="button">More details</button><div id="connection" class="status"><i class="dot"></i><span>Connecting</span></div></header>
@@ -618,7 +649,7 @@ function renderSimpleOverview(signal={},forecast={},exitReport={}){ if(Object.ke
  const direction=$("simpleDirection"),action=$("simpleAction"),connected=$("simpleConnection");
  direction.textContent=bias==="WAIT"?"WAIT":bias+" BIAS";
  direction.className=bias==="UP"?"up":bias==="DOWN"?"down":"neutral";
- $("simpleDirectionWhy").textContent=bias==="WAIT"?(forecast.reason||"No clear direction has been confirmed."):(forecast.reason||"The current market forecast leans "+bias+".");
+ $("simpleDirectionWhy").textContent=forecast.reason||"Best-estimate direction: "+bias+". Signal strength: "+(forecast.strength||"LOW")+".";
  const eligible=signal.paper_entry?.eligible===true;
  const entryDirection=["UP","DOWN"].includes(signal.direction)?signal.direction:null;
  action.textContent=eligible&&entryDirection?"BUY "+entryDirection:"WAIT · NO ENTRY";
@@ -628,7 +659,7 @@ function renderSimpleOverview(signal={},forecast={},exitReport={}){ if(Object.ke
  const trigger=Number(forecast.trigger),invalidation=Number(forecast.invalidation);
  $("simpleForecastDirection").textContent=forecastDirection==="WAIT"?"WAIT":forecastDirection+" BIAS";
  $("simpleForecastDirection").className=forecastDirection==="UP"?"up":forecastDirection==="DOWN"?"down":"neutral";
- $("simpleForecastScore").textContent="Setup score "+(forecast.score??"—")+" · not a probability";
+ const strength=["HIGH","MODERATE","LOW"].includes(forecast.strength)?forecast.strength:"LOW";$("simpleForecastScore").textContent="Signal strength: "+strength+" · evidence score "+(forecast.score??"—")+" (not a probability)";
  $("simpleTrigger").textContent=Number.isFinite(trigger)&&trigger>0?money(trigger):"Not set";
  $("simpleTriggerRule").textContent=forecast.trigger_rule||"No confirmed breakout trigger yet; wait for a directional setup.";
  $("simpleInvalidation").textContent=Number.isFinite(invalidation)&&invalidation>0?money(invalidation):"Not set";
