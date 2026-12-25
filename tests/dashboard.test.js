@@ -23,6 +23,13 @@ test("dashboard script parses and silver trading layout is present",async()=>{
  assert.match(html,/PAPER ENTRY ELIGIBLE/);
  assert.match(html,/btOosAccuracy/);
  assert.match(html,/id="paperTrader"/);
+ assert.match(html,/id="upBidLevels"/);
+ assert.match(html,/id="downAskLevels"/);
+ assert.match(html,/id="paperProfitFactor"/);
+ assert.match(html,/id="paperDrawdown"/);
+ assert.match(html,/id="paperAverageTrade"/);
+ assert.match(html,/VWAP/);
+ assert.match(html,/exchange refresh ~1.8s/);
  assert.match(html,/id="simDirection"/);
  assert.match(html,/id="simAsk"/);
  assert.match(html,/id="simBalance"/);
