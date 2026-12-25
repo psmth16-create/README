@@ -10,7 +10,7 @@ export function parseKalshiReference(body,now=Date.now()){
  // Fail closed on a changed contract unit rather than quietly producing a wrong order of magnitude.
  const size=positiveDecimal(m.contract_size),mult=positiveDecimal(m.underlying_multiplier),ref=positiveDecimal(r?.price);
  if(size!==0.0001||mult!==1||ref===null||!fresh(r?.ts_ms,now))return null;
- const precision=(r.price.split(".")[1]||"").length,resolution=10**(-precision)/(size*mult),price=ref/(size*mult);
+ const precision=(r.price.split(".")[1]||"").length,resolution=10**(4-precision),price=ref/(size*mult);
  if(!Number.isFinite(price)||price<=0||!Number.isFinite(resolution)||resolution<=0)return null;
  return {ok:true,status:"SAMPLED",symbol:"BRTI",kind:"KALSHI_PERPS_REFERENCE",source:"Kalshi BTC perp BRTI-derived reference",price:Number(price.toFixed(8)),time_ms:r.ts_ms,resolution_usd:resolution};
 }
