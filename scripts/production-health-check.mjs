@@ -41,7 +41,9 @@ try {
   // The existing one-row health call carries only model-only sample metadata.
   // Do not copy arbitrary payloads, raw market/quote data or user records.
   const recentModel=sanitizeWindowAudit(health.paper_tape?.recent_finalized_model_window);
-  report.recent_finalized_model_window=recentModel&&recentModel.verified_at<=Date.now()&&Date.now()-recentModel.close_at<=3*86400000?recentModel:null;
+  // Repository workflow logs may be public; never publish the private audit.
+  // A privately authenticated health consumer can read the validated digest.
+  report.recent_model_audit_available=Boolean(recentModel&&recentModel.verified_at<=Date.now()&&Date.now()-recentModel.close_at<=3*86400000);
 
   const snapshot = await read("/api/snapshot");
   check("Snapshot response", !!snapshot.timestamp && !!snapshot.signal && !!snapshot.kalshi, "Snapshot structure returned");
