@@ -38,7 +38,7 @@ test("real read-only signature covers timestamp, GET and path without query",asy
 
 test("public perp reference uses only documented price and source timestamp, exact product and contract units",async()=>{
  const {parseKalshiReference,createOwnerKalshiReferenceReader}=await import("../src/owner-kalshi-reference.js");
- const market={ticker:"KXBTCPERP",contract_size:"0.0001",underlying_multiplier:"1",reference_price:{price:"9.0123",ts_ms:now},price:"10.0",liquidation_mark_price:{price:"11.0",ts_ms:now}};
+ const market={ticker:"KXBTCPERP",contract_size:"0.000100",underlying_multiplier:"1.000000",reference_price:{price:"9.0123",ts_ms:now},price:"10.0",liquidation_mark_price:{price:"11.0",ts_ms:now}};
  const parsed=parseKalshiReference({market},now);
  assert.equal(parsed.price,90123);assert.equal(parsed.kind,"KALSHI_PERPS_REFERENCE");assert.equal(parsed.resolution_usd,1);
  for(const bad of [{...market,ticker:"OTHER"},{...market,contract_size:"0.001"},{...market,underlying_multiplier:"0"},{...market,reference_price:undefined},{...market,reference_price:{price:"9.0",ts_ms:now-10001}},{...market,reference_price:{price:9,ts_ms:now}}])assert.equal(parseKalshiReference({market:bad},now),null);
@@ -48,4 +48,12 @@ test("public perp reference uses only documented price and source timestamp, exa
  const [one,two]=await Promise.all([read(enabled,true),read(enabled,true)]);assert.deepEqual(one,two);assert.equal(calls,1);
  clock+=2999;assert.equal((await read(enabled,true)).price,90123);assert.equal(calls,1);
  clock++;assert.equal((await read(enabled,true)).status,"RATE_LIMIT");clock+=59999;assert.equal((await read(enabled,true)).status,"RATE_LIMIT");assert.equal(calls,2);
+});
+
+
+test("deployment opts into owner-authorized public reference only, never raw CF credentials",async()=>{
+ const fs=await import("node:fs");
+ const config=fs.readFileSync(new URL("../wrangler.toml",import.meta.url),"utf8");
+ assert.match(config,/KALSHI_PUBLIC_REFERENCE_ENABLED\s*=\s*"true"/);
+ assert.doesNotMatch(config,/KALSHI_CF_BRTI_ENABLED\s*=\s*"true"|KALSHI_CF_READ_PRIVATE_KEY\s*=/);
 });
