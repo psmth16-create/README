@@ -7,6 +7,7 @@ const TRACKING_START = "1970-01-01T00:00:00.000Z";
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
 // Reuse the latest exchange snapshot between rapid browser polls.
 let snapshotCache=null,snapshotCacheAt=0,snapshotInFlight=null;
+let settlementCheckAt=0,settlementCheckInFlight=null;
 async function getCachedSnapshot(){
   if(snapshotCache && Date.now()-snapshotCacheAt<1800)return {data:snapshotCache,fresh:false};
   if(snapshotInFlight)return {data:await snapshotInFlight,fresh:false};
@@ -201,6 +202,19 @@ async function resolvePending(env){
  .bind(result==="void"?"VOID":"RESOLVED",result,won==null?null:(won?1:0),m.settlement_ts||m.settled_time||new Date().toISOString(),m.settlement_value_dollars??null,Number.isFinite(fee)?fee:null,gross,net,won===false?(why.slice(0,3).join("; ")||"No single entry indicator explains the miss; review the full candle path."):"",x.ticker+"|15M_HOLD").run();
  }catch(e){console.error("settlement check failed",x.ticker,String(e));}}
 }
+async function ensureSettlementFresh(env){
+ if(!env.DB)return;
+ if(settlementCheckInFlight)return settlementCheckInFlight;
+ if(Date.now()-settlementCheckAt<3000)return;
+ settlementCheckInFlight=(async()=>{
+  try{
+   await resolvePending(env);
+   await resolveSessionForecasts(env);
+   settlementCheckAt=Date.now();
+  }finally{settlementCheckInFlight=null;}
+ })();
+ return settlementCheckInFlight;
+}
 async function performance(env){
  if(!env.DB)return {ok:false,error:"Persistent database is not configured.",calls:[],summary:{}};
  const {results=[]}=await env.DB.prepare("SELECT call_key,ticker,direction,setup,created_at AS time,entry_ask,confidence,status,result,won,settled_at,settlement_value,fee_per_contract,gross_pnl_per_contract,net_pnl_per_contract,miss_reason,diagnostic_json FROM trade_calls WHERE created_at>=? ORDER BY created_at DESC LIMIT 1000").bind(TRACKING_START).all();
@@ -273,7 +287,7 @@ export default {async fetch(request,env,ctx){
     }catch(e){return json({ok:false,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/health")return json({ok:true,service:"btc-kalshi-auto-analysis-bot",time:new Date().toISOString(),mode:"TRACKING_ONLY",database:!!env.DB});
-  if(url.pathname==="/api/performance"){try{return json(await performance(env));}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
+  if(url.pathname==="/api/performance"){try{await ensureSettlementFresh(env);return json(await performance(env));}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
   if(url.pathname==="/api/backtest"){try{const d=await snapshot(true);await persistObservation(env,d);let candles=d.candles?.series||[];if(env.DB){const rows=await env.DB.prepare("SELECT time,open,high,low,close,volume FROM market_candles ORDER BY time DESC LIMIT 10000").all();if((rows.results||[]).length>candles.length)candles=(rows.results||[]).reverse();}return json({ok:true,backtest:backtest15m(candles),candle_source:d.candles?.source||null,candle_count:candles.length,history_source:env.DB?"persistent minute-candle history":"live exchange history"});}catch(e){return json({ok:false,error:String(e.message||e)},502);}}
   if(url.pathname==="/api/market-result"){
     const ticker=url.searchParams.get("ticker")||"";
@@ -282,8 +296,8 @@ export default {async fetch(request,env,ctx){
     catch(e){return json({ok:false,ticker,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
-    try{const cached=await getCachedSnapshot(),d=cached.data;if(cached.fresh){await persistSessionForecast(env,d);await persistSignal(env,d);await persistObservation(env,d);if(ctx?.waitUntil)ctx.waitUntil(Promise.all([resolvePending(env),resolveSessionForecasts(env)]).catch(e=>console.error("background settlement check failed",String(e))));}return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
+    try{const cached=await getCachedSnapshot(),d=cached.data;if(cached.fresh){await persistSessionForecast(env,d);await persistSignal(env,d);await persistObservation(env,d);if(ctx?.waitUntil)ctx.waitUntil(ensureSettlementFresh(env).catch(e=>console.error("background settlement check failed",String(e))));}return json(d);}catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
   return env.ASSETS.fetch(request);
-},async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{try{const d=await snapshot();await persistSessionForecast(env,d);await persistSignal(env,d);await persistObservation(env,d);await resolvePending(env);await resolveSessionForecasts(env);}catch(e){console.error("scheduled tracking failed",String(e));}})());}};
+},async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{try{const d=await snapshot();await persistSessionForecast(env,d);await persistSignal(env,d);await persistObservation(env,d);await ensureSettlementFresh(env);}catch(e){console.error("scheduled tracking failed",String(e));}})());}};
