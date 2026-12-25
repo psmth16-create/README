@@ -21,12 +21,12 @@ function predictiveRead(input,now=Date.now(),closeTime=null){
  if(r5>.035)score+=.65;else if(r5<-.035)score-=.65;
  if(mac?.histogram>0)score+=.35;else if(mac?.histogram<0)score-=.35;
  if(last.close>one.ema9)score+=.35;else if(last.close<one.ema9)score-=.35;
- if(r!==null&&r>=50&&r<=70)score+=.2;else if(r!==null&&r>=30&&r<50)score-=.2;
+ if(r!==null&&r>=50&&r<=70)score+=.2;else if(r!==null&&r>=30&&r<50)score-=.2;else if(r!==null&&r>=85)score-=.25;else if(r!==null&&r<=15)score+=.25;
  if(vol>=.55){if(last.close>last.open)score+=.2;else if(last.close<last.open)score-=.2;}
  const bias=score>=.55?"UP":score<=-.55?"DOWN":"NEUTRAL";
  const remaining=Number.isFinite(closeTime)?Math.floor((closeTime-now)/1000):null;
  const aligned=score>0?alignedUp:alignedDown;
- const direction=Math.abs(score)>=1.65&&aligned>=2&&r!==null&&r>15&&r<85&&vol>=.55&&(remaining!==null&&remaining>120)?(score>0?"UP":"DOWN"):null;
+ const direction=Math.abs(score)>=1.65&&aligned>=2&&r!==null&&vol>=.55&&(remaining!==null&&remaining>120)?(score>0?"UP":"DOWN"):null;
  return {bias,score:Number(score.toFixed(2)),entry:direction,setup:direction?"EARLY MOMENTUM FORECAST":"NO EARLY ENTRY TRIGGER",trigger:direction?last.close:null,invalidation:direction?(direction==="UP"?Math.min(last.low,one.candles.at(-2)?.low??last.low):Math.max(last.high,one.candles.at(-2)?.high??last.high)):null,remaining_seconds:remaining,roc_3m_pct:r3,roc_5m_pct:r5,aligned_timeframes:aligned,up_timeframes:alignedUp,down_timeframes:alignedDown,rsi:r,volume_ratio:vol,reason:direction?(direction+" forecast: multi-timeframe structure and short-term momentum agree before requiring a completed range breakout."):bias==="NEUTRAL"?"Directional evidence is mixed; no early entry trigger.":bias+" bias exists, but entry filters are not yet aligned."};
 }
 function backtest15m(candles=[]){
@@ -97,6 +97,7 @@ function analyzeMarket({candles=[],market=null,now=Date.now(),orderbook=null,spo
  if(spotSpreadPct!==null&&spotSpreadPct>.35){direction="WAIT";setup="NONE";score=0;reasons.push("Coinbase and Kraken spot feeds disagree by more than 0.35%; signals are suppressed.");}
  if(bookImbalance!==null&&direction==="UP"&&bookImbalance<-.45){direction="WAIT";setup="NONE";score=0;reasons.push("Kalshi order-book pressure strongly conflicts with UP.");}
  if(bookImbalance!==null&&direction==="DOWN"&&bookImbalance>.45){direction="WAIT";setup="NONE";score=0;reasons.push("Kalshi order-book pressure strongly conflicts with DOWN.");}
+ if(!market?.ticker||seconds===null){direction="WAIT";setup="NONE";score=0;reasons.push("No verified active Kalshi contract window; entry recommendations are disabled.");}
  return {direction,setup,forecast,confidence:direction==="WAIT"?null:Math.min(95,score),confidence_type:"confluence_score_not_probability",reasons:[...bull,...bear,...reasons],bullish_evidence:bull,bearish_evidence:bear,main:{direction,setup,invalidation,entry_reference:last.close,decision:"Evidence-based technical direction only; it does not establish the official Kalshi settlement outcome."},scalp,metrics:{price:last.close,ema9_1m:one.ema9,ema21_1m:one.ema21,ema9_3m:three.ema9,ema21_3m:three.ema21,ema9_5m:five.ema9,ema21_5m:five.ema21,ema9_15m:fifteen.ema9,ema21_15m:fifteen.ema21,rsi_1m:r1,rsi_5m:r5,macd_1m:mac,divergence:div,nearest_demand:nearestDemand,nearest_supply:nearestSupply,stage:seconds===null?"UNKNOWN":seconds>11*60?"MINUTES_1_3":seconds>8*60?"MINUTES_4_7":seconds>4*60?"MINUTES_8_11":"MINUTES_12_15",volume_ratio:volRatio,atr_1m:one.atr,prior_10_high:priorHigh,prior_10_low:priorLow,up_timeframes:upFrames,down_timeframes:downFrames,orderbook_imbalance:bookImbalance,spot_spread_pct:spotSpreadPct,strike_distance_pct:strikeDistancePct},invalidation,data_points:clean.length,candle_age_seconds:Math.round(ageMs/1000),missing_intervals:gaps,candle_source_time:new Date(last.time).toISOString(),seconds_remaining:seconds,contract_value_status:"UNVALIDATED_NO_CALIBRATED_PROBABILITY_OR_VERIFIED_FEE_MODEL",trade_ev:null,executable:false,mode:"PAPER_ONLY"};
 }
 export {analyzeMarket,backtest15m,predictiveRead};
