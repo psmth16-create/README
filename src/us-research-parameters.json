@@ -1,0 +1,178 @@
+{
+  "id": "BINANCE_US_BOTH_12M_20261225_V1",
+  "source": "Binance.US BTCUSDT",
+  "decision_minutes_remaining": 12,
+  "feature_clip": 8,
+  "training": {
+    "markets": 2000,
+    "source_start": "2026-12-04T17:00:00.000Z",
+    "source_end": "2026-12-25T19:00:00.000Z",
+    "train_count": 1200,
+    "validation_count": 400,
+    "holdout_count": 400,
+    "train_cutoff": "2026-12-17T07:00:00.000Z",
+    "validation_cutoff": "2026-12-21T13:00:00.000Z",
+    "final_cutoff": "2026-12-25T19:00:00.000Z",
+    "algorithm": "full batch logistic gradient descent",
+    "iterations": 1000,
+    "step": 0.1,
+    "l2": 0.01,
+    "feature_clip": 8,
+    "intercept_penalized": false,
+    "threshold_grid_probability": [
+      0.55,
+      0.6,
+      0.65,
+      0.7,
+      0.75,
+      0.8
+    ],
+    "threshold_grid_edge": [
+      0.01,
+      0.02,
+      0.03,
+      0.04,
+      0.05
+    ],
+    "validation_min_calls": 25,
+    "selection": "maximum positive hypothetical net by side, validation only",
+    "features": [
+      "down_quote_midpoint_log_odds",
+      "strike_minus_last_close_over_ATR15",
+      "contract_open_minus_last_close_over_ATR15",
+      "negative_1m_return_over_ATR15",
+      "negative_3m_return_over_ATR15",
+      "negative_5m_return_over_ATR15",
+      "negative_15m_return_over_ATR15",
+      "yes_midpoint_change_1m",
+      "last_19_close_difference_sd_over_ATR15",
+      "last_high_minus_close_over_candle_range",
+      "last_volume_over_previous_20_mean_volume",
+      "yes_bid_ask_spread"
+    ]
+  },
+  "thresholds": {
+    "UP": {
+      "probability": 0.55,
+      "edge": 0.01
+    },
+    "DOWN": {
+      "probability": 0.6,
+      "edge": 0.01
+    },
+    "max_spread": 0.12
+  },
+  "model": {
+    "mean": [
+      0.011429987349608912,
+      -0.7868661018614446,
+      -0.03952063655010735,
+      -0.020347371137745953,
+      -0.03198477165621968,
+      -0.02630364330514349,
+      0.05199051221848327,
+      0.0010870833333333275,
+      0.7568555700661956,
+      0.5083145701342624,
+      1.1787923956709314,
+      0.009789999999999825
+    ],
+    "scale": [
+      0.8693998421193612,
+      1.5724708879912332,
+      1.4608243058213093,
+      0.7905764156554133,
+      1.4727203733973087,
+      1.741184870648697,
+      2.606016348277619,
+      0.09808488521765037,
+      0.15691164749478803,
+      0.353050848697105,
+      2.4128730816920387,
+      0.0013586390249069144
+    ],
+    "coefficients": [
+      0.309518873837623,
+      0.11217737697197148,
+      0.10827549423711876,
+      -0.09097073381756374,
+      0.24020948932453198,
+      0.25033382394578285,
+      -0.07467988859637135,
+      -0.17730589018291476,
+      0.0018410724227410542,
+      -0.010734885941082363,
+      0.06555606446669515,
+      0.18748315153019254
+    ],
+    "intercept": 0.0021087862606579133
+  },
+  "metrics": {
+    "training": {
+      "all": {
+        "n": 1200,
+        "wins": 805,
+        "accuracy": 0.6708333333333333,
+        "midpoint_accuracy": 0.6725,
+        "brier": 0.20771156468022586,
+        "midpoint_brier": 0.20985723249999932
+      }
+    },
+    "validation": {
+      "all": {
+        "n": 400,
+        "wins": 273,
+        "accuracy": 0.6825,
+        "midpoint_accuracy": 0.685,
+        "brier": 0.2114059314030032,
+        "midpoint_brier": 0.2116447299999999
+      },
+      "UP": {
+        "n": 74,
+        "wins": 52,
+        "net": 0.658,
+        "coverage": 0.185
+      },
+      "DOWN": {
+        "n": 53,
+        "wins": 43,
+        "net": 5.22,
+        "coverage": 0.1325
+      }
+    },
+    "holdout": {
+      "all": {
+        "n": 400,
+        "wins": 269,
+        "accuracy": 0.6725,
+        "midpoint_accuracy": 0.67,
+        "brier": 0.20916667094162505,
+        "midpoint_brier": 0.2108147099999999
+      },
+      "UP": {
+        "n": 62,
+        "wins": 45,
+        "net": 2.371,
+        "coverage": 0.155,
+        "total_cost": 42.629,
+        "gross_payout": 45
+      },
+      "DOWN": {
+        "n": 43,
+        "wins": 32,
+        "net": 1.94,
+        "coverage": 0.1075,
+        "total_cost": 30.06,
+        "gross_payout": 32
+      },
+      "combined": {
+        "n": 105,
+        "wins": 77,
+        "net": 4.311,
+        "coverage": 0.2625,
+        "total_cost": 72.689,
+        "gross_payout": 77
+      }
+    }
+  }
+}
