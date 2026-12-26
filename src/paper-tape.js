@@ -1,6 +1,7 @@
 import {indicatorSample,recordIndicators,indicatorSummary} from "./indicator-health.js";
 import {CHECKPOINT_MODEL,captureCheckpointForecast,scoreCheckpointContract,checkpointForecastSummary,checkpointAuditFor,sanitizeCheckpointAudit} from "./checkpoint-forecast-score.js";
 import {captureCheckpointQuote,scoreCheckpointQuoteContract,checkpointQuoteSummary,checkpointQuoteAuditFor,sanitizeCheckpointQuoteAudit} from "./checkpoint-quote-attribution.js";
+import {CHECKPOINT_POLICY_ID,scoreCheckpointPolicyContract,checkpointPolicySummary} from "./checkpoint-policy.js";
 import {scoreIndicatorContract,indicatorOutcomeSummary,sanitizeIndicatorStates} from "./indicator-outcomes.js";
 import {captureResearchFeatures,sanitizeResearchFeatures} from "./tape-features.js";
 import {bookEntry} from "./market-integrity.js";
@@ -210,6 +211,7 @@ export class PaperDecisionTape{
       indicator_outcomes_v1:indicatorOutcomeSummary(buckets,meta?.indicator_outcomes_start_at,now),
       checkpoint_forecasts_v1:checkpointForecastSummary(buckets,meta?.checkpoint_model===CHECKPOINT_MODEL?meta?.checkpoint_model_start_at:undefined,now),
       checkpoint_quote_attribution_v1:checkpointQuoteSummary(buckets,meta?.checkpoint_quote_model===CHECKPOINT_MODEL?meta?.checkpoint_quote_start_at:undefined,now),
+      checkpoint_policy_v1:checkpointPolicySummary(buckets,meta?.checkpoint_policy_id===CHECKPOINT_POLICY_ID?meta?.checkpoint_policy_start_at:undefined,now),
       gap_minutes:gaps.filter(t=>t>=now-RETENTION).length,latest_observation_at:rows[0]?.observations.at(-1)?.observed_at??null,summary:summarize(rows),indicator_health:indicatorSummary(meta?.indicators_v2??meta?.indicators),legacy_indicator_health:indicatorSummary(meta?.indicators),exact_horizon_summary:horizonSummary(buckets,meta?.horizons_start_at,now,meta?.attribution_start_at,meta?.late_start_at),
       recent_contracts:rows.slice(0,16).map(({pending_key,...r})=>({...r,observations:r.observations.map(o=>({...o,forecast_correct:dir(o.forecast)&&dir(r.result)?o.forecast===r.result:null})),first_quote_eligible_buy:r.observations.find(o=>o.quote_eligible)?(()=>{const o=r.observations.find(o=>o.quote_eligible),correct=dir(r.result)?o.strategy===r.result:null;return {observed_at:o.observed_at,direction:o.strategy,correct,hypothetical_net:correct===null?null:Number(((correct?1:0)-o.quote.ask-o.quote.estimated_fee).toFixed(4))};})():null}))});
    }
@@ -222,6 +224,7 @@ export class PaperDecisionTape{
      const meta=await tx.get("health")||{first_attempt_at:now,latest_attempt_at:now,latest_observation_at:null,latest_gap_at:null,observations_recorded:0};
      if(body.checkpoint_model===CHECKPOINT_MODEL&&(meta.checkpoint_model!==CHECKPOINT_MODEL||!Number.isFinite(meta.checkpoint_model_start_at))){meta.checkpoint_model=CHECKPOINT_MODEL;meta.checkpoint_model_start_at=horizonStart(now);}
      if(body.checkpoint_quote_model===CHECKPOINT_MODEL&&(meta.checkpoint_quote_model!==CHECKPOINT_MODEL||!Number.isFinite(meta.checkpoint_quote_start_at))){meta.checkpoint_quote_model=CHECKPOINT_MODEL;meta.checkpoint_quote_start_at=horizonStart(now);}
+     if(body.checkpoint_model===CHECKPOINT_MODEL&&body.checkpoint_quote_model===CHECKPOINT_MODEL&&(meta.checkpoint_policy_id!==CHECKPOINT_POLICY_ID||!Number.isFinite(meta.checkpoint_policy_start_at))){meta.checkpoint_policy_id=CHECKPOINT_POLICY_ID;meta.checkpoint_policy_start_at=horizonStart(now);}
      if(!Number.isFinite(meta.indicator_outcomes_start_at))meta.indicator_outcomes_start_at=horizonStart(now);
      if(!Number.isFinite(meta.research_audit_start_at))meta.research_audit_start_at=horizonStart(now);
      if(!Number.isFinite(meta.strict_start_at))meta.strict_start_at=horizonStart(now);
@@ -306,6 +309,7 @@ export class PaperDecisionTape{
          scoreIndicatorContract(bucket,r,meta.indicator_outcomes_start_at);
          if(meta.checkpoint_model===CHECKPOINT_MODEL)scoreCheckpointContract(bucket,r,meta.checkpoint_model_start_at);
          if(meta.checkpoint_quote_model===CHECKPOINT_MODEL)scoreCheckpointQuoteContract(bucket,r,meta.checkpoint_quote_start_at);
+         if(meta.checkpoint_policy_id===CHECKPOINT_POLICY_ID)scoreCheckpointPolicyContract(bucket,r,meta.checkpoint_policy_start_at);
          await tx.put(day,bucket);
          await tx.put(seen,day);await tx.put("hx:"+day.slice(2)+":"+r.ticker,seen);
         }
