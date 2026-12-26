@@ -10,7 +10,8 @@ const inputOnly=new Set(["volume","atr"]);
 export function sanitizeIndicatorStates(raw,features){
  if(!raw||typeof raw!=="object"||Array.isArray(raw))return null;
  return Object.fromEntries(INDICATOR_KEYS.map(k=>{
-  const source=k==="book"?features?.book:k==="feeds"?features?.spot?.count>=2:features?.candle;
+  const candleField={roc3:"roc3_bps",roc5:"roc5_bps",atr:"atr14_sma_bps",volume:"volume_ratio20"}[k];
+  const source=k==="book"?features?.book:k==="feeds"?features?.spot?.count>=2:candleField?Number.isFinite(features?.candle?.[candleField]):features?.candle;
   const value=raw[k];return [k,source&&states.includes(value)&&(!inputOnly.has(k)||value==="neutral")?value:null];
  }));
 }
