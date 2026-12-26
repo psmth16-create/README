@@ -551,10 +551,11 @@ test("specific terminal reversal, feed and order-book blockers take precedence o
  const field={model:"LATE_5M_ENTRY_CONVERSION_V1",mode:"OWNER_PAPER_RESEARCH_ONLY",source:"Binance.US BTCUSDT",ticker:m.ticker,decision_ts:(end-300000)/1000,status:"AVAILABLE",available:true,executable:false,forecast:"DOWN",confidence:.87,all_high:c,cost_cap_80:c};
  ctx.renderLatePreview(field,m,opts);assert.match(nodes.latePreviewLine.textContent,/DOWN · both cohorts match/);assert.match(nodes.latePreviewMeta.textContent,/as-of cost 76.0¢ · not live/);assert.match(nodes.latePreviewLine.title,/Not current price, BUY/);
  ctx.renderLatePreview({...field,cost_cap_80:null},m,opts);assert.match(nodes.latePreviewLine.textContent,/all-high match · ≤80¢ no match/);
- ctx.renderLatePreview({...field,confidence:.75,all_high:null,cost_cap_80:null},m,opts);assert.match(nodes.latePreviewLine.textContent,/no strong forecast/);
+ ctx.renderLatePreview({...field,confidence:.75,all_high:null,cost_cap_80:null},m,opts);assert.equal(nodes.latePreviewLine.hidden,true);assert.equal(nodes.latePreviewMeta.textContent,"");
+ ctx.renderLatePreview({...field,all_high:null,cost_cap_80:null},m,opts);assert.equal(nodes.latePreviewLine.hidden,true);assert.equal(nodes.latePreviewLine.textContent,"");
  for(const x of [{...opts,fresh:false},{...opts,owner:false},{...opts,now:end}]){ctx.renderLatePreview(field,m,x);assert.equal(nodes.latePreviewLine.hidden,true);assert.equal(nodes.latePreviewMeta.textContent,"");}
  assert.equal(ctx.latePreviewPresentation({...field,executable:true},m,opts),null);assert.equal(ctx.latePreviewPresentation({...field,ticker:"KXBTC15M-OTHER"},m,opts),null);
  const pending={...field,status:"WAIT_FOR_WINDOW",available:false,forecast:null,confidence:null,all_high:null,cost_cap_80:null};
- assert.match(ctx.latePreviewPresentation(pending,m,{...opts,now:(end-300000)-1000}).line,/pending/);
- assert.match(ctx.latePreviewPresentation({...pending,status:"UNAVAILABLE",reason:"MISSING_EXACT_QUOTE"},m,opts).meta,/Exact quote not available/);
+ assert.equal(ctx.latePreviewPresentation(pending,m,{...opts,now:(end-300000)-1000}),null);
+ assert.equal(ctx.latePreviewPresentation({...pending,status:"UNAVAILABLE",reason:"MISSING_EXACT_QUOTE"},m,opts),null);
  });
