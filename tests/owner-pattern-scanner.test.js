@@ -6,6 +6,10 @@ import artifact from '../src/pattern-model-v1.json' with {type:'json'};
 import {evaluatePattern,patternFeatures,predictPattern,classifyPattern} from '../src/pattern-inference.mjs';
 import {evaluateSnapshotPatternCheckpoint,ownerPatternScanner,publicPatternCandles,PATTERN_MODEL_ID} from '../src/owner-pattern-scanner.js';
 import {binanceCompletedRow} from '../src/completed-minute-candles.js';
+import extraArtifact from '../src/pattern-model-continuous-v1.json' with {type:'json'};
+import {evaluatePattern as continuousEvaluate,patternFeatures as continuousFeatures} from '../src/continuous-pattern-inference.mjs';
+import {currentMinutePattern,CONTINUOUS_PATTERN_ID} from '../src/owner-pattern-scanner.js';
+const extraVectors=JSON.parse(fs.readFileSync(new URL('./fixtures/pattern/continuous-vectors-v1.json',import.meta.url)));
 const vectors=JSON.parse(fs.readFileSync(new URL('./fixtures/pattern/pattern-portable-v1.json',import.meta.url)));
 const source='Binance BTCUSDT 1-minute klines via api.binance.us',MIN=60000,iso=t=>new Date(t).toISOString();
 const stamp=(v)=>v.market.open_ts*1000+v.elapsed*MIN;
@@ -55,4 +59,29 @@ test('actual Worker owner snapshot gets model from same Binance.US response, mon
   const monitor=await worker.fetch(new Request(base+'/api/snapshot',{headers:{Authorization:'Bearer '+env.MONITOR_TOKEN}}),env,{});assert.equal(monitor.status,200);const md=await monitor.json();assert.equal(md.owner_pattern_scanner,undefined);assert.ok(md.candles.series.every(c=>c.quoteVolume===undefined&&c.takerQuoteVolume===undefined));assert.equal(counters.binanceCandles,1);
   const signal=await worker.fetch(new Request(base+'/api/signal',{headers:{Cookie:cookie}}),env,{});assert.equal((await signal.json()).owner_pattern_scanner,undefined);assert.equal(counters.binanceCandles,1);
  }finally{Date.now=originalNow;globalThis.fetch=originalFetch;}
+});
+
+test('all 14 separate latest-minute frozen models use exact Python parity and never substitute an older minute',()=>{
+ const combined={...artifact,id:CONTINUOUS_PATTERN_ID,models:{...artifact.models,...extraArtifact.models}};
+ assert.equal(sha('../src/pattern-model-continuous-v1.json'),'0c5dd3343c784e01cd7d7f71eecbe53fd4326cbdee80ffb3e7ffb2fc0f0e0dff');assert.equal(sha('../src/continuous-pattern-inference.mjs'),'3462f9063f18adf229bb5ca077944cbf331511bc1cbc80b48fb08256714e3653');assert.equal(sha('./fixtures/pattern/continuous-vectors-v1.json'),'e345d3e1fbe7aebea204ffaa593ae545835511935cac5e4f03ef8febcee62293');
+ const all=[...vectors.vectors,...extraVectors.vectors];
+ assert.equal(all.length,43);assert.deepEqual([...new Set(all.map(x=>x.elapsed))].sort((a,b)=>a-b),Array.from({length:14},(_,i)=>i+1));
+ for(const [e,m] of Object.entries(extraArtifact.models)){assert.equal(m.python_artifact_sha256,extraVectors.models[e].python_artifact_sha256);assert.equal(m.model_name,extraVectors.models[e].model_name);}
+ let opposing=0;
+ for(const v of all){
+  const at=stamp(v)+1000,s=snapshot(v,at),m=combined.models[v.elapsed],f=continuousFeatures(v.candles,v.elapsed,v.market.strike,m.features);
+  assert.equal(f.length,64);f.forEach((x,i)=>assert.ok(Math.abs(x-v.expected_features[i])/Math.max(1,Math.abs(v.expected_features[i]))<2e-10));
+  const output=continuousEvaluate({artifact:combined,elapsed:v.elapsed,market:v.market,candles:v.candles,source:'api.binance.us',asOfMs:at});
+  assert.ok(Math.abs(output.up_probability_estimate-v.expected_up_probability)<1e-12);
+  const r=currentMinutePattern(s,at);assert.equal(r.model,CONTINUOUS_PATTERN_ID);assert.equal(r.elapsed_minutes,v.elapsed);assert.equal(r.available,true);assert.equal(r.direction,v.classifier_direction);assert.equal(r.executable,false);assert.equal(r.confidence_high,v.expected_high_confidence);assert.equal(r.as_of_completed_at,stamp(v));assert.ok(Math.abs(r.up_probability_estimate-v.expected_up_probability)<1e-12);assert.equal(r.historical.all.total,6586);
+  if(Math.sign(v.candles.at(-1).close-v.candles[61].open)===-Math.sign(r.up_probability_estimate-.5))opposing++;
+  const broken=structuredClone(s);delete broken.candles.series.at(-1).takerQuoteVolume;assert.equal(currentMinutePattern(broken,at).available,false);
+  assert.equal(currentMinutePattern({...s,snapshot_stale:true},at).available,false);assert.equal(currentMinutePattern({...s,candles:{...s.candles,source:'Kraken'}},at).available,false);
+  assert.equal(currentMinutePattern({...s,snapshot_started_at:iso(stamp(v)-1)},at).available,false);
+  const next=stamp(v)+MIN+1000;const later=snapshot(v,next);assert.equal(currentMinutePattern(later,next).available,false);
+  const before=v.market.open_ts*1000+1000;assert.equal(currentMinutePattern(snapshot(v,before),before).status,'WAIT_FOR_WINDOW');
+ }
+ assert.ok(opposing>0,'Independent settlement model can disagree with same-source opening direction');
+ const seven=extraVectors.vectors.find(v=>v.case==='DOWN_DISAGREES_OPEN'),boundary=stamp(seven)+MIN,old=snapshot(seven,boundary-1000);assert.equal(currentMinutePattern(old,boundary-1000).available,true);assert.equal(currentMinutePattern(old,boundary+1000).unavailable_code,'CHECKPOINT_BOUNDARY');
+
 });
