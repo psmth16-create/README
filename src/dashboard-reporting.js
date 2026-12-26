@@ -2,7 +2,7 @@
 // Keep the last genuine report in memory and, where available, the Cloudflare edge cache.
 // D1 remains the source of truth. Staleness is measured from generated_at, not the last HTTP request.
 export const REPORT_POLICIES = Object.freeze({
- performance: {refreshMs:300000,maxAgeMs:420000,readMs:60000},
+ performance: {refreshMs:900000,maxAgeMs:1020000,readMs:60000},
  backtest: {refreshMs:21600000,maxAgeMs:22200000,readMs:300000}
 });
 const CACHE_ORIGIN="https://autumn-dawn-7169.psmth16.workers.dev";
@@ -16,9 +16,9 @@ function unpack(row){
 }
 function newest(a,b){return !a?b:!b?a:Date.parse(a.generated_at)>=Date.parse(b.generated_at)?a:b;}
 function present(record,policy,now,error=null){
- if(!validRecord(record))return {ok:false,error:error||"No verified dashboard report has been generated yet; waiting for the next collector run.",stale:true,generated_at:null};
+ if(!validRecord(record))return {ok:false,error:error||"No verified dashboard report has been generated yet; waiting for the next collector run.",stale:true,generated_at:null,refresh_interval_ms:policy.refreshMs};
  const age=Math.max(0,now-Date.parse(record.generated_at)),stale=Boolean(error)||age>policy.maxAgeMs;
- return {...record.data,generated_at:record.generated_at,cache_age_ms:age,stale,...(stale?{warning:"Showing the last verified "+(record.data.backtest?"historical backtest":"paper tracking")+" report; newer database data is unavailable or delayed.",...(error?{database_error:error}:{})}:{})};
+ return {...record.data,generated_at:record.generated_at,cache_age_ms:age,refresh_interval_ms:policy.refreshMs,stale,...(stale?{warning:"Showing the last verified "+(record.data.backtest?"historical backtest":"paper tracking")+" report; newer database data is unavailable or delayed.",...(error?{database_error:error}:{})}:{})};
 }
 export function createDashboardReportReader({now=Date.now,edge=null}={}){
  const local=new Map(),inFlight=new Map();
@@ -73,7 +73,13 @@ export async function refreshDashboardReport(env,key,build,now=Date.now()){
  await env.DB.prepare("INSERT INTO dashboard_reports(cache_key,generated_at,payload_json) VALUES(?,?,?) ON CONFLICT(cache_key) DO UPDATE SET generated_at=excluded.generated_at,payload_json=excluded.payload_json WHERE excluded.generated_at>dashboard_reports.generated_at").bind(key,generated,payload).run();
  return true;
 }
-export function isReportRefreshSlot(scheduledAt){return new Date(scheduledAt).getUTCMinutes()%5===0;}
+// Once per 15-minute settlement window, two minutes after quarter-hour close.
+// The collector itself remains every minute; only expensive materialization changes.
+export function isReportRefreshSlot(scheduledAt){return new Date(scheduledAt).getUTCMinutes()%15===2;}
+// Run heavy backtest only every six hours, after the UTC 00:10 recovery window.
+export function isBacktestRefreshSlot(scheduledAt){
+ const d=new Date(scheduledAt);return d.getUTCHours()%6===0&&d.getUTCMinutes()===14;
+}
 export function isMaintenanceSlot(scheduledAt){
  const date=new Date(scheduledAt);return date.getUTCHours()===0&&[20,50].includes(date.getUTCMinutes());
 }
