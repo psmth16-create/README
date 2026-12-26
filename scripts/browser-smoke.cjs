@@ -70,18 +70,21 @@ async function authVisualScenario(){
  const {default:worker}=await import("../src/index.js");
  // Actual templates and owner authorization, only an ephemeral synthetic test password.
  const fixtureReport={ok:true,gap_minutes:0,fresh_book_summary:{contracts:5,settled_contracts:5,pending_contracts:0,void_contracts:0,no_entry:5,technical_withdrawals:0,technical_reversals:0,blocked_correct:0,blocked_contracts:0},summary:{settled_contracts:5},indicator_outcomes_v1:{start_at:new Date(1700000000000).toISOString(),finalized:5,captured:3,missing:1,late:1,unverified:0,indicators:{roc3:{input_only:false,by_direction:{UP:{correct:2,wrong:0,calls:2},DOWN:{correct:0,wrong:1,calls:1}},accuracy:2/3,coverage:3/5,neutral:0,conflict:0,unavailable:0,paired_midpoint:{indicator_correct:2,midpoint_correct:1,calls:3}}}}};
+ const metricAll={correct:2,wrong:1,calls:3,accuracy:2/3,coverage:.6,by_direction:{UP:{correct:2,wrong:0,accuracy:1},DOWN:{correct:0,wrong:1,accuracy:0}}};
+ const metricSelected={correct:1,wrong:0,calls:1,accuracy:1,coverage:.2,by_direction:{UP:{correct:1,wrong:0,accuracy:1},DOWN:{correct:0,wrong:0,accuracy:null}}};
+ fixtureReport.checkpoint_forecasts_v1={model:"BTC15M_PATTERN_HGB_PARTIAL_V1",start_at:new Date(1700000000000).toISOString(),horizons:[{elapsed_minutes:3,remaining_minutes:12,finalized:5,captured:3,neutral:0,missing:1,late:1,unavailable:0,unverified:0,all:metricAll,selected:metricSelected}]};
  let legacyTape=false;
  const env={ADMIN_PASSWORD:"offline-visual-fixture-only",AUTH_SECRET:"offline-visual-fixture-secret-long-enough",
   VISITOR_ADMISSIONS:{idFromName:()=>0,get:()=>({fetch:async()=>Response.json({ok:true,status:"approved"})})},
-  PAPER_DECISION_TAPE:{idFromName:()=>0,get:()=>({fetch:async()=>{const report=structuredClone(fixtureReport);if(legacyTape)delete report.indicator_outcomes_v1;return Response.json(report);}})}};
+  PAPER_DECISION_TAPE:{idFromName:()=>0,get:()=>({fetch:async()=>{const report=structuredClone(fixtureReport);if(legacyTape){delete report.indicator_outcomes_v1;delete report.checkpoint_forecasts_v1;}return Response.json(report);}})}};
  const login=await worker.fetch(new Request(origin+"/auth/admin",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({password:env.ADMIN_PASSWORD})}),env,{});
  assert.equal(login.status,303);
  const cookie=login.headers.get("Set-Cookie")?.split(";")[0];assert.ok(cookie);
  const admin=await worker.fetch(new Request(origin+"/admin",{headers:{Cookie:cookie}}),env,{});assert.equal(admin.status,200);
  const visitor=await worker.fetch(new Request(origin+"/auth/login",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({password:"offline-visitor-fixture-only"})}),env,{});assert.equal(visitor.status,303);
  const visitorCookie=visitor.headers.get("Set-Cookie")?.split(";")[0];assert.ok(visitorCookie);
- const denied=await worker.fetch(new Request(origin+"/api/paper-tape",{headers:{Cookie:visitorCookie}}),env,{});assert.equal(denied.status,401);assert.doesNotMatch(await denied.text(),/indicator_outcomes_v1|roc3/);
- const visitorAdmin=await worker.fetch(new Request(origin+"/admin",{headers:{Cookie:visitorCookie}}),env,{});assert.doesNotMatch(await visitorAdmin.text(),/Official \+3-minute indicator outcomes/);
+ const denied=await worker.fetch(new Request(origin+"/api/paper-tape",{headers:{Cookie:visitorCookie}}),env,{});assert.equal(denied.status,401);assert.doesNotMatch(await denied.text(),/indicator_outcomes_v1|checkpoint_forecasts_v1|roc3/);
+ const visitorAdmin=await worker.fetch(new Request(origin+"/admin",{headers:{Cookie:visitorCookie}}),env,{});assert.doesNotMatch(await visitorAdmin.text(),/Official \+3-minute indicator outcomes|Recent pattern checkpoint forecasts/);
  const pages={"/pending":await waitingPage().text(),"/owner-login":await accessLogin(true).text(),"/visitor-login":await accessLogin(false,"",200,true).text(),"/owner-console":await admin.text()};
  const browser=await launch();
  try{
@@ -114,9 +117,15 @@ async function authVisualScenario(){
      assert.doesNotMatch(await table.textContent(),/net|profit|\$/i);
      assert.match(await page.locator("#indicatorOutcomeStatus").textContent(),/5 finalized observed windows · 3 captured \/ 1 missing \/ 1 late \/ 0 unverified/);
      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"expanded indicator table does not overflow page");
+     const pattern=page.locator("#checkpointForecastResults");
+     assert.match(await page.locator("#checkpointForecastStatus").textContent(),/Current model BTC15M_PATTERN_HGB_PARTIAL_V1.*separate from historical testing/);
+     assert.match(await pattern.textContent(),/12m remaining · 5 finalized observed windows/);
+     assert.match(await pattern.textContent(),/All directional forecasts: 2 right \/ 1 wrong \(66\.7%\) · 60\.0% coverage.*UP 2\/0 \(100\.0%\) · DOWN 0\/1 \(0\.0%\)/);
+     assert.match(await pattern.textContent(),/High-confidence selected: 1 right \/ 0 wrong \(100\.0%\) · 20\.0% coverage/);
+     assert.doesNotMatch(await pattern.textContent(),/net|profit|\$/i);
      legacyTape=true;await page.locator("#refreshTape").click();
      await page.waitForFunction(()=>document.querySelector("#indicatorOutcomeStatus").textContent.includes("has not started"));
-     assert.equal(await table.locator("tr").count(),0);assert.doesNotMatch(await page.locator("#indicatorOutcomeStatus").textContent(),/undefined|NaN|unavailable/i);
+     assert.equal(await table.locator("tr").count(),0);assert.doesNotMatch(await page.locator("#indicatorOutcomeStatus").textContent(),/undefined|NaN|unavailable/i);assert.match(await page.locator("#checkpointForecastStatus").textContent(),/has not started/);assert.equal(await pattern.locator("p").count(),0);
     }
     else if(name==="pending")assert.equal(await page.getByRole("heading",{name:"Waiting for owner approval"}).count(),1);
     else{const form=page.locator("form");assert.equal(await form.getAttribute("action"),name==="owner-login"?"/auth/admin":"/auth/login");assert.equal(await page.locator('input[name="password"][type="password"][required]').count(),1);assert.match(await page.locator("button").first().evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient/);}

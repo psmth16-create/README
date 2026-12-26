@@ -329,3 +329,39 @@ test("indicator outcome cohort uses exact official settlement once and survives 
   assert.equal(r.indicator_outcomes_v1.indicators.roc3.correct,1);assert.equal([...map.keys()].filter(k=>k.startsWith("h:")).length,1);
  }finally{Date.now=realNow;}
 });
+
+test("prospective checkpoint forecast scoring is separate, deduped and official-only; no post-checkpoint inference",async()=>{
+ const {env,map}=envFor(),realNow=Date.now;let now=Date.parse("2026-12-25T20:00:00Z"),open=now+15*MIN;Date.now=()=>now;
+ let evaluations=0;
+ const evaluate=(snapshot,h,captured)=>{
+  evaluations++;
+  const m=snapshot.kalshi.market,start=Date.parse(m.open_time),at=start+h*MIN;
+  return {model:"BTC15M_PATTERN_HGB_PARTIAL_V1",source:"api.binance.us",contract_ticker:m.ticker,elapsed_minutes:h,remaining_minutes_at_checkpoint:15-h,decision_ts:at/1000,as_of_completed_at:at,captured_at:captured,snapshot_started_at:Date.parse(snapshot.snapshot_started_at),decision_captured_at:snapshot.signal.paper_entry.decision_at,status:"AVAILABLE",available:true,executable:false,direction:h===3?"UP":"DOWN",confidence_high:h===3,up_probability_estimate:h===3?.8:.4};
+ };
+ const collect=(s,scheduled=now,lookup=async()=>({}))=>collectPaperTape(env,s,lookup,now,scheduled,evaluate);
+ try{
+  await collect(null); // model enable; next complete quarter starts cohort
+  now=open-15*MIN+3*MIN+1000;await collect(makeSnapshot(now,open-15*MIN,"WAIT","DOWN"),open-15*MIN+3*MIN);
+  now=open;await collect(null,now,async(t)=>({market:{ticker:t,status:"finalized",result:"no"}}));
+  let r=await readPaperTape(env);assert.equal(r.summary.settled_contracts,1);assert.equal(r.checkpoint_forecasts_v1.horizons[0].finalized,0);
+  now=open+3*MIN+1000;const s=makeSnapshot(now,open,"WAIT","DOWN");s.kalshi.market.ticker="KXBTC15M-26DEC252030-30";
+  await collect(s,open+3*MIN);await collect(s,open+3*MIN); // duplicate cannot reweight
+  now=open+6*MIN+1000;const second=makeSnapshot(now,open,"WAIT","UP");second.kalshi.market.ticker=s.kalshi.market.ticker;await collect(second,open+6*MIN);
+  const before=evaluations;
+  now=open+10*MIN+1000;const late=makeSnapshot(now,open,"WAIT","UP");late.kalshi.market.ticker=s.kalshi.market.ticker;await collect(late,open+9*MIN);assert.equal(evaluations,before);
+  now=open+15*MIN;await collect(null,now,async(t)=>({market:{ticker:t,status:"determined",result:"yes"}}));
+  assert.equal((await readPaperTape(env)).checkpoint_forecasts_v1.horizons[0].finalized,0);
+  now+=5*MIN;await collect(null,now,async(t)=>({market:{ticker:t,status:"finalized",result:"yes"}}));
+  r=await readPaperTape(env);const [a,b,c]=r.checkpoint_forecasts_v1.horizons;
+  assert.equal(a.finalized,1);assert.equal(a.all.correct,1);assert.equal(a.selected.correct,1);assert.equal(a.all.by_direction.UP.correct,1);
+  assert.equal(b.all.by_direction.DOWN.wrong,1);assert.equal(b.selected.calls,0);assert.equal(c.late,1);assert.equal(c.all.calls,0);
+  assert.equal(r.summary.settled_contracts,2);assert.equal(r.fresh_book_summary.first_quote_eligible_buy_per_contract.correct,0);
+  const audit=(await readPaperTapeHealth(env)).recent_finalized_model_window.checkpoint_forecasts;
+  assert.equal(audit.horizons[0].up_probability_estimate,.8);assert.equal(audit.horizons[1].direction,"DOWN");assert.equal(audit.horizons[2].status,"LATE");
+  assert.doesNotMatch(JSON.stringify(audit),/quote|fee|ticker|order|account/);
+  assert.doesNotMatch(JSON.stringify(await readPaperTapeHealth(env)),/checkpoint_forecasts_v1/);
+  now+=5*MIN;await collect(null,now,async(t)=>({market:{ticker:t,status:"finalized",result:"yes"}}));assert.equal((await readPaperTape(env)).checkpoint_forecasts_v1.horizons[0].all.correct,1);
+  now+=4*86400000;await collect(null);r=await readPaperTape(env);assert.equal(r.summary.contracts,0);assert.equal(r.checkpoint_forecasts_v1.horizons[0].all.correct,1);
+  assert.equal([...map.keys()].filter(k=>k.startsWith("h:")).length,1);
+ }finally{Date.now=realNow;}
+});
