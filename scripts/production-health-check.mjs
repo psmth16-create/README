@@ -2,6 +2,7 @@ import {createHmac} from "node:crypto";
 import {activeQuarter,bookQuote} from "../src/market-integrity.js";
 import {classifyIndicators,classifyResearchHealth,safeHistoryIssue,classifyTapeHealth} from "./health-status.mjs";
 import {sanitizeWindowAudit} from "../src/paper-tape.js";
+import {sanitizeCoinbaseTrialMonitor} from "../src/coinbase-flow-trial.js";
 import {sealModelAudit,PREFIX} from "./model-audit-envelope.mjs";
 const base = process.env.DASHBOARD_URL || "https://autumn-dawn-7169.psmth16.workers.dev";
 const timeoutMs = 45000;
@@ -51,9 +52,11 @@ try {
   // A privately authenticated health consumer can read the validated digest.
   report.recent_model_audit_available=Boolean(recentModel&&recentModel.verified_at<=Date.now()&&Date.now()-recentModel.close_at<=3*86400000);
 
-  // Only ciphertext in public logs; no plaintext files, artifacts, errors or fallback.
-  if(report.recent_model_audit_available&&monitorToken&&process.env.GITHUB_ACTIONS==="true"){
-    try{const envelope=sealModelAudit(recentModel,{runId:process.env.GITHUB_RUN_ID});console.log(PREFIX+JSON.stringify(envelope));report.private_model_audit_envelope_available=true;}catch{report.private_model_audit_envelope_available=false;}
+  const trial=sanitizeCoinbaseTrialMonitor(health.paper_tape?.coinbase_trial_monitor);
+  const trialAvailable=Boolean(trial&&trial.as_of<=Date.now()&&Date.now()-trial.as_of<=300000);
+  // Only ciphertext in public logs; no trial state/result values, plaintext artifacts or errors.
+  if((report.recent_model_audit_available||trialAvailable)&&monitorToken&&process.env.GITHUB_ACTIONS==="true"){
+    try{let envelope;try{envelope=sealModelAudit(report.recent_model_audit_available?recentModel:null,{runId:process.env.GITHUB_RUN_ID,trialMonitor:trialAvailable?trial:null});}catch{if(!trialAvailable)throw Error("Private audit unavailable");envelope=sealModelAudit(null,{runId:process.env.GITHUB_RUN_ID,trialMonitor:trial});}console.log(PREFIX+JSON.stringify(envelope));report.private_model_audit_envelope_available=true;}catch{report.private_model_audit_envelope_available=false;}
   }
 
   const snapshot = await read("/api/snapshot");
