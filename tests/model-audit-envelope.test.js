@@ -15,7 +15,16 @@ test("production public key fingerprint and private audit envelope safe authenti
  assert.doesNotMatch(line,/BUY UP|WATCH DOWN|PRIVATE TICKER|DO NOT PUBLISH|ELIGIBLE_QUOTE/);
  const recovered=openModelAudit(line,decrypt);
  assert.equal(recovered.model_window.first.decision,"BUY UP");assert.equal(recovered.model_window.first_buy_invalidated.flip,"CONFIRMED_DOWN");
+ assert.equal(recovered.model_window.early_research.status,"UNKNOWN_LEGACY");
  assert.equal(recovered.model_window.raw,undefined);assert.equal(recovered.model_window.first.raw,undefined);assert.equal(recovered.model_window.ticker,undefined);
+ const at=open+3*60000+1000;
+ const withFeature={...model,last:{...last,at:at+1000},early_research:{version:1,elapsed_minute:3,status:"CAPTURED",scoring_policy:"FRESH_BOOK_V1",scheduled_at:open+3*60000,snapshot_started_at:at-500,snapshot_at:at-499,decision_at:at,observed_at:at+100,baseline_forecast:"UP",technical_direction:"WAIT",model_decision:"WATCH UP",features:{version:1,private:"DO NOT EXPOSE".repeat(10000),book:{at:at-200,up_mid:.42,down_mid:.58,up_spread:.04,down_spread:.04,raw:"DO NOT EXPOSE"},spot:{coinbase_at:at-200,kraken_at:at-300,live_strike_bps:1.234,live_spread_bps:2},candle:{at:open+3*60000,roc3_bps:1.45}}}};
+ const sealed=PREFIX+JSON.stringify(sealModelAudit(withFeature,options));
+ assert.ok(sealed.length<16000);assert.doesNotMatch(sealed,/up_mid|live_strike_bps|DO NOT EXPOSE|WATCH UP/);
+ const feature=openModelAudit(sealed,decrypt).model_window.early_research;
+ assert.equal(feature.status,"CAPTURED");assert.equal(feature.features.book.up_mid,.42);assert.equal(feature.features.spot.live_strike_bps,1.234);assert.equal(feature.features.candle.roc3_bps,1.45);assert.equal(feature.features.private,undefined);assert.equal(feature.features.book.raw,undefined);
+ const changed=JSON.parse(sealed.slice(PREFIX.length));const bytes=Buffer.from(changed.ciphertext,"base64");bytes[0]^=1;changed.ciphertext=bytes.toString("base64");
+ assert.throws(()=>openModelAudit(PREFIX+JSON.stringify(changed),decrypt));
  assert.notEqual(sealModelAudit(model,options).iv,e.iv);
  for(const k of ["ciphertext","tag","iv","wrapped_key"]){
   const bytes=Buffer.from(e[k],"base64");bytes[0]^=1;
