@@ -2,6 +2,7 @@ import {indicatorSample,recordIndicators,indicatorSummary} from "./indicator-hea
 import {CHECKPOINT_MODEL,captureCheckpointForecast,scoreCheckpointContract,checkpointForecastSummary,checkpointAuditFor,sanitizeCheckpointAudit} from "./checkpoint-forecast-score.js";
 import {captureCheckpointQuote,scoreCheckpointQuoteContract,checkpointQuoteSummary,checkpointQuoteAuditFor,sanitizeCheckpointQuoteAudit} from "./checkpoint-quote-attribution.js";
 import {CHECKPOINT_POLICY_ID,scoreCheckpointPolicyContract,checkpointPolicySummary} from "./checkpoint-policy.js";
+import {COINBASE_TRIAL_ID,captureTrialCandidate,captureTrialExit,ensureCoinbaseTrial,advanceCoinbaseTrial,claimCoinbaseTrial,attachCoinbaseResult,runCoinbaseTrial,scoreCoinbaseTrialContract,coinbaseTrialSummary,mergeTrialMonitorDays,coinbaseTrialMonitor,sanitizeCoinbaseTrialMonitor} from "./coinbase-flow-trial.js";
 import {scoreIndicatorContract,indicatorOutcomeSummary,sanitizeIndicatorStates} from "./indicator-outcomes.js";
 import {captureResearchFeatures,sanitizeResearchFeatures} from "./tape-features.js";
 import {bookEntry} from "./market-integrity.js";
@@ -33,7 +34,7 @@ export function tapeFailure(snapshot,now=Date.now(),scheduledAt=Math.floor(now/M
  if(!["UP","DOWN","WAIT","NEUTRAL"].includes(snapshot.signal?.forecast?.bias)||!["UP","DOWN","WAIT"].includes(snapshot.signal?.direction))return "DECISION_UNVERIFIED";
  return null;
 }
-export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(now/MIN)*MIN,checkpointEvaluator){
+export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(now/MIN)*MIN,checkpointEvaluator,coinbaseTrialEnabled=false){
  const m=snapshot?.kalshi?.market,s=snapshot?.signal||{},f=s.forecast||{},e=s.paper_entry||{};
  const open=Date.parse(m?.open_time),close=Date.parse(m?.close_time),snapshotAt=Date.parse(snapshot?.timestamp);
  // Never score an unavailable, expired or delayed snapshot as a directional call.
@@ -62,6 +63,7 @@ export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(n
   const quote=captureCheckpointQuote(snapshot,observation);
   if(quote)observation.checkpoint_quote_v1=quote;
  }
+ if(coinbaseTrialEnabled){const candidate=captureTrialCandidate(snapshot,observation),exit=captureTrialExit(snapshot,observation);if(candidate)observation.coinbase_trial_candidate=candidate;if(exit)observation.coinbase_trial_exit_candidate=exit;}
  return observation;
 }
 
@@ -185,13 +187,14 @@ export function paperTapeHealth(meta,now=Date.now()){
 }
 
 export class PaperDecisionTape{
- constructor(state){this.storage=state.storage;}
+ constructor(state){this.storage=state.storage;this.state=state;this.trialMemory=null;this.trialMonitorMemory={};}
  async fetch(request){
   const path=new URL(request.url).pathname,now=Date.now(),store=this.storage;
   try{
    if(path==="/health"&&request.method==="GET"){
     const meta=await store.get("health");
-    return response({...paperTapeHealth(meta,now),indicators:meta?.indicators_v2??meta?.indicators});
+    const monitor=coinbaseTrialMonitor(meta?.coinbase_flow_trial,meta?.coinbase_trial_monitor_days,now);
+    return response({...paperTapeHealth(meta,now),indicators:meta?.indicators_v2??meta?.indicators,...(monitor?{coinbase_trial_monitor:monitor}:{})});
    }
    // Owner scanner projection: aggregate buckets only; no contract-row scan.
    if(path==="/indicator-outcomes"&&request.method==="GET"){
@@ -212,6 +215,7 @@ export class PaperDecisionTape{
       checkpoint_forecasts_v1:checkpointForecastSummary(buckets,meta?.checkpoint_model===CHECKPOINT_MODEL?meta?.checkpoint_model_start_at:undefined,now),
       checkpoint_quote_attribution_v1:checkpointQuoteSummary(buckets,meta?.checkpoint_quote_model===CHECKPOINT_MODEL?meta?.checkpoint_quote_start_at:undefined,now),
       checkpoint_policy_v1:checkpointPolicySummary(buckets,meta?.checkpoint_policy_id===CHECKPOINT_POLICY_ID?meta?.checkpoint_policy_start_at:undefined,now),
+      coinbase_flow_trial_v1:coinbaseTrialSummary(buckets,meta?.coinbase_flow_trial?.id===COINBASE_TRIAL_ID?meta.coinbase_flow_trial:null,now),
       gap_minutes:gaps.filter(t=>t>=now-RETENTION).length,latest_observation_at:rows[0]?.observations.at(-1)?.observed_at??null,summary:summarize(rows),indicator_health:indicatorSummary(meta?.indicators_v2??meta?.indicators),legacy_indicator_health:indicatorSummary(meta?.indicators),exact_horizon_summary:horizonSummary(buckets,meta?.horizons_start_at,now,meta?.attribution_start_at,meta?.late_start_at),
       recent_contracts:rows.slice(0,16).map(({pending_key,...r})=>({...r,observations:r.observations.map(o=>({...o,forecast_correct:dir(o.forecast)&&dir(r.result)?o.forecast===r.result:null})),first_quote_eligible_buy:r.observations.find(o=>o.quote_eligible)?(()=>{const o=r.observations.find(o=>o.quote_eligible),correct=dir(r.result)?o.strategy===r.result:null;return {observed_at:o.observed_at,direction:o.strategy,correct,hypothetical_net:correct===null?null:Number(((correct?1:0)-o.quote.ask-o.quote.estimated_fee).toFixed(4))};})():null}))});
    }
@@ -220,8 +224,15 @@ export class PaperDecisionTape{
    if(path==="/collect"){
     const o=body.observation;
     if(o&&(!validTicker(o.ticker)||!Number.isFinite(o.close)||!Number.isFinite(o.observed_at)||o.close-o.open!==15*MIN||o.observed_at<o.open||o.observed_at>=o.close||Math.abs(now-o.observed_at)>2*MIN))return response({ok:false,error:"Invalid observation"},400);
-    return await store.transaction(async tx=>{
+    const memory=this.trialMemory,monitorMemory={...this.trialMonitorMemory},enabled=body.coinbase_trial===COINBASE_TRIAL_ID,canRun=typeof this.state?.waitUntil==="function";
+    const committed=await store.transaction(async tx=>{
+     // Copy on every transaction attempt; no network IO or memory mutation inside retryable storage.
+     const incoming=body.observation,o=incoming?{...incoming}:null,candidate=o?.coinbase_trial_candidate,exit=o?.coinbase_trial_exit_candidate;
+     if(o){delete o.coinbase_trial_candidate;delete o.coinbase_trial_exit_candidate;}
+     let claim=null;
      const meta=await tx.get("health")||{first_attempt_at:now,latest_attempt_at:now,latest_observation_at:null,latest_gap_at:null,observations_recorded:0};
+     const trial=ensureCoinbaseTrial(meta,now,enabled),consumed=advanceCoinbaseTrial(trial,memory,now);
+     if(trial)mergeTrialMonitorDays(meta.coinbase_trial_monitor_days??={},monitorMemory,trial);
      if(body.checkpoint_model===CHECKPOINT_MODEL&&(meta.checkpoint_model!==CHECKPOINT_MODEL||!Number.isFinite(meta.checkpoint_model_start_at))){meta.checkpoint_model=CHECKPOINT_MODEL;meta.checkpoint_model_start_at=horizonStart(now);}
      if(body.checkpoint_quote_model===CHECKPOINT_MODEL&&(meta.checkpoint_quote_model!==CHECKPOINT_MODEL||!Number.isFinite(meta.checkpoint_quote_start_at))){meta.checkpoint_quote_model=CHECKPOINT_MODEL;meta.checkpoint_quote_start_at=horizonStart(now);}
      if(body.checkpoint_model===CHECKPOINT_MODEL&&body.checkpoint_quote_model===CHECKPOINT_MODEL&&(meta.checkpoint_policy_id!==CHECKPOINT_POLICY_ID||!Number.isFinite(meta.checkpoint_policy_start_at))){meta.checkpoint_policy_id=CHECKPOINT_POLICY_ID;meta.checkpoint_policy_start_at=horizonStart(now);}
@@ -271,6 +282,11 @@ export class PaperDecisionTape{
       }
       if(r.result===null&&!r.observations.some(x=>x.minute===o.minute)&&r.observations.length<16){
        const fresh=!r.observations.length;
+       if(trial){
+        attachCoinbaseResult(trial,r);
+        if(enabled&&!r.coinbase_trial_status){const c=claimCoinbaseTrial(trial,o,candidate,now,canRun);if(c.status)r.coinbase_trial_status=c.status;claim=c.claim;}
+        if(r.coinbase_trial_status==="CLAIMED"&&exit&&!r.coinbase_trial_exit&&(!r.coinbase_trial_result||r.coinbase_trial_result.status==="QUALIFIED"))r.coinbase_trial_exit=exit;
+       }
        r.observations.push(o);r.observations.sort((a,b)=>a.observed_at-b.observed_at);
        await tx.put(k,r);
        if(fresh)await tx.put(r.pending_key,k);
@@ -280,20 +296,28 @@ export class PaperDecisionTape{
      }
      await tx.put("health",meta);
      const due=await tx.list({prefix:"p:",end:"p:"+String(now+1),limit:MAX_PENDING});
-     return response({ok:true,due:[...due].map(([pending_key,k])=>({pending_key,key:k,ticker:k.split(":")[2]}))});
+     return {data:{ok:true,due:[...due].map(([pending_key,k])=>({pending_key,key:k,ticker:k.split(":")[2]}))},claim,consumed,monitorPersisted:trial?meta.coinbase_trial_monitor_days:null};
     });
+    if(committed.consumed&&this.trialMemory===memory)this.trialMemory=null;
+    if(committed.monitorPersisted)for(const [k,v] of Object.entries(committed.monitorPersisted))if(this.trialMonitorMemory[k]?.finalized<=v.finalized)delete this.trialMonitorMemory[k];
+    // Claim is already durable. Background only, no extra storage write/DO request.
+    if(committed.claim&&canRun){try{const task=runCoinbaseTrial(committed.claim).then(result=>{this.trialMemory=result;}).catch(()=>{});this.state.waitUntil(task);}catch{/* Durable unresolved reservation stops trial on next collect. Core response unchanged. */}}
+    return response(committed.data);
    }
    if(path==="/resolve"){
     if(!Array.isArray(body.results)||body.results.length>MAX_PENDING)return response({ok:false},400);
-    await store.transaction(async tx=>{
+    const monitorMemory={...this.trialMonitorMemory};
+    const committed=await store.transaction(async tx=>{
      const meta=await tx.get("health"),start=meta?.horizons_start_at,attributionStart=meta?.attribution_start_at;
-     let auditChanged=false;
+     let auditChanged=false;const updates={},trial=meta?.coinbase_flow_trial?.id===COINBASE_TRIAL_ID?meta.coinbase_flow_trial:null;
+     if(trial)mergeTrialMonitorDays(meta.coinbase_trial_monitor_days??={},monitorMemory,trial);
      for(const item of body.results){
       const k=await tx.get(item.pending_key);
       if(k!==item.key)continue;
       const r=await tx.get(k);if(!r||r.result!==null||r.pending_key!==item.pending_key||now<r.close)continue;
       await tx.delete(item.pending_key);
       if(item.status==="finalized"&&["UP","DOWN","VOID"].includes(item.result)){
+       attachCoinbaseResult(meta?.coinbase_flow_trial,r,false);
        r.result=item.result;r.official_status=item.status;r.settled_verified_at=now;r.official_settlement_time=bounded(item.settlement_time,80);r.pending_key=null;
        const digest=windowAudit(r,meta?.research_audit_start_at,meta?.checkpoint_model===CHECKPOINT_MODEL?meta?.checkpoint_model_start_at:undefined,meta?.checkpoint_quote_model===CHECKPOINT_MODEL?meta?.checkpoint_quote_start_at:undefined);
        if(meta&&digest&&(!meta.recent_finalized_model_window||digest.close_at>meta.recent_finalized_model_window.close_at)){
@@ -310,6 +334,12 @@ export class PaperDecisionTape{
          if(meta.checkpoint_model===CHECKPOINT_MODEL)scoreCheckpointContract(bucket,r,meta.checkpoint_model_start_at);
          if(meta.checkpoint_quote_model===CHECKPOINT_MODEL)scoreCheckpointQuoteContract(bucket,r,meta.checkpoint_quote_start_at);
          if(meta.checkpoint_policy_id===CHECKPOINT_POLICY_ID)scoreCheckpointPolicyContract(bucket,r,meta.checkpoint_policy_start_at);
+         if(trial){scoreCoinbaseTrialContract(bucket,r,trial);
+          if(bucket.coinbase_flow_trial_v1&&r.open>=trial.start&&r.open<trial.end&&dir(r.result)){
+           mergeTrialMonitorDays(updates,{[day]:bucket.coinbase_flow_trial_v1},trial);
+           mergeTrialMonitorDays(meta.coinbase_trial_monitor_days,updates,trial);
+          }
+         }
          await tx.put(day,bucket);
          await tx.put(seen,day);await tx.put("hx:"+day.slice(2)+":"+r.ticker,seen);
         }
@@ -322,7 +352,13 @@ export class PaperDecisionTape{
       await tx.put(k,r);
      }
      if(auditChanged)await tx.put("health",meta);
-    });return response({ok:true});
+     return {updates,trial,persisted:auditChanged?meta?.coinbase_trial_monitor_days:null};
+    });
+    // Never add a health write for an older finalization. Keep its authoritative
+    // day snapshot until the next existing meta write; resets can lose it.
+    if(committed.trial)mergeTrialMonitorDays(this.trialMonitorMemory,committed.updates,committed.trial);
+    if(committed.persisted)for(const [k,v] of Object.entries(committed.persisted))if(this.trialMonitorMemory[k]?.finalized<=v.finalized)delete this.trialMonitorMemory[k];
+    return response({ok:true});
    }
    return response({ok:false},404);
   }catch{return response({ok:false,error:"Independent paper tape unavailable; no observation assumed."},503);}
@@ -337,10 +373,10 @@ async function call(env,path,body){
  if(!res.ok||data.ok!==true)throw Error(data.error||"Paper tape unavailable");
  return data;
 }
-export async function collectPaperTape(env,snapshot,lookup,now=Date.now(),scheduledAt=Math.floor(now/MIN)*MIN,checkpointEvaluator){
+export async function collectPaperTape(env,snapshot,lookup,now=Date.now(),scheduledAt=Math.floor(now/MIN)*MIN,checkpointEvaluator,coinbaseTrialEnabled=false){
  if(!env.PAPER_DECISION_TAPE)return {ok:false,error:"Paper decision tape binding unavailable"};
  try{
-  const data=await call(env,"/collect",{observation:tapeObservation(snapshot,now,scheduledAt,checkpointEvaluator),failure:tapeFailure(snapshot,now,scheduledAt),scheduled_at:scheduledAt,...(typeof checkpointEvaluator==="function"?{checkpoint_model:CHECKPOINT_MODEL,checkpoint_quote_model:CHECKPOINT_MODEL}:{})});
+  const data=await call(env,"/collect",{observation:tapeObservation(snapshot,now,scheduledAt,checkpointEvaluator,coinbaseTrialEnabled),failure:tapeFailure(snapshot,now,scheduledAt),scheduled_at:scheduledAt,...(typeof checkpointEvaluator==="function"?{checkpoint_model:CHECKPOINT_MODEL,checkpoint_quote_model:CHECKPOINT_MODEL}:{}),...(coinbaseTrialEnabled?{coinbase_trial:COINBASE_TRIAL_ID}:{})});
   if(data.due.length){
    const results=await Promise.all(data.due.map(async item=>{
     try{
@@ -370,6 +406,7 @@ export async function readPaperTapeHealth(env){
  try{
   const data=await call(env,"/health");
   if(!["COLLECTING","EMPTY","STALE","GAP","HEALTHY"].includes(data.status))throw Error("Tape status unavailable");
-  return {...paperTapeHealth(data),indicator_health:indicatorSummary(data.indicators)};
+  const monitor=sanitizeCoinbaseTrialMonitor(data.coinbase_trial_monitor);
+  return {...paperTapeHealth(data),indicator_health:indicatorSummary(data.indicators),...(monitor?{coinbase_trial_monitor:monitor}:{})};
  }catch{return {ok:false,status:"UNAVAILABLE",latest_observation_at:null,observations_recorded:null};}
 }

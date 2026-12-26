@@ -883,6 +883,8 @@ el("admissionRefreshTop").addEventListener("click",()=>el("admissionRefresh").cl
     }catch(e){return json({ok:false,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/health"){
+    // Private monitor/owner report only, including cached aggregates. Never serve a visitor.
+    if(!isOwner&&!monitorAuth)return json({ok:false,error:"Owner or scoped monitor sign-in required."},403);
     if(healthCache&&Date.now()-healthCacheAt<60000)return json({...healthCache,cached:true});
     const tapeHealth=await readPaperTapeHealth(env);
     let database=false,database_error=null,tracking=null,database_usage=null,latestRun=null,tracking_schema_ready=false;
@@ -978,7 +980,7 @@ el("admissionRefreshTop").addEventListener("click",()=>el("admissionRefresh").cl
    if(!pending.has(ticker))pending.set(ticker,getJson(BASE+"/markets/"+encodeURIComponent(ticker)));
    return pending.get(ticker);
   };
-  const tapeTask=collectPaperTape(env,d,lookup,Date.now(),scheduledAt,evaluateSnapshotPatternCheckpoint).then(result=>{if(!result.ok)console.error("independent paper tape:",result.error);});
+  const tapeTask=collectPaperTape(env,d,lookup,Date.now(),scheduledAt,evaluateSnapshotPatternCheckpoint,env.COINBASE_FLOW_TRIAL_ENABLED==="true").then(result=>{if(!result.ok)console.error("independent paper tape:",result.error);});
   ctx.waitUntil(tapeTask);
   await runTrackingCycle(env,d,{lookup,runId,startedAt,scheduledAt});
   // Complete the core paper/settlement/health ledger before maintenance or

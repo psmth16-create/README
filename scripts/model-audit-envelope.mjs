@@ -1,5 +1,6 @@
 import {createPublicKey,createPrivateKey,createHash,publicEncrypt,privateDecrypt,createCipheriv,createDecipheriv,randomBytes,constants} from "node:crypto";
 import {sanitizeWindowAudit} from "../src/paper-tape.js";
+import {sanitizeCoinbaseTrialMonitor} from "../src/coinbase-flow-trial.js";
 
 // Public key only. Private counterpart must never enter this repository,
 // workflow secrets, log output or artifact storage.
@@ -36,12 +37,12 @@ function decode(v,n,exact=false){
  if((exact?b.length!==n:b.length<1||b.length>n)||b.toString("base64")!==v)throw Error("Invalid audit envelope");
  return b;
 }
-export function sealModelAudit(model,{publicKey=MONITOR_AUDIT_PUBLIC_KEY,expectedKeyId=MONITOR_AUDIT_KEY_ID,runId,checkedAt=new Date().toISOString()}={}){
- const digest=sanitizeWindowAudit(model);
- if(!digest||!runIdValid(runId)||!validDate(checkedAt)||digest.verified_at>Date.parse(checkedAt)||Date.parse(checkedAt)-digest.close_at>3*86400000)throw Error("Invalid model audit");
+export function sealModelAudit(model,{publicKey=MONITOR_AUDIT_PUBLIC_KEY,expectedKeyId=MONITOR_AUDIT_KEY_ID,runId,checkedAt=new Date().toISOString(),trialMonitor=null}={}){
+ const digest=model==null?null:sanitizeWindowAudit(model),trial=trialMonitor==null?null:sanitizeCoinbaseTrialMonitor(trialMonitor),checked=Date.parse(checkedAt);
+ if((model!=null&&!digest)||(trialMonitor!=null&&!trial)||(!digest&&!trial)||!runIdValid(runId)||!validDate(checkedAt)||(digest&&(digest.verified_at>checked||checked-digest.close_at>3*86400000))||(trial&&(trial.as_of>checked||checked-trial.as_of>300000)))throw Error("Invalid private audit");
  const pub=validPublic(publicKey),kid=auditKeyId(pub);
  if(kid!==expectedKeyId)throw Error("Invalid audit key ID");
- const plaintext=Buffer.from(JSON.stringify({version:VERSION,run_id:runId,checked_at:checkedAt,model_window:digest}),"utf8");
+ const plaintext=Buffer.from(JSON.stringify({version:VERSION,run_id:runId,checked_at:checkedAt,model_window:digest,coinbase_trial_monitor:trial}),"utf8");
  if(plaintext.length>MAX_BYTES)throw Error("Invalid model audit size");
  const k=randomBytes(32),iv=randomBytes(12);
  try{
@@ -70,8 +71,8 @@ export function openModelAudit(line,{privateKey,expectedRunId}={}){
   const decipher=createDecipheriv("aes-256-gcm",k,iv,{authTagLength:16});
   decipher.setAAD(aad(kid));decipher.setAuthTag(tag);
   plain=Buffer.concat([decipher.update(ciphertext),decipher.final()]);
-  const p=JSON.parse(plain.toString("utf8")),digest=sanitizeWindowAudit(p?.model_window),checked=Date.parse(p?.checked_at);
-  if(p?.version!==VERSION||p.run_id!==expectedRunId||!validDate(p.checked_at)||!digest||digest.verified_at>checked||checked-digest.close_at>3*86400000)throw Error("Invalid model audit");
-  return {version:VERSION,run_id:p.run_id,checked_at:p.checked_at,model_window:digest};
+  const p=JSON.parse(plain.toString("utf8")),digest=p?.model_window==null?null:sanitizeWindowAudit(p.model_window),trial=p?.coinbase_trial_monitor==null?null:sanitizeCoinbaseTrialMonitor(p.coinbase_trial_monitor),checked=Date.parse(p?.checked_at);
+  if(p?.version!==VERSION||p.run_id!==expectedRunId||!validDate(p.checked_at)||(p.model_window!=null&&!digest)||(p.coinbase_trial_monitor!=null&&!trial)||(!digest&&!trial)||(digest&&(digest.verified_at>checked||checked-digest.close_at>3*86400000))||(trial&&(trial.as_of>checked||checked-trial.as_of>300000)))throw Error("Invalid private audit");
+  return {version:VERSION,run_id:p.run_id,checked_at:p.checked_at,model_window:digest,coinbase_trial_monitor:trial};
  }finally{k.fill(0);plain?.fill(0);}
 }
