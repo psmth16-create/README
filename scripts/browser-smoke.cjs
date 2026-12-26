@@ -34,6 +34,37 @@ async function captureVisual(page,name){
  fs.mkdirSync(dir,{recursive:true});
  await page.screenshot({path:path.join(dir,name+".png"),animations:"disabled",caret:"hide"});
 }
+// Compare precisely the same approved layout with and without the new CSS,
+// using one actual rendered document and only synthetic fixture data.
+async function compareSilverVisual(page,name){
+  const result=await page.evaluate(()=>{
+    const style=[...document.querySelectorAll("style")].find(x=>x.textContent.includes("/* SMOKED SILVER —"));
+    const text=style.textContent,from=text.indexOf("/* SMOKED SILVER —"),to=text.indexOf("/* END SMOKED SILVER */")+"/* END SMOKED SILVER */".length;
+    const old=text.slice(0,from)+text.slice(to);
+    const selectors=[".top",".market-summary .simple-grid",".kalshi-chart",".practice-ticket","#ownerAdminLink","#advancedToggle","#simpleDirection","#simpleAction","#signalDirection","#chartBuyUp","#chartBuyDown","#manualBuyUp","#manualBuyDown","#manualQuantity","#manualOpenTrade","#ownerVolatilityToggle","#countdown"];
+    const measure=()=>Object.fromEntries(selectors.map(key=>{const el=document.querySelector(key);if(!el)return [key,null];const r=el.getBoundingClientRect(),c=getComputedStyle(el);return [key,{display:c.display,visibility:c.visibility,x:r.x,y:r.y,w:r.width,h:r.height,background:c.backgroundImage,color:c.color}];}));
+    const after=measure(),rainAfter=Number(getComputedStyle(document.querySelector("#rainGlass")).opacity);
+    style.textContent=old;const before=measure(),rainBefore=Number(getComputedStyle(document.querySelector("#rainGlass")).opacity);
+    style.textContent=text;
+    return {before,after,rainBefore,rainAfter};
+  });
+  for(const [key,after] of Object.entries(result.after)){
+    const before=result.before[key];assert.equal(after?.display,before?.display,key+" display changed");assert.equal(after?.visibility,before?.visibility,key+" visibility changed");
+    if(after)for(const coord of ["x","y","w","h"])assert.ok(Math.abs(after[coord]-before[coord])<.6,key+" "+coord+" moved: "+before[coord]+" -> "+after[coord]);
+  }
+  for(const key of [".top",".market-summary .simple-grid",".kalshi-chart",".practice-ticket"])assert.notEqual(result.before[key].background,result.after[key].background,key+" material didn't change");
+  assert.ok(result.rainAfter>=result.rainBefore*2,"rain visibility not materially improved");
+  const ratio=(a,b)=>{const L=rgb=>rgb.match(/\w\w/g).map(x=>parseInt(x,16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((s,x,i)=>s+x*[.2126,.7152,.0722][i],0);return (Math.max(L(a),L(b))+.05)/(Math.min(L(a),L(b))+.05);};
+  for(const [fg,bg] of [["e1e5e8","4a5056"],["d0d5da","4a5056"],["8ef4c9","4a5056"],["ffb0b8","4a5056"],["ffffff","454b51"],["10171c","b2bac0"]])assert.ok(ratio(fg,bg)>=4.5,`Contrast ${fg}/${bg} below 4.5:1`);
+  if(process.env.BROWSER_SMOKE_SCREENSHOT_DIR){
+    await page.evaluate(()=>{const video=document.querySelector("#rainGlass");video.pause();});
+    await captureVisual(page,name+"-after");
+    await page.evaluate(()=>{const style=[...document.querySelectorAll("style")].find(x=>x.textContent.includes("/* SMOKED SILVER —"));window.__visualSmokeOriginal=style.textContent;window.__visualSmokeStyle=style;style.textContent=style.textContent.replace(/\/\* SMOKED SILVER —[\s\S]*?\/\* END SMOKED SILVER \*\//,"");});
+    await captureVisual(page,name+"-before");
+    await page.evaluate(()=>{window.__visualSmokeStyle.textContent=window.__visualSmokeOriginal;delete window.__visualSmokeStyle;delete window.__visualSmokeOriginal;document.querySelector("#rainGlass").play().catch(()=>{});});
+  }
+  console.log(JSON.stringify({fixture:name,visualComparison:"PASS",unchangedControls:Object.keys(result.after).length,rainOpacityBefore:result.rainBefore,rainOpacityAfter:result.rainAfter}));
+}
 async function authVisualScenario(){
  const {accessLogin,waitingPage}=await import("../src/visitor-admission.js");
  const {default:worker}=await import("../src/index.js");
@@ -134,7 +165,12 @@ async function scenario(owner, viewport) {
     const expected=owner?"Now · reference":"Now · proxy";
     await page.waitForFunction(expected=>document.querySelector("#chartNowLabel").textContent===expected,expected);
     await page.waitForFunction(()=>!document.querySelector("#chartBuyUp").disabled);
-    if(owner){assert.match(await page.locator("#latePreviewLine").textContent(),/5m paper study · pending/);assert.match(await page.locator("#latePreviewLine").getAttribute("title"),/Not current price, BUY/);}else{assert.equal(await page.locator("#latePreviewLine").isHidden(),true);}
+    assert.equal(await page.locator("#latePreviewLine").isHidden(),true);assert.equal(await page.locator("#latePreviewMeta").textContent(),"");
+    if(owner){
+      await page.evaluate(()=>{const now=Math.floor(Date.now()/1000)*1000,end=now+240000,m={ticker:"KXBTC15M-LATE-FIXTURE",open_time:new Date(end-900000).toISOString(),close_time:new Date(end).toISOString()},c={side:"DOWN",confidence:.87,ask:.74,estimated_fee:.02,estimated_cost:.76};renderLatePreview({model:"LATE_5M_ENTRY_CONVERSION_V1",mode:"OWNER_PAPER_RESEARCH_ONLY",source:"Binance.US BTCUSDT",ticker:m.ticker,decision_ts:(end-300000)/1000,status:"AVAILABLE",available:true,executable:false,forecast:"DOWN",confidence:.87,all_high:c,cost_cap_80:c},m,{owner:true,fresh:true,now});});
+      assert.match(await page.locator("#latePreviewLine").textContent(),/DOWN · both cohorts match/);assert.match(await page.locator("#latePreviewMeta").textContent(),/not live/);assert.match(await page.locator("#latePreviewLine").getAttribute("title"),/Not current price, BUY/);
+      await page.evaluate(()=>renderLatePreview(null,null,{fresh:false}));assert.equal(await page.locator("#latePreviewLine").isHidden(),true);
+    }
     // The historic renderer exception was caught by refresh(), so pageerror alone would miss it.
     assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
     assert.equal(await page.locator("#simpleAction").textContent(),"BUY UP");
@@ -159,7 +195,7 @@ async function scenario(owner, viewport) {
     assert.match(await page.locator("body").evaluate(el=>getComputedStyle(el).backgroundImage),/radial-gradient/);
     assert.match(await page.locator(".kalshi-chart").evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient/);
     assert.match(await page.locator("#chartBuyUp").evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient/);
-    await captureVisual(page,owner?"dashboard-owner-desktop":"dashboard-visitor-mobile");
+    await compareSilverVisual(page,owner?"dashboard-owner-desktop":"dashboard-visitor-mobile");
     await page.emulateMedia({reducedMotion:"reduce"});assert.equal(await page.locator("#rainGlass").isHidden(),true);await page.emulateMedia({reducedMotion:"no-preference"});
 
     assert.equal(await page.locator("#simpleDirection").locator("..").locator("span").first().textContent(),"Forecast Outlook");

@@ -742,6 +742,43 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
 @media(min-width:851px){.market-summary .simple-tile>span{font-size:12px!important}.market-summary .simple-tile #simpleDirection,.market-summary .simple-tile #simpleAction,.market-summary .simple-tile #signalDirection{font-size:clamp(22px,2vw,30px)!important}.market-summary .simple-tile #entryHint,.market-summary .simple-tile #actionHint,.market-summary .simple-tile #forecastHint{font-size:12px!important}.market-summary .simple-tile #entryNextCheck{font-size:11px!important}}
 @media(max-width:850px){.market-summary .simple-tile{padding:9px 6px!important}.market-summary .simple-tile>span{letter-spacing:0!important}.market-summary .simple-tile #entryNextCheck{font-size:10px!important}.market-summary .simple-tile #simpleAction,.market-summary .simple-tile #simpleDirection,.market-summary .simple-tile #signalDirection{font-size:clamp(13px,3.75vw,19px)!important}}
 @media(prefers-reduced-motion:reduce){#rainGlass{display:none!important}*{scroll-behavior:auto!important;transition:none!important}}
+
+/* SMOKED SILVER — material/lighting only. All layout and control behavior inherited. */
+:root{--text:#f4f5f6!important;--muted:#c0c6cc!important;--line:#51565c!important}
+html,body{background-color:#080a0c!important}
+body{background:radial-gradient(ellipse 92% 58% at 52% -18%,#787f86 0%,#343a40 29%,#111518 65%,transparent 90%),radial-gradient(ellipse at 9% 45%,#29343b,transparent 65%),linear-gradient(155deg,#121619,#07090b 72%)!important}
+#rainGlass{opacity:.66!important;filter:grayscale(1) brightness(1.10) contrast(1.2)!important;mix-blend-mode:screen;mask-image:radial-gradient(ellipse at center,#0008 0%,#000b 41%,#000 82%);-webkit-mask-image:radial-gradient(ellipse at center,#0008 0%,#000b 41%,#000 82%)}
+.top{background:linear-gradient(145deg,#52585de6 0%,#292e32ec 40%,#171b1fe8 100%)!important;border-color:#858b91!important;box-shadow:inset 0 1px 0 #ffffff39,inset 0 -1px 0 #000a,0 9px 24px #0009!important}
+.top h1{color:#fff!important;letter-spacing:-.025em!important;text-shadow:0 1px 2px #0009!important}.top .sub{color:#c8cdd1!important}
+.top .logo{background:linear-gradient(152deg,#ffffff,#d9dde0 36%,#9aa2a9 74%,#646c74)!important;border-color:#f4f5f5!important;box-shadow:inset 0 1px 0 #fff,0 4px 11px #0008!important}
+.top .button,.top #ownerAdminLink,.charttools .chartbtn,.release-banner button{background:linear-gradient(150deg,#50565c,#30353a 46%,#202428)!important;border-color:#777f86!important;box-shadow:inset 0 1px #ffffff25,0 2px 5px #0005!important;color:#f0f3f5!important}
+.top .button:hover,.top #ownerAdminLink:hover,.charttools .chartbtn:hover,.release-banner button:hover{background:linear-gradient(150deg,#61686f,#343b41)!important}
+#marketWorkspace{background:linear-gradient(155deg,#353b40d9,#14191ed9 48%,#090d10d9 100%)!important;border-color:#6c7379!important;box-shadow:inset 0 1px 0 #ffffff2c,0 14px 32px #000a!important}
+.market-summary .simple-grid{background:linear-gradient(125deg,#4a5056,#2d3338 38%,#181d21 100%)!important;border-color:#777f85!important;box-shadow:inset 0 1px 0 #ffffff32,inset 0 -1px 0 #0008,0 7px 20px #0008!important}
+.market-summary .simple-tile,.market-summary .simple-tile:hover{background:linear-gradient(165deg,#ffffff07,transparent 52%)!important;border-right-color:#7c858b80!important}
+.market-summary .simple-tile.decision-hero{background:linear-gradient(155deg,#42494f66,#12161955)!important}
+.market-summary .simple-tile>span{color:#e1e5e8!important;text-shadow:0 1px 1px #0008!important}
+.market-summary .simple-tile strong{color:#fff;letter-spacing:-.035em!important;text-shadow:0 1px 3px #0009!important}
+.market-summary .simple-tile strong.up{color:#8ef4c9!important}.market-summary .simple-tile strong.down{color:#ffb0b8!important}.market-summary .simple-tile strong.neutral{color:#f5f7f8!important}
+.market-summary .simple-tile p,.market-summary .simple-tile small,.market-summary .simple-tile #entryHint,.market-summary .simple-tile #actionHint,.market-summary .simple-tile #forecastHint,.market-summary .simple-tile #entryNextCheck{color:#d0d5da!important}
+.kalshi-chart{background:linear-gradient(153deg,#252b30 0%,#161b1f 42%,#0b0f12 100%)!important;border-color:#68737b!important;box-shadow:inset 0 1px #ffffff23,0 6px 20px #0009!important}
+.practice-ticket{background:linear-gradient(148deg,#454b51 0%,#292e33 38%,#191e22 74%,#101316 100%)!important;border-color:#7d858c!important;box-shadow:inset 0 1px #ffffff34,0 8px 22px #0009!important}
+.market-prices-hero strong,.practice-ticket h3,.practice-ticket #manualQuantity{color:#fff!important;text-shadow:0 1px 2px #000b!important}
+.market-prices-hero span,.market-caption,.chart-provider-note,#liveSpotStatus,.ticket-target,.practice-ticket .eyebrow{color:#d0d5d9!important}
+.market-prices-hero>div+div,.market-chart-tabs{border-color:#626970!important}
+#lightweightChart,.chartwrap,#liveSpotPanel{background-color:#0b0f12!important}
+.market-chart-tabs button{color:#cad0d5!important}.market-chart-tabs button[aria-pressed=true]{background:linear-gradient(155deg,#70777d,#3c4349)!important;color:#fff!important;box-shadow:inset 0 1px #ffffff30,0 3px 5px #0005!important}
+.market-side.up-side{background:linear-gradient(150deg,#9ee2c6,#4dbc93 75%)!important;color:#071e14!important;box-shadow:inset 0 1px #ffffff80,0 4px 10px #0006!important}
+.market-side.down-side{background:linear-gradient(150deg,#f5adb4,#e37887 75%)!important;color:#2b0a10!important;box-shadow:inset 0 1px #ffffff80,0 4px 10px #0006!important}
+.practice-ticket .manual-direction-row{background:linear-gradient(150deg,#191e22,#30353a)!important;border-color:#626970!important;box-shadow:inset 0 2px 5px #0008!important}
+#manualOpenTrade,#manualFocusSell{background:linear-gradient(158deg,#fff,#e4e7e9 35%,#b2bac0 95%)!important;border-color:#f1f3f5!important;color:#10171c!important;box-shadow:inset 0 1px white,0 5px 12px #0007!important}
+#manualNewTrade{background:linear-gradient(155deg,#515960,#282e34)!important;border-color:#79818a!important;color:#f5f7f8!important}
+.focus-position,.manual-position,.manual-entry-panel,.metric,.market-contract,.market-prices{background:linear-gradient(145deg,#30363c,#191e22)!important;border-color:#606870!important;box-shadow:inset 0 1px #ffffff16!important}
+#paperTrader,#forecastWorkspace,.card:not(#marketWorkspace){background:linear-gradient(150deg,#30363beb,#171c20f5 70%,#101417e8)!important;border-color:#68737b!important;box-shadow:inset 0 1px #ffffff25,0 8px 25px #0008!important}
+.metric span,.metric small,.small,.sectionnote,.fine{color:#cdd3d9!important}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline-color:#f0f4f6!important}
+@media(prefers-reduced-motion:reduce){#rainGlass{display:none!important}}
+/* END SMOKED SILVER */
 </style></head>
 <body><video id="rainGlass" aria-hidden="true" tabindex="-1" autoplay muted loop playsinline preload="metadata" src="/rain-glass.webm"></video><main>
 <header class="top"><div class="brand"><div class="logo">₿</div><div><h1>BTC / Kalshi Intelligence</h1><div class="sub">LIVE MARKET INTELLIGENCE · AUTOMATED 15-MIN CHECKS</div></div></div><a id="ownerAdminLink" hidden class="button admin-link" href="/admin" aria-label="Owner admin" title="Owner admin"><svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/><path d="M12 15v2"/></svg></a><a class="button" href="/auth/logout">Sign out</a><button class="button" id="advancedToggle" type="button">Show diagnostics</button><div id="connection" class="status"><i class="dot"></i><span>Connecting</span></div></header>
@@ -980,18 +1017,14 @@ function latePreviewPresentation(field,market,options={}){
  if(options.owner!==true||options.fresh!==true||!field||field.model!=="LATE_5M_ENTRY_CONVERSION_V1"||field.mode!=="OWNER_PAPER_RESEARCH_ONLY"||field.source!=="Binance.US BTCUSDT"||field.executable!==false||field.ticker!==market?.ticker||end-open!==900000||now<open||now>=end||field.decision_ts!==(end-300000)/1000)return null;
  const at=field.decision_ts*1000,time=new Date(at).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit",timeZone:"America/Chicago"})+" CT";
  const detail="Owner-only fixed 5-minute-remaining experiment. Historical as-of quote, estimated one-contract cost including fee. Not current price, BUY, executed paper trade, or proven profit.";
- if(field.status==="WAIT_FOR_WINDOW"&&field.available===false&&now<at)return {line:"5m paper study · pending",meta:"Fixed check "+time,detail};
- if(field.status==="UNAVAILABLE"&&field.available===false){
-  const reason=field.reason==="FRESH_ACTIVE_SNAPSHOT_REQUIRED"?null:field.reason==="EXACT_SOURCE_REQUIRED"?"Exact Binance.US feed unavailable":field.reason==="MISSING_EXACT_QUOTE"?"Exact quote not available":field.reason==="PRELOCK_CONTRACT"?"Starts on next eligible contract":"Exact fixed-window inputs unavailable";
-  return reason?{line:"5m paper study · unavailable",meta:reason,detail}:null;
- }
  if(field.status!=="AVAILABLE"||field.available!==true||now<at|| !["UP","DOWN"].includes(field.forecast)||typeof field.confidence!=="number"||!Number.isFinite(field.confidence)||field.confidence<.5||field.confidence>1)return null;
  const score=Math.round(field.confidence*100)+"% model score";
- if(field.confidence<.8)return {line:"5m paper study · no strong forecast",meta:time+" · "+score+" · no candidate",detail};
+ if(field.confidence<.8)return null;
  const valid=c=>c&&c.side===field.forecast&&c.confidence===field.confidence&&[c.ask,c.estimated_fee,c.estimated_cost].every(Number.isFinite)&&c.ask>0&&c.ask<1&&c.estimated_fee>=0&&Math.abs(c.ask+c.estimated_fee-c.estimated_cost)<1e-8&&c.estimated_cost<1;
  const high=valid(field.all_high),cap=high&&valid(field.cost_cap_80)&&field.cost_cap_80.estimated_cost<=.8+1e-9&&field.cost_cap_80.estimated_cost===field.all_high.estimated_cost;
- const cohort=high?(cap?"both cohorts match":"all-high match · ≤80¢ no match"):"no candidate";
- return {line:"5m paper study · "+field.forecast+" · "+cohort,meta:time+" · "+score+(high?" · as-of cost "+(field.all_high.estimated_cost*100).toFixed(1)+"¢":"")+" · not live",detail};
+ if(!high)return null;
+ const cohort=cap?"both cohorts match":"all-high match · ≤80¢ no match";
+ return {line:"5m paper study · "+field.forecast+" · "+cohort,meta:time+" · "+score+" · as-of cost "+(field.all_high.estimated_cost*100).toFixed(1)+"¢ · not live",detail};
 }
 function renderLatePreview(field,market,options={}){
  const v=latePreviewPresentation(field,market,options);
