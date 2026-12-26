@@ -356,12 +356,15 @@ test("prospective checkpoint forecast scoring is separate, deduped and official-
   assert.equal(a.finalized,1);assert.equal(a.all.correct,1);assert.equal(a.selected.correct,1);assert.equal(a.all.by_direction.UP.correct,1);
   assert.equal(b.all.by_direction.DOWN.wrong,1);assert.equal(b.selected.calls,0);assert.equal(c.late,1);assert.equal(c.all.calls,0);
   assert.equal(r.summary.settled_contracts,2);assert.equal(r.fresh_book_summary.first_quote_eligible_buy_per_contract.correct,0);
+  const economic=r.checkpoint_quote_attribution_v1;assert.equal(economic.horizons[0].finalized,1);assert.equal(economic.horizons[0].all.quoted,1);assert.equal(economic.horizons[0].all.correct,1);assert.equal(economic.horizons[0].all.total_estimated_cost,.44);assert.equal(economic.horizons[0].all.hypothetical_net,.56);assert.equal(economic.horizons[1].all.wrong,1);assert.equal(economic.horizons[2].late,1);assert.equal(economic.repricing[0].all.paired,1);assert.equal(economic.repricing[0].all.equal,1);
   const audit=(await readPaperTapeHealth(env)).recent_finalized_model_window.checkpoint_forecasts;
   assert.equal(audit.horizons[0].up_probability_estimate,.8);assert.equal(audit.horizons[1].direction,"DOWN");assert.equal(audit.horizons[2].status,"LATE");
   assert.doesNotMatch(JSON.stringify(audit),/quote|fee|ticker|order|account/);
-  assert.doesNotMatch(JSON.stringify(await readPaperTapeHealth(env)),/checkpoint_forecasts_v1/);
+  const quoteAudit=(await readPaperTapeHealth(env)).recent_finalized_model_window.checkpoint_quotes;
+  assert.equal(quoteAudit.horizons[0].sides.UP.ask_ticks,4200);assert.equal(quoteAudit.horizons[2].status,"LATE");
+  assert.doesNotMatch(JSON.stringify(await readPaperTapeHealth(env)),/checkpoint_forecasts_v1|checkpoint_quote_attribution_v1/);
   now+=5*MIN;await collect(null,now,async(t)=>({market:{ticker:t,status:"finalized",result:"yes"}}));assert.equal((await readPaperTape(env)).checkpoint_forecasts_v1.horizons[0].all.correct,1);
-  now+=4*86400000;await collect(null);r=await readPaperTape(env);assert.equal(r.summary.contracts,0);assert.equal(r.checkpoint_forecasts_v1.horizons[0].all.correct,1);
+  now+=4*86400000;await collect(null);r=await readPaperTape(env);assert.equal(r.summary.contracts,0);assert.equal(r.checkpoint_forecasts_v1.horizons[0].all.correct,1);assert.equal(r.checkpoint_quote_attribution_v1.horizons[0].all.quoted,1);
   assert.equal([...map.keys()].filter(k=>k.startsWith("h:")).length,1);
  }finally{Date.now=realNow;}
 });
