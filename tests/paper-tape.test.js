@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {PaperDecisionTape,tapeObservation,collectPaperTape,readPaperTape,readPaperTapeHealth,windowAudit,sanitizeWindowAudit} from "../src/paper-tape.js";
-import {evaluatePaperEntry} from "../src/trade-decision.js";
+import {PaperDecisionTape,tapeObservation,tapeFailure,collectPaperTape,readPaperTape,readPaperTapeHealth,windowAudit,sanitizeWindowAudit} from "../src/paper-tape.js";
+import {bookEntry} from "../src/market-integrity.js";
+import {horizonCapture} from "../src/tape-horizons.js";
 import worker from "../src/index.js";
 const MIN=60000,ticker="KXBTC15M-26DEC251345-45";
 const makeSnapshot=(time,open,direction="UP",forecast="DOWN")=>{
  const market={ticker,open_time:new Date(open).toISOString(),close_time:new Date(open+15*MIN).toISOString(),yes_bid:"0.41",yes_ask:"0.42",no_bid:"0.58",no_ask:"0.59",floor_strike:87500};
- return {timestamp:new Date(time).toISOString(),kalshi:{ok:true,market,orderbook:{yes_bids_top:[[.41,4]],no_bids_top:[[.58,4]],yes_asks_top:[[.42,4]],no_asks_top:[[.59,4]]}},candles:{source:"Binance BTCUSDT 1-minute klines"},signal:{direction,forecast:{bias:forecast,score:5,short_term_bias:"UP",reason:"15m evidence"},paper_entry:evaluatePaperEntry({direction,market,secondsRemaining:(open+15*MIN-time)/1000}),reasons:["Completed candles"],metrics:{price:87600}}};
+ const orderbook={observed_at:time,yes_bids_top:[[.41,4]],no_bids_top:[[.58,4]],yes_asks_top:[[.42,4]],no_asks_top:[[.59,4]]};
+ return {snapshot_started_at:new Date(time).toISOString(),timestamp:new Date(time).toISOString(),kalshi:{ok:true,market,orderbook},candles:{source:"Binance BTCUSDT 1-minute klines"},signal:{direction,forecast:{bias:forecast,score:5,short_term_bias:"UP",reason:"15m evidence"},paper_entry:bookEntry({direction,market,orderbook,now:time,startedAt:time}),reasons:["Completed candles"],metrics:{price:87600}}};
 };
 function envFor(){
  const map=new Map(),storage={async get(k){return structuredClone(map.get(k))},async put(k,v){map.set(k,structuredClone(v))},async delete(k){map.delete(k)},async transaction(fn){return fn(storage)},async list({prefix="",start="",end="\uffff",reverse=false,limit=1000}={}){
@@ -87,14 +89,16 @@ function assertCoarseTapeHealth(h){
 }
 
 test("tape health is one-row metadata only; empty/grace/gap/stale/failure and duplicate captures",async()=>{
- const {env,map}=envFor(),realNow=Date.now;let now=Date.parse("2026-12-25T20:36:00Z"),open=now;Date.now=()=>now;
+ const {env,map}=envFor(),realNow=Date.now;let now=Date.parse("2026-12-25T20:36:00Z"),open=Date.parse("2026-12-25T20:30:00Z");Date.now=()=>now;
  try{
   const empty=await readPaperTapeHealth(env);assert.equal(empty.status,"EMPTY");assert.equal(map.size,0);
   await collectPaperTape(env,null,async()=>({}));assert.equal((await readPaperTapeHealth(env)).status,"COLLECTING");
   now+=6*MIN;assert.equal((await readPaperTapeHealth(env)).status,"EMPTY");
-  await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));
+  // First gap for this minute remains unavailable; do not rewrite a scored observation on retry.
+  await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));assert.equal((await readPaperTapeHealth(env)).status,"EMPTY");
+  now+=MIN;await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));
   const h=await readPaperTapeHealth(env);assert.equal(h.status,"HEALTHY");assert.equal(h.observations_recorded,1);assert.equal(h.latest_observation_at,now);
-  assertCoarseTapeHealth(h);assert.equal(h.indicator_health.samples,1);
+  assertCoarseTapeHealth(h);assert.equal(h.indicator_health.samples,3);
   await collectPaperTape(env,makeSnapshot(now,open,"DOWN"),async()=>({}));assert.equal((await readPaperTapeHealth(env)).observations_recorded,1);
   now+=MIN;await collectPaperTape(env,null,async()=>({}));assert.equal((await readPaperTapeHealth(env)).status,"GAP");
   now+=3*MIN;assert.equal((await readPaperTapeHealth(env)).status,"STALE");
@@ -107,7 +111,7 @@ test("tape health is one-row metadata only; empty/grace/gap/stale/failure and du
 test("authenticated monitor health contains coarse paper tape only and owner console has read-only summary",async()=>{
  const {env}=envFor();
  Object.assign(env,{AUTH_SECRET:"unit-test-long-secret-health",ADMIN_PASSWORD:"test-admin-password",MONITOR_TOKEN:"test-monitor-secret"});
- const now=Date.now(),open=Math.floor(now/MIN)*MIN;
+ const now=Date.now(),open=Math.floor(now/(15*MIN))*15*MIN;
  await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));
  const origin="https://dashboard.example",fetch=(p,init)=>worker.fetch(new Request(origin+p,init),env,{});
  assert.equal((await fetch("/api/health")).status,401);
@@ -132,7 +136,7 @@ test("forward exact horizons score captured, abstention, late and missing separa
   const s=makeSnapshot(now,open,"DOWN","UP");await call(s,async()=>({}),open+2*MIN);
   await call(makeSnapshot(now,open,"UP","DOWN"),async()=>({}),open+2*MIN); // duplicate cannot win hindsight
   // +3 is missing. +4 scheduled decision completes in minute 5: late.
-  now=open+5*MIN+1000;const late=makeSnapshot(now,open,"UP","UP");late.timestamp=new Date(open+4*MIN+59000).toISOString();await call(late,async()=>({}),open+4*MIN);
+  now=open+5*MIN+1000;const late=makeSnapshot(now,open,"UP","UP");late.timestamp=new Date(open+4*MIN+59000).toISOString();late.snapshot_started_at=late.timestamp;await call(late,async()=>({}),open+4*MIN);
   now=open+15*MIN;await call(null,async()=>({market:{ticker,status:"determined",result:"yes"}}));
   report=await readPaperTape(env);assert.equal(report.exact_horizon_summary.finalized_binary_contracts,0);
   now+=5*MIN;await call(null,async()=>({market:{ticker,status:"finalized",result:"no"}}));
@@ -201,5 +205,53 @@ test("latest finalized model audit records sampled reversal and first BUY invali
   const row=[...map.entries()].find(([k])=>k.startsWith("c:"))[1];for(const o of row.observations){delete o.attribution;delete o.audit_codes;}
   const legacy=windowAudit(row);assert.equal(legacy.first_buy_invalidated.entry_gate,"UNKNOWN");assert.equal(legacy.first_buy_invalidated.flip,"UNKNOWN");assert.equal(legacy.first_buy_invalidated.at,open+MIN);
   now+=4*86400000;assert.equal((await readPaperTapeHealth(env)).recent_finalized_model_window,null);
+ }finally{Date.now=realNow;}
+});
+
+test("verified scoring requires actual decision time and snapshot-start freshness, including boundary and rollover",()=>{
+ const open=Date.parse("2026-12-25T20:00:00Z"),now=open+2*MIN+15000,scheduled=open+2*MIN;
+ const good=makeSnapshot(now,open,"UP","UP");
+ good.snapshot_started_at=new Date(now-10000).toISOString();
+ assert.equal(tapeObservation(good,now,scheduled).forecast,"UP");
+ assert.equal(horizonCapture(tapeObservation(good,now,scheduled)).status,"CAPTURED");
+ good.snapshot_started_at=new Date(now-10001).toISOString();
+ assert.equal(tapeFailure(good,now,scheduled),"SNAPSHOT_STALE");assert.equal(tapeObservation(good,now,scheduled),null);
+ const missing=makeSnapshot(now,open);delete missing.signal.paper_entry.decision_at;
+ assert.equal(tapeFailure(missing,now,scheduled),"TIMESTAMP_UNVERIFIED");assert.equal(tapeObservation(missing,now,scheduled),null);
+ const future=makeSnapshot(now,open);future.signal.paper_entry.decision_at=now+1;
+ assert.equal(tapeObservation(future,now,scheduled),null);
+ const valid=makeSnapshot(now,open);valid.snapshot_status="STALE";assert.equal(tapeObservation(valid,now,scheduled),null);
+ const rollover=makeSnapshot(open+15*MIN+1000,open+15*MIN);
+ assert.equal(tapeFailure(rollover,open+15*MIN+1000,open+14*MIN),"SCHEDULE_UNVERIFIED");
+ const late=makeSnapshot(open+3*MIN+1000,open);late.snapshot_started_at=new Date(open+2*MIN+59000).toISOString();
+ assert.equal(horizonCapture(tapeObservation(late,open+3*MIN+1000,scheduled)).status,"LATE");
+ const o=tapeObservation(makeSnapshot(now,open),now,scheduled);delete o.decision_at;assert.equal(horizonCapture(o),null);
+ const delayedBook=makeSnapshot(now,open,"UP","UP");delayedBook.kalshi.orderbook.observed_at=now-10001;
+ const b=tapeObservation(delayedBook,now,scheduled);assert.equal(b.forecast,"UP");assert.equal(b.quote_eligible,false);
+ delete delayedBook.kalshi.orderbook.observed_at;assert.equal(tapeObservation(delayedBook,now,scheduled).quote_eligible,false);
+});
+test("scheduled denominator counts gaps once, stale unknown, strict policy starts next full window, legacy rows untouched",async()=>{
+ const {env,map}=envFor(),realNow=Date.now;let now=Date.parse("2026-12-25T20:00:00Z");Date.now=()=>now;
+ const collect=(s,scheduled=now,lookup=async()=>({}))=>collectPaperTape(env,s,lookup,now,scheduled);
+ try{
+  await collect(makeSnapshot(now,now)); // existing mixed-policy contract
+  const old=[...map.entries()].find(([k])=>k.startsWith("c:"));delete old[1].observations[0].scoring_policy;delete old[1].observations[0].quote.source;map.set(old[0],old[1]);
+  // Preserve the original indicator history independently from the new denominator.
+  const health=map.get("health");health.indicators=structuredClone(health.indicators_v2);map.set("health",health);
+  now+=15*MIN;const open=now;await collect(null);await collect(null); // same unavailable minute
+  now=open+2*MIN;const stale=makeSnapshot(now,open,"UP","UP");stale.snapshot_started_at=new Date(now-11000).toISOString();await collect(stale);
+  now+=MIN;const good=makeSnapshot(now,open,"DOWN","DOWN");good.kalshi.market.ticker="KXBTC15M-26DEC252030-30";await collect(good);
+  await collect(good); // duplicate cannot reweight stats
+  now=open+15*MIN;await collect(null,now,async(t)=>({market:{ticker:t,status:"finalized",result:"no"}}));
+  const report=await readPaperTape(env),a=report.scoring_policy.scheduled_attempts;
+  assert.equal(a.accepted,2);assert.equal(a.unavailable,3);assert.equal(a.failures.SNAPSHOT_STALE,1);assert.equal(a.failures.MARKET_UNAVAILABLE,2);
+  assert.equal(report.indicator_health.samples,5);assert.equal(report.legacy_indicator_health.samples,1);assert.equal(report.gap_minutes,3);
+  assert.equal(report.fresh_book_summary.settled_contracts,1);
+  assert.equal(report.fresh_book_summary.first_quote_eligible_buy_per_contract.correct,1);
+  assert.equal(report.fresh_book_horizons.finalized_binary_contracts,1);
+  assert.equal(report.fresh_book_horizons.horizons[0].missing,1);
+  assert.equal(report.fresh_book_horizons.horizons[1].forecast.correct,1);
+  assert.equal(report.summary.settled_contracts,2);assert.equal(report.summary.first_buy_economics.book_only.settled,1);
+  assert.equal([...map.keys()].filter(k=>k.startsWith("c:")).length,2);
  }finally{Date.now=realNow;}
 });
