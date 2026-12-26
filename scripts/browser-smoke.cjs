@@ -129,6 +129,7 @@ async function scenario(owner, viewport) {
         if(coreMode==="stall"){await new Promise(resolve=>setTimeout(resolve,6500));return route.fulfill({status:502,body:"{}"}).catch(()=>{});}
         if(coreMode==="flip-invalidated"){const d=coreSnapshot(market),reason="Kalshi reversed from UP to DOWN on a completed minute; BTC movement and current quote agree. Opposite entries are invalidated. This is not an automatic BUY.";d.signal={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No live UP or DOWN entry setup is available."},forecast:{bias:"UP",live_bias:"DOWN",reason:"Full-window spot proxy still UP",up_timeframes:3,down_timeframes:1},market_flip:{status:"CONFIRMED",confirmed_direction:"DOWN",reason},reasons:[reason,"Provisional UP setup"],metrics:{up_early:{eligible:false,reason:"Requires 5m/15m bullish alignment and volume."}}};return route.fulfill({json:d});}
         if(coreMode==="neutral-eligible"){const d=coreSnapshot(market);d.signal.forecast={bias:"NEUTRAL",reason:"Mixed higher-timeframe evidence",up_timeframes:2,down_timeframes:2,directional_lean:{direction:"DOWN",basis:"UNCONFIRMED_CONTEXT_ONLY",reason:"Synthetic unconfirmed lean"}};return route.fulfill({json:d});}
+        if(coreMode==="watch-down-forecast"||coreMode==="watch-down-pressure"){const d=coreSnapshot(market);d.signal={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No live entry setup."},forecast:{bias:"DOWN",reason:"Strict DOWN proxy",...(coreMode==="watch-down-pressure"?{live_bias:"DOWN",live_pressure:"Synthetic sell pressure"}:{})},reasons:["No setup passed directional and momentum checks."],metrics:{down_early:{eligible:false,reason:"Generic requirements"}},entry_path_diagnostics:{DOWN:{DEVELOPING:{passed:false,checks:{"price below EMA9":true,"bearish 1m body":false,"close in lower 45%":true,"volume ≥0.65×":false}},EARLY:{passed:false,checks:{"volume ≥0.85×":false}}}}};return route.fulfill({json:d});}
         if(coreMode==="neutral"){const d=coreSnapshot(market);d.signal={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No confirmed technical setup"},forecast:{bias:"NEUTRAL",reason:"Mixed technical evidence"},metrics:{}};return route.fulfill({json:d});}
         if(coreMode==="research-disabled"){const d=withResearch(coreSnapshot(market));delete d.experimental_volatility_research;return route.fulfill({json:d});}
         if(coreMode==="no-book"){
@@ -302,6 +303,17 @@ async function scenario(owner, viewport) {
       assert.match(await page.locator("#forecastHint").textContent(),/2\/4 UP, 2\/4 DOWN/);
       assert.match(await page.locator("#marketOutlookLine").textContent(),/Market leans UP · 60.5% midpoint/);
       assert.match(await page.locator("#marketOutlookLine").getAttribute("title"),/not a calibrated probability/);
+      coreMode="watch-down-forecast";await page.evaluate(()=>{refresh();});
+      await page.waitForFunction(()=>document.querySelector("#entryHint").textContent.includes("Developing DOWN: need bearish 1m body"));
+      assert.equal(await page.locator("#simpleAction").textContent(),"WATCH DOWN");
+      assert.equal(await page.locator("#actionHint").textContent(),"Forecast only · awaiting setup");
+      assert.equal(await page.locator("#signalDirection").textContent(),"NO ENTRY");
+      assert.match(await page.locator("#entryHint").textContent(),/volume ≥0.65×/);
+      assert.match(await page.locator("#entryHint").getAttribute("title"),/alternatives, not all required/);
+      coreMode="watch-down-pressure";await page.evaluate(()=>{refresh();});
+      await page.waitForFunction(()=>document.querySelector("#actionHint").textContent==="Live pressure · not an entry");
+      assert.equal(await page.locator("#simpleAction").textContent(),"WATCH DOWN");
+      assert.equal(await page.locator("#signalDirection").textContent(),"NO ENTRY");
       coreMode="neutral";await page.evaluate(()=>{refresh();});
       await page.waitForFunction(()=>!document.querySelector("#marketOutlookLine").hidden&&document.querySelector("#signalDirection").textContent==="NO ENTRY");
       assert.equal(await page.locator("#simpleDirection").textContent(),"UNCLEAR");

@@ -559,3 +559,18 @@ test("specific terminal reversal, feed and order-book blockers take precedence o
  assert.equal(ctx.latePreviewPresentation(pending,m,{...opts,now:(end-300000)-1000}),null);
  assert.equal(ctx.latePreviewPresentation({...pending,status:"UNAVAILABLE",reason:"MISSING_EXACT_QUOTE"},m,opts),null);
  });
+
+test("WATCH DOWN distinguishes forecast-only and pressure, displays actual failed developing checks rather than generic requirements",()=>{
+ const nodes=new Proxy({}, {get:(o,k)=>o[k]??={textContent:"",hidden:false}}),ctx=vm.createContext({Date,Number,Math,$:k=>nodes[k]});
+ vm.runInContext(extract('function directionalContextDisplay(','function compactForecastState('),ctx);
+ const opts={fresh:true,remaining:400,now},path={passed:false,checks:{"5m/15m bearish trend":true,"price below EMA9":false,"bearish 1m body":false,"close in lower 45%":false,"negative MACD":true,"volume ≥0.65×":false}};
+ const wait={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No setup"},reasons:["No setup passed directional and momentum checks."],metrics:{down_early:{eligible:false,reason:"Generic requirements"}},entry_path_diagnostics:{DOWN:{DEVELOPING:path,EARLY:{passed:false,checks:{"volume ≥0.85×":false}}}}};
+ const f={bias:"DOWN",reason:"Strict spot forecast"};
+ const v=ctx.renderDecisionFields(wait,f,opts);assert.equal(v.actionLabel,"WATCH DOWN");assert.equal(v.actionHint,"Forecast only · awaiting setup");assert.equal(v.entryLabel,"NO ENTRY");
+ assert.match(v.entryHint,/Developing DOWN: need price below EMA9, bearish 1m body/);assert.match(v.reason,/close in lower 45%/);assert.match(v.reason,/volume ≥0.65×/);assert.match(v.reason,/alternatives, not all required/);assert.doesNotMatch(v.entryHint,/Generic requirements/);
+ const p=ctx.renderDecisionFields(wait,{...f,live_bias:"DOWN"},opts);assert.equal(p.actionLabel,"WATCH DOWN");assert.equal(p.actionHint,"Live pressure · not an entry");
+ const q=ctx.renderDecisionFields({...wait,direction:"DOWN",paper_entry:{eligible:false,status:"BLOCKED",reason:"Two-sided book missing, inconsistent or below one contract."}},f,opts);assert.equal(q.entryLabel,"NO ENTRY");assert.match(q.entryHint,/Two-sided book missing/);
+ const b=ctx.renderDecisionFields({...wait,reasons:["Kalshi order-book pressure strongly conflicts with DOWN."]},f,opts);assert.match(b.entryHint,/order-book pressure strongly conflicts/);
+ const buy=ctx.renderDecisionFields({...wait,direction:"UP",paper_entry:{eligible:true,direction:"UP",ask:.62}},f,opts);assert.equal(buy.actionLabel,"BUY UP");assert.equal(buy.entryLabel,"ENTER NOW");assert.equal(buy.forecastLabel,"DOWN");
+ ctx.renderDecisionFields(wait,f,{...opts,fresh:false});assert.equal(nodes.entryHint.textContent,"Fresh quote required");
+});

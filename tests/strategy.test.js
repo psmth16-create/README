@@ -295,3 +295,28 @@ test("unconfirmed lean abstains on missing or conflicting price evidence and exp
    assert.equal(r.forecast.directional_lean.direction,null);
  }
 });
+
+test("entry path diagnostics exactly mirror existing early/developing conditions without granting entry",()=>{
+ for(const side of ["UP","DOWN"]){
+  const input=unconfirmedLeanFixture(side);
+  for(const factor of [.1,1,3]){
+   const candles=input.candles.map((c,i)=>i===input.candles.length-1?{...c,volume:c.volume*factor}:c);
+   const r=analyzeMarket({...input,candles}),p=r.entry_path_diagnostics,m=r.metrics,last=candles.at(-1);
+   assert.equal(r.executable,false);
+   for(const d of ["UP","DOWN"])for(const path of Object.values(p[d])){
+    assert.ok(Object.values(path.checks).every(x=>typeof x==="boolean"));
+    assert.equal(path.passed,Object.values(path.checks).every(Boolean));
+   }
+   assert.equal(p.UP.EARLY.passed||p.UP.DEVELOPING.passed,m.up_early.eligible);
+   assert.equal(p.DOWN.EARLY.passed||p.DOWN.DEVELOPING.passed,m.down_early.eligible);
+   assert.equal(p.UP.FAILED_BREAKDOWN_RECLAIM.passed,m.failed_breakdown_reclaim.eligible);
+   assert.equal(p.DOWN.CONFIRMED_CONTINUATION.passed,m.down_shadow.eligible&&(m.down_break||m.demand_zone_state==="BROKEN_WITH_VOLUME"));
+   assert.equal(p.UP.DEVELOPING.checks["bullish 1m body"],last.close>last.open);
+   assert.equal(p.DOWN.DEVELOPING.checks["bearish 1m body"],last.close<last.open);
+   assert.equal(p.DOWN.DEVELOPING.checks["volume ≥0.65×"],m.volume_ratio!==null&&m.volume_ratio>=.65);
+   assert.equal(p.UP.DEVELOPING.checks["close in upper 45%"],(last.close-last.low)/Math.max(last.high-last.low,1e-9)>=.55);
+   assert.equal(p.DOWN.DEVELOPING.checks["close in lower 45%"],(last.close-last.low)/Math.max(last.high-last.low,1e-9)<=.45);
+  }
+ }
+ const missing=analyzeMarket({candles:[]});assert.equal(missing.entry_path_diagnostics,undefined);assert.equal(paperDirectionFromStrategy(missing),null);
+});
