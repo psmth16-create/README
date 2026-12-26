@@ -14,25 +14,36 @@ const key=(close,ticker)=>"c:"+String(close).padStart(13,"0")+":"+ticker;
 const pendingKey=(when,k)=>"p:"+String(when).padStart(13,"0")+":"+k;
 const iso=t=>new Date(t).toISOString();
 const num=v=>typeof v==="number"&&Number.isFinite(v)?v:null;
-const HEALTH_GRACE=5*MIN, HEALTH_STALE=3*MIN;
+const HEALTH_GRACE=5*MIN, HEALTH_STALE=3*MIN, SCORING_POLICY="FRESH_BOOK_V1", MAX_SCORING_AGE=10000;
 const response=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
 
+export function tapeFailure(snapshot,now=Date.now(),scheduledAt=Math.floor(now/MIN)*MIN){
+ const m=snapshot?.kalshi?.market,open=Date.parse(m?.open_time),close=Date.parse(m?.close_time);
+ if(!snapshot?.kalshi?.ok||!validTicker(m?.ticker)||!Number.isFinite(open)||open%(15*MIN)!==0||close-open!==15*MIN||now<open||now>=close)return "MARKET_UNAVAILABLE";
+ if(!Number.isFinite(scheduledAt)||scheduledAt>now||scheduledAt<open||scheduledAt>=close||now-scheduledAt>2*MIN)return "SCHEDULE_UNVERIFIED";
+ if(snapshot.snapshot_stale===true||snapshot.ok===false||(snapshot.snapshot_status&&snapshot.snapshot_status!=="LIVE"))return "SNAPSHOT_UNAVAILABLE";
+ const started=Date.parse(snapshot.snapshot_started_at),finished=Date.parse(snapshot.timestamp),decision=snapshot.signal?.paper_entry?.decision_at;
+ if(!Number.isFinite(started)||!Number.isFinite(finished)||!Number.isFinite(decision)||started<open||started>finished||finished>decision||decision>now)return "TIMESTAMP_UNVERIFIED";
+ if(now-started>MAX_SCORING_AGE||decision-started>MAX_SCORING_AGE)return "SNAPSHOT_STALE";
+ if(!["UP","DOWN","WAIT","NEUTRAL"].includes(snapshot.signal?.forecast?.bias)||!["UP","DOWN","WAIT"].includes(snapshot.signal?.direction))return "DECISION_UNVERIFIED";
+ return null;
+}
 export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(now/MIN)*MIN){
  const m=snapshot?.kalshi?.market,s=snapshot?.signal||{},f=s.forecast||{},e=s.paper_entry||{};
  const open=Date.parse(m?.open_time),close=Date.parse(m?.close_time),snapshotAt=Date.parse(snapshot?.timestamp);
- // Never assign a missing or expired market to an invented contract.
- if(!snapshot?.kalshi?.ok||!validTicker(m?.ticker)||!Number.isFinite(open)||!Number.isFinite(close)||close-open!==15*MIN||now<open||now>=close||!Number.isFinite(snapshotAt)||snapshotAt>now||now-snapshotAt>MIN)
-  return null;
+ // Never score an unavailable, expired or delayed snapshot as a directional call.
+ if(tapeFailure(snapshot,now,scheduledAt))return null;
  const forecast=dir(f.bias),strategy=dir(s.direction),entry=dir(e.direction);
  const watch=(s.market_flip?.status==="CONFIRMED"?dir(s.market_flip.confirmed_direction):null)||dir(f.live_bias)||(s.market_flip?.status==="WATCH"?dir(s.market_flip.watch_direction):null)||dir(f.short_term_bias)||strategy||forecast;
  // Preserve the actual dashboard eligibility, and independently fail closed when
  // recorded evidence cannot support a hypothetical one-unit quote at this time.
  const buy=Boolean(snapshot.snapshot_stale!==true&&snapshot.snapshot_status!=="UNAVAILABLE"&&snapshot.ok!==false&&e.eligible===true&&entry&&entry===strategy);
- const verified=bookEntry({direction:entry,market:m,orderbook:snapshot.kalshi.orderbook,now,startedAt:Date.parse(snapshot.snapshot_started_at||snapshot.timestamp)});
- const quoteValid=buy&&verified.eligible===true&&[e.bid,e.ask,e.fee].every(Number.isFinite)&&e.bid===verified.bid&&e.ask===verified.ask&&e.fee===verified.fee;
+ const verified=bookEntry({direction:entry,market:m,orderbook:snapshot.kalshi.orderbook,now,startedAt:Date.parse(snapshot.snapshot_started_at)});
+ const bookAt=snapshot.kalshi.orderbook?.observed_at,bookFresh=Number.isFinite(bookAt)&&bookAt>=Date.parse(snapshot.snapshot_started_at)&&bookAt<=e.decision_at&&now-bookAt<=MAX_SCORING_AGE;
+ const quoteValid=buy&&bookFresh&&verified.eligible===true&&[e.bid,e.ask,e.fee].every(Number.isFinite)&&e.bid===verified.bid&&e.ask===verified.ask&&e.fee===verified.fee;
  const attribution=captureDecisionAttribution(snapshot,quoteValid,now);
  const audit_codes=Object.fromEntries(["entry_gate","flip","source_validity"].map(k=>[k,attribution.codes[k]]));
- return {ticker:m.ticker,open,close,decision_at:num(e.decision_at)??now,review_at:num(e.review_at),observed_at:now,snapshot_at:snapshotAt,scheduled_at:Number.isFinite(scheduledAt)?scheduledAt:null,minute:Math.floor(now/MIN)*MIN,
+ return {ticker:m.ticker,open,close,scoring_policy:SCORING_POLICY,snapshot_started_at:Date.parse(snapshot.snapshot_started_at),decision_at:e.decision_at,review_at:num(e.review_at),observed_at:now,snapshot_at:snapshotAt,scheduled_at:Number.isFinite(scheduledAt)?scheduledAt:null,minute:Math.floor(now/MIN)*MIN,
   forecast:forecast||"WAIT",strategy:strategy||"WAIT",decision:quoteValid?"BUY "+entry:watch?"WATCH "+watch:"WAIT",
   eligible:quoteValid,quote_eligible:quoteValid,quote:quoteValid?{bid:e.bid,ask:e.ask,estimated_fee:e.fee,depth:verified.ask_depth,max_ask:verified.max_ask,source:verified.quote_source}:null,
   reason:bounded(e.reason),forecast_reason:bounded(f.reason),setup:bounded(s.setup,80),entry_status:bounded(e.status,60),
@@ -141,7 +152,7 @@ export class PaperDecisionTape{
   try{
    if(path==="/health"&&request.method==="GET"){
     const meta=await store.get("health");
-    return response({...paperTapeHealth(meta,now),indicators:meta?.indicators});
+    return response({...paperTapeHealth(meta,now),indicators:meta?.indicators_v2??meta?.indicators});
    }
    if(path==="/report"&&request.method==="GET"){
     const rows=[...(await store.list({prefix:"c:",start:"c:"+String(now-RETENTION),reverse:true,limit:MAX_CONTRACTS})).values()];
@@ -149,15 +160,20 @@ export class PaperDecisionTape{
     const meta=await store.get("health");
     const buckets=[...(await store.list({prefix:"h:",start:horizonRetentionKey(now),limit:HORIZON_RETENTION_DAYS})).values()];
     return response({ok:true,as_of:iso(now),mode:"PAPER_OBSERVATION_ONLY",retention_days:3,scope:"Scheduled dashboard snapshot, pre-D1 learning/risk gate. No orders or fills. Estimated one-unit entry held to official settlement. Older rows can include listing quotes. Book-only results require rechecked depth and exclude voids. Minute observations are correlated; first-forecast-per-contract is the independent window view.",
-      gap_minutes:gaps.filter(t=>t>=now-RETENTION).length,latest_observation_at:rows[0]?.observations.at(-1)?.observed_at??null,summary:summarize(rows),indicator_health:indicatorSummary(meta?.indicators),exact_horizon_summary:horizonSummary(buckets,meta?.horizons_start_at,now,meta?.attribution_start_at,meta?.late_start_at),
+      scoring_policy:{version:SCORING_POLICY,start_at:Number.isFinite(meta?.strict_start_at)?iso(meta.strict_start_at):null,scope:"New verified snapshot START within 10 seconds, actual decision timestamp, independent book quote only. Prior history retained and mixed aggregates are not directly comparable.",scheduled_attempts:meta?.strict_attempts??null},
+      fresh_book_summary:summarize(rows.filter(r=>r.open>=meta?.strict_start_at).map(r=>({...r,observations:r.observations.filter(o=>o.scoring_policy===SCORING_POLICY)})).filter(r=>r.observations.length)),
+      fresh_book_horizons:{...horizonSummary(buckets.map(b=>b.strict_policy).filter(Boolean),meta?.strict_start_at,now,undefined,meta?.strict_start_at),scope:"FRESH_BOOK_V1 only: verified exact-minute timestamps, normalized book eligibility, official finalized outcome. Entirely unseen and unsettled excluded; missing/late never invented."},
+      gap_minutes:gaps.filter(t=>t>=now-RETENTION).length,latest_observation_at:rows[0]?.observations.at(-1)?.observed_at??null,summary:summarize(rows),indicator_health:indicatorSummary(meta?.indicators_v2??meta?.indicators),legacy_indicator_health:indicatorSummary(meta?.indicators),exact_horizon_summary:horizonSummary(buckets,meta?.horizons_start_at,now,meta?.attribution_start_at,meta?.late_start_at),
       recent_contracts:rows.slice(0,16).map(({pending_key,...r})=>({...r,observations:r.observations.map(o=>({...o,forecast_correct:dir(o.forecast)&&dir(r.result)?o.forecast===r.result:null})),first_quote_eligible_buy:r.observations.find(o=>o.quote_eligible)?(()=>{const o=r.observations.find(o=>o.quote_eligible),correct=dir(r.result)?o.strategy===r.result:null;return {observed_at:o.observed_at,direction:o.strategy,correct,hypothetical_net:correct===null?null:Number(((correct?1:0)-o.quote.ask-o.quote.estimated_fee).toFixed(4))};})():null}))});
    }
    if(request.method!=="POST")return response({ok:false},404);
    const body=await request.json();
    if(path==="/collect"){
     const o=body.observation;
+    if(o&&(!validTicker(o.ticker)||!Number.isFinite(o.close)||!Number.isFinite(o.observed_at)||o.close-o.open!==15*MIN||o.observed_at<o.open||o.observed_at>=o.close||Math.abs(now-o.observed_at)>2*MIN))return response({ok:false,error:"Invalid observation"},400);
     return await store.transaction(async tx=>{
      const meta=await tx.get("health")||{first_attempt_at:now,latest_attempt_at:now,latest_observation_at:null,latest_gap_at:null,observations_recorded:0};
+     if(!Number.isFinite(meta.strict_start_at))meta.strict_start_at=horizonStart(now);
      if(!Number.isFinite(meta.late_start_at))meta.late_start_at=horizonStart(now);
      if(!Number.isFinite(meta.horizons_start_at))meta.horizons_start_at=horizonStart(now);
      if(!Number.isFinite(meta.attribution_start_at))meta.attribution_start_at=horizonStart(now);
@@ -170,16 +186,29 @@ export class PaperDecisionTape{
      // At most 3 days of raw rows; daily aggregates already preserve final results.
      const old=await tx.list({prefix:"c:",end:"c:"+String(now-RETENTION),limit:16});
      for(const [k,r] of old){
-      if(r.open>=meta.horizons_start_at&&r.result===null&&horizonDayKey(r.close)>=horizonRetentionKey(now)){const day=horizonDayKey(r.close),bucket=await tx.get(day)||newHorizonBucket();bucket.expired_unsettled++;await tx.put(day,bucket);}
+      if(r.open>=meta.horizons_start_at&&r.result===null&&horizonDayKey(r.close)>=horizonRetentionKey(now)){
+       const day=horizonDayKey(r.close),bucket=await tx.get(day)||newHorizonBucket();bucket.expired_unsettled++;
+       if(r.open>=meta.strict_start_at&&r.observations.some(o=>o.scoring_policy===SCORING_POLICY)){const strict=bucket.strict_policy??=newHorizonBucket();strict.expired_unsettled++;}
+       await tx.put(day,bucket);
+      }
       if(r.pending_key)await tx.delete(r.pending_key);await tx.delete(k);
      }
      meta.latest_attempt_at=now;
+     // One first scheduled attempt per minute, including true unavailable inputs.
+     // Ignore duplicate/out-of-order retries rather than reweight indicator counts.
+     const scheduled=body.scheduled_at,minute=Number.isFinite(scheduled)?Math.floor(scheduled/MIN)*MIN:null;
+     const isNew=minute!==null&&minute<=now&&now-minute<=2*MIN&&minute>(meta.strict_attempts?.last??-Infinity);
+     if(isNew){
+      const reason=o?null:["MARKET_UNAVAILABLE","SNAPSHOT_UNAVAILABLE","TIMESTAMP_UNVERIFIED","SNAPSHOT_STALE","SCHEDULE_UNVERIFIED","DECISION_UNVERIFIED"].includes(body.failure)?body.failure:"UNKNOWN";
+      const audit={indicators:meta.indicators_v2};recordIndicators(audit,o?.indicators,minute);meta.indicators_v2=audit.indicators;
+      const attempts=meta.strict_attempts??={first:minute,last:minute,accepted:0,unavailable:0,failures:{}};
+      attempts.last=minute;if(o)attempts.accepted++;else{attempts.unavailable++;attempts.failures[reason]=(attempts.failures[reason]??0)+1;}
+     }
      if(!o){
-      meta.latest_gap_at=now;
-      const gaps=(await tx.get("gaps")||[]).filter(t=>t>=now-RETENTION),minute=Math.floor(now/MIN)*MIN;
-      if(!gaps.includes(minute))await tx.put("gaps",[...gaps,minute].slice(-4321));
-     }else{
-      if(!validTicker(o.ticker)||!Number.isFinite(o.close)||!Number.isFinite(o.observed_at)||o.close-o.open!==15*MIN||o.observed_at<o.open||o.observed_at>=o.close||Math.abs(now-o.observed_at)>2*MIN)return response({ok:false,error:"Invalid observation"},400);
+      if(isNew)meta.latest_gap_at=now;
+      const gaps=(await tx.get("gaps")||[]).filter(t=>t>=now-RETENTION);
+      if(isNew&&!gaps.includes(minute))await tx.put("gaps",[...gaps,minute].slice(-4321));
+     }else if(isNew){
       const k=key(o.close,o.ticker),r=await tx.get(k)||{ticker:o.ticker,open:o.open,close:o.close,observations:[],result:null,pending_key:pendingKey(o.close,k)};
       let horizonChanged=false;
       if(r.result===null&&r.open>=meta.horizons_start_at){
@@ -188,7 +217,6 @@ export class PaperDecisionTape{
       }
       if(r.result===null&&!r.observations.some(x=>x.minute===o.minute)&&r.observations.length<16){
        const fresh=!r.observations.length;
-       recordIndicators(meta,o.indicators,o.observed_at);
        r.observations.push(o);r.observations.sort((a,b)=>a.observed_at-b.observed_at);
        await tx.put(k,r);
        if(fresh)await tx.put(r.pending_key,k);
@@ -220,7 +248,11 @@ export class PaperDecisionTape{
        if(Number.isFinite(start)&&r.open>=start&&horizonDayKey(r.close)>=horizonRetentionKey(now)){
         const day=horizonDayKey(r.close),seen="hs:"+r.ticker;
         if(!await tx.get(seen)){
-         const bucket=await tx.get(day)||newHorizonBucket();scoreHorizonContract(bucket,r,{lateStart:meta.late_start_at??Infinity,attribute:Number.isFinite(attributionStart)&&r.open>=attributionStart});await tx.put(day,bucket);
+         const bucket=await tx.get(day)||newHorizonBucket();scoreHorizonContract(bucket,r,{lateStart:meta.late_start_at??Infinity,attribute:Number.isFinite(attributionStart)&&r.open>=attributionStart});
+         if(r.open>=meta.strict_start_at&&r.observations.some(o=>o.scoring_policy===SCORING_POLICY)){
+          const strict=bucket.strict_policy??=newHorizonBucket();scoreHorizonContract(strict,{...r,horizon_observations:Object.fromEntries(Object.entries(r.horizon_observations||{}).filter(([,o])=>o.scoring_policy===SCORING_POLICY))},{lateStart:meta.strict_start_at});
+         }
+         await tx.put(day,bucket);
          await tx.put(seen,day);await tx.put("hx:"+day.slice(2)+":"+r.ticker,seen);
         }
        }
@@ -250,7 +282,7 @@ async function call(env,path,body){
 export async function collectPaperTape(env,snapshot,lookup,now=Date.now(),scheduledAt=Math.floor(now/MIN)*MIN){
  if(!env.PAPER_DECISION_TAPE)return {ok:false,error:"Paper decision tape binding unavailable"};
  try{
-  const data=await call(env,"/collect",{observation:tapeObservation(snapshot,now,scheduledAt)});
+  const data=await call(env,"/collect",{observation:tapeObservation(snapshot,now,scheduledAt),failure:tapeFailure(snapshot,now,scheduledAt),scheduled_at:scheduledAt});
   if(data.due.length){
    const results=await Promise.all(data.due.map(async item=>{
     try{
