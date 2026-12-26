@@ -28,6 +28,7 @@ test("flat calls never count as directional losses and strict DOWN uses the all-
  }
  assert.ok(Object.values(a.directional).some(v=>v.up_activations>0&&v.down_activations>0));assert.ok(r.windows.every(w=>!("indicator_states" in w)),"report keeps only compact counts, not per-window indicator payload");assert.ok(Object.values(a.directional).some(v=>v.status==="ZERO_ACTIVATION_REVIEW"));
  for(const key of ["corrected_divergence_research","corrected_retest_research"]){const v=a.directional[key];assert.ok(v.valid_windows>=200);assert.ok(v.up_activations+v.down_activations>0);assert.equal(v.status,"OBSERVED_ACTIVATION");}assert.match(a.legacy_structure_status,/do not affect trading decisions/);
+ console.log("INDICATOR_ACTIVATION_AUDIT "+JSON.stringify({source:"archived fixture, not live",windows:r.total_windows,indicator_activation:a}));
  const small=backtest15m(fixture.candles.slice(0,480));assert.ok(Object.values(small.indicator_activation.directional).every(v=>v.status==="INSUFFICIENT_SAMPLE"));
 
 });
