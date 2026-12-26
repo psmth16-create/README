@@ -8,7 +8,7 @@ function contract(t=0,result="UP",roc="up",mid=.6){
  const o={open:start,scoring_policy:policy,scheduled_at:scheduled,snapshot_started_at:at-500,snapshot_at:at-499,decision_at:at,observed_at:at+100,forecast:"UP",strategy:"WAIT",
   indicators:{roc3:roc,retest_research:"down",breakout:"conflict",ema1:"neutral",volume:"neutral",atr:"up",book:"up",feeds:"down",unknown:"up"},
   research_features_v1:{version:1,book:{at:at-200,up_mid:mid,down_mid:1-mid,up_spread:.02,down_spread:.02},
-   spot:{coinbase_at:at-200,kraken_at:at-300},candle:{at:scheduled,roc3_bps:2}}};
+   spot:{coinbase_at:at-200,kraken_at:at-300},candle:{at:scheduled,roc3_bps:2,atr14_sma_bps:1,volume_ratio20:1}}};
  return {open:start,result,official_status:"finalized",observations:[o],horizon_observations:{3:horizonCapture(o)}};
 }
 test("exact finalized indicator outcomes, separated states, matched midpoint pair and forward cohort",()=>{
@@ -44,5 +44,6 @@ test("source-invalid indicator states and missing or tied midpoint remain unavai
  assert.equal(r.indicators.roc3.correct,1);assert.equal(r.indicators.roc3.unavailable,1);assert.equal(r.indicators.book.unavailable,1);assert.equal(r.indicators.feeds.unavailable,1);
  assert.equal(r.midpoint_baseline.unavailable,1);assert.equal(r.midpoint_baseline.neutral,1);assert.equal(r.indicators.roc3.paired_midpoint.calls,0);
  assert.equal(sanitizeIndicatorStates("raw",{book:{}}),null);
+ const sparse=sanitizeIndicatorStates({roc3:"up",roc5:"down",atr:"neutral",volume:"neutral"},{candle:{at:open}});assert.equal(sparse.roc3,null);assert.equal(sparse.roc5,null);assert.equal(sparse.atr,null);assert.equal(sparse.volume,null);
  const safe=sanitizeIndicatorStates({book:"private raw",roc3:"up",unknown:"secret"},{});assert.equal(safe.book,null);assert.equal(safe.roc3,null);assert.equal(safe.unknown,undefined);
 });
