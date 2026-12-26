@@ -81,3 +81,50 @@ test("nine frozen Python parity vectors become actual tape forecasts only at the
   assert.equal(tapeObservation(l,later,at,evaluateSnapshotPatternCheckpoint)?.checkpoint_forecast_v1?.status,"LATE");
  }
 });
+
+test("allowlisted unavailable reasons persist, legacy unknown preserved, timing remains separate",()=>{
+ const b={},start=OPEN;
+ const unavailable=(open,h,code)=>{const o=observation(open,h);o.checkpoint_forecast_v1=captureCheckpointForecast({},o,()=>({available:false,unavailable_code:code,reason:"PRIVATE PROVIDER STRING"}));return o;};
+ const contract=(open,o)=>({open,close:open+15*MIN,ticker,result:"UP",official_status:"finalized",observations:[o]});
+ const old=unavailable(OPEN,3,undefined);delete old.checkpoint_forecast_v1.unavailable_reason;
+ scoreCheckpointContract(b,contract(OPEN,old),start);
+ // Simulate pre-reason aggregate schema without changing its unavailable count.
+ delete b.checkpoint_forecast_models[CHECKPOINT_MODEL].horizons[3].unavailable_by_reason;
+ const second=OPEN+15*MIN,fallback=unavailable(second,3,"NON_BINANCE_SOURCE");
+ scoreCheckpointContract(b,contract(second,fallback),start);
+ const third=OPEN+30*MIN,invalid=unavailable(third,3,"https://PRIVATE-PROVIDER");
+ scoreCheckpointContract(b,contract(third,invalid),start);
+ assert.equal(fallback.checkpoint_forecast_v1.unavailable_reason,"NON_BINANCE_SOURCE");
+ assert.equal(invalid.checkpoint_forecast_v1.unavailable_reason,"UNKNOWN");
+ assert.doesNotMatch(JSON.stringify(invalid.checkpoint_forecast_v1),/PRIVATE|http/);
+ const r=checkpointForecastSummary([b],start,OPEN+86400000).horizons[0];
+ assert.equal(r.unavailable,3);assert.equal(r.unavailable_by_reason.NON_BINANCE_SOURCE,1);assert.equal(r.unavailable_by_reason.UNKNOWN,2);
+ assert.equal(Object.values(r.unavailable_by_reason).reduce((a,v)=>a+v,0),r.unavailable);assert.equal(r.all.calls,0);assert.equal(r.all.accuracy,null);
+ const audit=checkpointAuditFor(contract(second,fallback),start),p=audit.horizons[0];
+ assert.equal(p.unavailable_reason,"NON_BINANCE_SOURCE");
+ p.reason="PRIVATE PROVIDER STRING";
+ const clean=sanitizeCheckpointAudit(audit,second,second+15*MIN,fallback.observed_at,fallback.observed_at);
+ assert.equal(clean.horizons[0].unavailable_reason,"NON_BINANCE_SOURCE");assert.equal(clean.horizons[0].reason,undefined);
+ p.unavailable_reason="PRIVATE PROVIDER STRING";
+ assert.equal(sanitizeCheckpointAudit(audit,second,second+15*MIN,fallback.observed_at,fallback.observed_at).horizons[0].unavailable_reason,"UNKNOWN");
+ const o=observation(OPEN,6),exception=captureCheckpointForecast({},o,()=>{throw Error("PRIVATE PROVIDER STRING");});
+ assert.equal(exception.unavailable_reason,"EVALUATOR_EXCEPTION");assert.doesNotMatch(JSON.stringify(exception),/PRIVATE/);
+ const late={...o,snapshot_started_at:o.snapshot_started_at+MIN,snapshot_at:o.snapshot_at+MIN,decision_at:o.decision_at+MIN,observed_at:o.observed_at+MIN};
+ assert.equal(captureCheckpointForecast({},late,()=>{throw Error("should not evaluate")}).unavailable_reason,undefined);
+});
+test("all three exact checkpoint families distinguish source fallback, latest boundary and exact optional fields without changing validity",()=>{
+ const vectors=JSON.parse(fs.readFileSync(new URL("./fixtures/pattern/pattern-portable-v1.json",import.meta.url)));
+ for(const v of vectors.vectors){
+  const at=v.market.open_ts*1000+v.elapsed*MIN,now=at+1000,iso=t=>new Date(t).toISOString();
+  const s={snapshot_started_at:iso(now-500),timestamp:iso(now-499),kalshi:{ok:true,market:{ticker:v.market.ticker,open_time:iso(v.market.open_ts*1000),close_time:iso(v.market.close_ts*1000),floor_strike:v.market.strike}},candles:{ok:true,source:"Binance BTCUSDT 1-minute klines via api.binance.us",latest_completed_at:iso(at),series:structuredClone(v.candles)},signal:{direction:"WAIT",forecast:{bias:"NEUTRAL"},paper_entry:{eligible:false,direction:null,decision_at:now-100}}};
+  const o=tapeObservation(s,now,at,evaluateSnapshotPatternCheckpoint);assert.equal(o.checkpoint_forecast_v1.status,"CAPTURED");assert.equal(o.checkpoint_forecast_v1.unavailable_reason,undefined);
+  const fallback={...s,candles:{...s.candles,source:"Kraken XBT/USD 1-minute OHLC"}},missingBoundary={...s,candles:{...s.candles,latest_completed_at:iso(at-MIN)}},missingHistory={...s,candles:{...s.candles,series:s.candles.series.slice(1)}};
+  const missingFlow=structuredClone(s);delete missingFlow.candles.series[10].takerQuoteVolume;
+  const missingSource={...s,candles:{...s.candles,ok:false}};
+  for(const [bad,code] of [[fallback,"NON_BINANCE_SOURCE"],[missingBoundary,"LATEST_CLOSED_MINUTE_UNVERIFIED"],[missingHistory,"CANDLE_HISTORY_UNAVAILABLE"],[missingFlow,"CANDLE_FLOW_FIELDS_UNAVAILABLE"],[missingSource,"CANDLE_SOURCE_UNAVAILABLE"]]){
+   const p=captureCheckpointForecast(bad,o,evaluateSnapshotPatternCheckpoint);assert.equal(p.status,"UNAVAILABLE");assert.equal(p.unavailable_reason,code);assert.equal(p.direction,undefined);assert.equal(p.reason,undefined);
+  }
+  const stale={...o,observed_at:o.snapshot_started_at+10001};
+  const p=captureCheckpointForecast(s,stale,evaluateSnapshotPatternCheckpoint);assert.equal(p.status,"UNVERIFIED");assert.equal(p.unavailable_reason,undefined);
+ }
+});
