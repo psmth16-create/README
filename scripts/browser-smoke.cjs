@@ -110,7 +110,7 @@ async function authVisualScenario(){
      const table=page.locator("#indicatorOutcomeRows");
      await page.waitForFunction(()=>document.querySelector("#indicatorOutcomeRows tr"));
      assert.deepEqual(await table.locator("tr").first().locator("td").allTextContents(),["roc3","2/2 · 100.0% · small n","0/1 · 0.0% · small n","66.7% / 60.0%","0 / 0 / 0","2 / 1 (3 matched)"]);
-     assert.deepEqual(await table.locator("xpath=..").locator("th").allTextContents(),["Indicator","UP right/wrong","DOWN right/wrong","Accuracy / coverage","Flat / both / N/A","Paired right: indicator / midpoint"]);
+     assert.deepEqual(await table.locator("xpath=..").locator("th").allTextContents(),["Indicator","UP correct/total · rate","DOWN correct/total · rate","Accuracy / coverage","Flat / both / N/A","Paired right: indicator / midpoint"]);
      assert.doesNotMatch(await table.textContent(),/net|profit|\$/i);
      assert.match(await page.locator("#indicatorOutcomeStatus").textContent(),/5 finalized observed windows · 3 captured \/ 1 missing \/ 1 late \/ 0 unverified/);
      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"expanded indicator table does not overflow page");
