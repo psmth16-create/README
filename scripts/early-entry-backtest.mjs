@@ -104,6 +104,6 @@ const report = {
   candidates: Object.fromEntries(candidates.map(key => [key, {
     all: stats(results,key), training: stats(train,key), untouched_holdout: stats(holdout,key)
   }])),
-  warning: "BTC spot proxy: first and last 1m typical prices approximate the contract opening/settlement minute averages but are not official BRTI observations. No historical Kalshi quotes, spreads, fees, slippage or fills are included."
+  warning: "BTC spot proxy: first and last 1m typical prices approximate the contract opening/settlement minute averages but are not official BRTI observations. FLAT calls count as incorrect in this conservative early-entry spot-proxy metric (unlike the website directional-only report). No historical Kalshi quotes, spreads, fees, slippage or fills are included."
 };
 console.log("EARLY_ENTRY_HISTORICAL_BACKTEST " + JSON.stringify(report));
