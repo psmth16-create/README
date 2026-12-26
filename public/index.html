@@ -1411,6 +1411,14 @@ function closeManualTrade(id){
  manualFocusId=trade.id;manualReceiptKey=null;$("manualOrderForm").open=true;resetManualOrderSelection();if(saveManualTrades())manualNote("Cashed out "+money((plan.exit-plan.exitFee)*trade.qty)+" at "+price(plan.exit)+" · net P/L "+(plan.pnl>=0?"+":"−")+money(Math.abs(plan.pnl))+".","success");
  renderManualSimulator();
 }
+// Saved older practice positions may not contain closeTime. Only a fresh,
+// distinct active contract plus a matching finalized result can recover them.
+function manualSettlementDue(trade,now,grace=0){
+ const close=Date.parse(trade?.closeTime);
+ if(Number.isFinite(close))return close<=now-grace;
+ const m=manualMarket,open=Date.parse(m?.open_time),end=Date.parse(m?.close_time);
+ return /^KXBTC15M-[A-Z0-9-]+$/i.test(trade?.ticker||"")&&/^KXBTC15M-[A-Z0-9-]+$/i.test(m?.ticker||"")&&m.ticker!==trade.ticker&&Number.isFinite(open)&&Number.isFinite(end)&&open<=now&&end>now&&Number.isFinite(manualQuoteAt)&&manualQuoteAt<=now+2000&&now-manualQuoteAt<=MANUAL_FRESH_MS;
+}
 async function settleManualTrade(id,automatic=false){
  const trade=manualTrades.find(t=>t.id===id&&t.status==="OPEN");if(!trade)return;
  const ticker=trade.ticker,now=Date.now();
@@ -1421,8 +1429,9 @@ async function settleManualTrade(id,automatic=false){
  try{
   const data=await lookupOfficialMarketResult(ticker);
   const result=String(data.result||"").toLowerCase(),status=String(data.status||"").toLowerCase();
-  if(!["yes","no","void"].includes(result)||status!=="finalized"){if(!automatic)manualNote("Official result is not published yet. Position remains open.","warn");return;}
-  const completed=manualTrades.filter(t=>t.ticker===ticker&&t.status==="OPEN"&&Date.parse(t.closeTime)<=now);
+  if(data?.ok!==true||data.ticker!==ticker||!["yes","no","void"].includes(result)||status!=="finalized"){if(!automatic)manualNote("Matching finalized result is not published yet. Position remains open.","warn");return;}
+  const completed=manualTrades.filter(t=>t.ticker===ticker&&t.status==="OPEN"&&manualSettlementDue(t,Date.now()));
+  if(!completed.length){if(!automatic)manualNote("Waiting for verified contract close or rollover. Position remains open.","warn");return;}
   const outcome=result==="yes"?"UP":result==="no"?"DOWN":"VOID";
   for(const t of completed){const settled=manualSettlePlan(t,result);Object.assign(t,{status:"SETTLED",result:outcome,won:settled.won,pnl:settled.pnl,closedAt:data.settlement_ts||new Date().toISOString(),closeReason:"Official settlement "+outcome});}
   if(completed.length){if(!manualFocusId||completed.some(t=>t.id===manualFocusId)){manualFocusId=completed.at(-1).id;manualReceiptKey=null;$("manualOrderForm").open=true;resetManualOrderSelection();}}if(completed.length&&saveManualTrades()){const pnl=completed.reduce((a,t)=>a+t.pnl,0);manualNote("Official "+outcome+" settlement recorded for "+completed.length+" practice position(s): "+(pnl>=0?"+":"")+money(pnl)+" net.","success");}
@@ -1433,7 +1442,7 @@ function autoSettleManualDue(){
  if(document.visibilityState==="hidden")return;
  const due=new Map(),now=Date.now();
  for(const t of manualTotals().open){
-  const close=Date.parse(t.closeTime),expired=Number.isFinite(close)?close<=now-3000:!!manualMarket?.ticker&&manualMarket.ticker!==t.ticker;
+  const expired=manualSettlementDue(t,now,3000);
   if(expired&&!manualSettlementBusy.has(t.ticker)&&now-(manualSettlementChecked.get(t.ticker)||0)>=60000)due.set(t.ticker,t.id);
  }
  for(const id of [...due.values()].slice(0,3))settleManualTrade(id,true);

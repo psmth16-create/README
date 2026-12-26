@@ -169,6 +169,24 @@ test('official settlement reopens current order, clears prior selection and perm
  ctx.manualSelectedTicker=market.ticker;ctx.manualSelectedDirection='UP';ctx.openManualTrade();assert.equal(ctx.manualTrades.length,1);
  ctx.manualSelectedTicker=m2.ticker;ctx.manualSelectedDirection='DOWN';ctx.openManualTrade();assert.equal(ctx.manualTrades.length,2);assert.equal(ctx.manualTrades[1].ticker,m2.ticker);assert.equal(ctx.manualTrades[1].direction,'DOWN');assert.equal(ctx.manualTrades[1].status,'OPEN');
 });
+test('legacy practice positions recover only after matching finalized result and verified rollover',async()=>{
+ const t={id:'legacy',ticker:market.ticker,direction:'DOWN',status:'OPEN',qty:2,entry:.41,entryFee:.02};
+ const invalid={...t,id:'invalid',closeTime:'unknown'};
+ const future={...t,id:'future',closeTime:new Date(now+600000).toISOString()};
+ const other={...t,id:'other',ticker:'KXBTC15M-UNRELATED'};
+ const nodes={manualOrderForm:{open:false}};
+ const next={...market,ticker:'KXBTC15M-NEXT-03'};
+ let result={ok:true,ticker:market.ticker,status:'determined',result:'no'},saves=0;
+ const ctx=vm.createContext({Date,Math,Number,Map,Set,MANUAL_FRESH_MS:10000,money:n=>String(n),$:id=>nodes[id],manualTrades:[t,invalid,future,other],manualFocusId:t.id,manualReceiptKey:null,manualMarket:next,manualQuoteAt:Date.now(),manualSettlementBusy:new Map(),manualSettlementChecked:new Map(),manualSettlePlan,lookupOfficialMarketResult:async()=>result,saveManualTrades:()=>{saves++;return true;},manualNote:()=>{},renderManualSimulator:()=>{},resetManualOrderSelection:()=>{}});
+ vm.runInContext(extract('function manualSettlementDue(','function autoSettleManualDue('),ctx);
+ await ctx.settleManualTrade(t.id);assert.equal(t.status,'OPEN');
+ result={...result,status:'finalized',ticker:'KXBTC15M-WRONG'};await ctx.settleManualTrade(t.id);assert.equal(t.status,'OPEN');
+ result={...result,ticker:market.ticker};ctx.manualMarket=market;await ctx.settleManualTrade(t.id);assert.equal(t.status,'OPEN');
+ ctx.manualMarket=next;ctx.manualQuoteAt=Date.now()-11000;await ctx.settleManualTrade(t.id);assert.equal(t.status,'OPEN');
+ ctx.manualQuoteAt=Date.now();ctx.manualMarket={...next,open_time:new Date(now+100000).toISOString()};await ctx.settleManualTrade(t.id);assert.equal(t.status,'OPEN');
+ ctx.manualMarket=next;await ctx.settleManualTrade(t.id);
+ assert.equal(t.status,'SETTLED');assert.equal(t.won,true);assert.equal(invalid.status,'SETTLED');assert.equal(future.status,'OPEN');assert.equal(other.status,'OPEN');assert.equal(t.closeTime,undefined);assert.equal(invalid.closeTime,'unknown');assert.equal(saves,1);assert.equal(nodes.manualOrderForm.open,true);
+});
 test('current-order readiness rejects invalid contract or missing book, and rollover resets side without deleting history',()=>{
  const nodes={manualEntryPrice:{value:'62'},manualLimitEnabled:{checked:true},manualOrderForm:{open:false}};
  const ctx=vm.createContext({Date,Math,Number,Map,Set,manualTopDepth,$:id=>nodes[id],manualActiveTicker:market.ticker,manualFocusId:'old',manualReceiptKey:'old:OPEN',manualSelectedDirection:'UP',manualSelectedTicker:market.ticker,manualLimitEdited:true,manualTrades:[{id:'old'}],manualNote:()=>{}});

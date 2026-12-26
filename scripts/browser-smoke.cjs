@@ -229,7 +229,8 @@ async function scenario(owner, viewport) {
       // Reopen the saved position in the next window without a 15-minute wall-clock wait.
       await page.evaluate(()=>{
         const key="btcManualPaperTradesV1",rows=JSON.parse(localStorage.getItem(key)),trade=rows.at(-1);
-        for(const k of ["openedAt","quoteAt","closeTime"])trade[k]=new Date(Date.parse(trade[k])-900000).toISOString();
+        for(const k of ["openedAt","quoteAt"])trade[k]=new Date(Date.parse(trade[k])-900000).toISOString();
+        delete trade.closeTime; // legacy saved practice position, no fabricated close time
         localStorage.setItem(key,JSON.stringify(rows));
       });
       market.ticker="KXBTC15M-FIXTURE-02";market.floor_strike=90075;coreMode="no-book";
@@ -244,7 +245,7 @@ async function scenario(owner, viewport) {
       finalStatus="finalized";coreMode="good";
       await page.reload({waitUntil:"domcontentloaded"});
       await page.waitForFunction(()=>manualTrades.at(-1)?.status==="SETTLED");
-      assert.ok(await page.evaluate(()=>manualTrades.at(-1).won&&manualTrades.at(-1).pnl>0));
+      assert.ok(await page.evaluate(()=>manualTrades.at(-1).won&&manualTrades.at(-1).pnl>0&&manualTrades.at(-1).closeTime===undefined));
       await page.click("#chartBuyDown");
       await page.click("#manualOpenTrade");
       await page.waitForFunction(()=>!document.querySelector("#manualFocusSell").disabled);
