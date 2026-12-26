@@ -20,4 +20,13 @@ test("flat calls never count as directional losses and strict DOWN uses the all-
  assert.ok([...forecast,...mom,...r.windows].some(t=>["UP","DOWN"].includes(t.direction)&&t.outcome==="FLAT"),"fixture must exercise directional calls on FLAT outcomes");
  assert.equal(r.strict_down_shadow.flat_calls,r.strict_down_shadow.coverage.flat_calls);
  assert.match(r.outcome_deadband,/excluded from overall and per-side directional accuracy/);
+ const a=r.indicator_activation;assert.equal(a.minimum_valid_windows,200);assert.match(a.method,/not by itself proof/);
+ for(const [k,v] of Object.entries(a.directional)){
+  assert.equal(v.observed_windows,r.total_windows);assert.equal(v.valid_windows+v.missing_windows,r.total_windows);assert.equal(v.up_activations+v.down_activations-v.conflicting_activations+v.neutral_windows,v.valid_windows);
+  const active=v.up_activations+v.down_activations-v.conflicting_activations;
+  assert.equal(v.status,v.valid_windows<200?"INSUFFICIENT_SAMPLE":active===0?"ZERO_ACTIVATION_REVIEW":"OBSERVED_ACTIVATION");
+ }
+ assert.ok(Object.values(a.directional).some(v=>v.up_activations>0&&v.down_activations>0));assert.ok(r.windows.every(w=>!("indicator_states" in w)),"report keeps only compact counts, not per-window indicator payload");assert.ok(Object.values(a.directional).some(v=>v.status==="ZERO_ACTIVATION_REVIEW"));
+ const small=backtest15m(fixture.candles.slice(0,480));assert.ok(Object.values(small.indicator_activation.directional).every(v=>v.status==="INSUFFICIENT_SAMPLE"));
+
 });
