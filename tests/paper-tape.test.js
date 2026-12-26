@@ -95,6 +95,7 @@ test("tape health is one-row metadata only; empty/grace/gap/stale/failure and du
   await collectPaperTape(env,null,async()=>({}));assert.equal((await readPaperTapeHealth(env)).status,"COLLECTING");
   now+=6*MIN;assert.equal((await readPaperTapeHealth(env)).status,"EMPTY");
   // First gap for this minute remains unavailable; do not rewrite a scored observation on retry.
+  await collectPaperTape(env,null,async()=>({}));
   await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));assert.equal((await readPaperTapeHealth(env)).status,"EMPTY");
   now+=MIN;await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));
   const h=await readPaperTapeHealth(env);assert.equal(h.status,"HEALTHY");assert.equal(h.observations_recorded,1);assert.equal(h.latest_observation_at,now);
