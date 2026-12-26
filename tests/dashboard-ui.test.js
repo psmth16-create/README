@@ -574,3 +574,20 @@ test("WATCH DOWN distinguishes forecast-only and pressure, displays actual faile
  const buy=ctx.renderDecisionFields({...wait,direction:"UP",paper_entry:{eligible:true,direction:"UP",ask:.62}},f,opts);assert.equal(buy.actionLabel,"BUY UP");assert.equal(buy.entryLabel,"ENTER NOW");assert.equal(buy.forecastLabel,"DOWN");
  ctx.renderDecisionFields(wait,f,{...opts,fresh:false});assert.equal(nodes.entryHint.textContent,"Fresh quote required");
 });
+
+
+test('owner scanner reads only fresh verified existing decisions and reports actual settled sample',()=>{
+ const ctx=vm.createContext({Date,Math,Number,decisionPresentation:context.decisionPresentation,manualExecutableQuote,price:n=>String(n)});
+ vm.runInContext(extract('function validMarketWindow(','function snapshotFresh(')+extract('function ownerScannerScore(','let ownerScannerStarted='),ctx);
+ const quote={yes_bids_top:[[.59,20]],yes_asks_top:[[.62,20]],no_bids_top:[[.38,20]],no_asks_top:[[.41,20]],observed_at:now};
+ const m={...market,floor_strike:90000},forecast={bias:'UP',reason:'Fixture trend'},signal={direction:'UP',paper_entry:{eligible:true,direction:'UP',ask:.62},forecast,metrics:{volume_ratio:1.2},reasons:['Fixture volume confirmed']};
+ const input={owner:true,started:true,market:m,signal,forecast,book:quote,quoteAt:now,deviceNow:now,now,ageMs:100,stale:false};
+ assert.equal(ctx.ownerScannerPresentation({...input,owner:false}),null);
+ assert.equal(ctx.ownerScannerPresentation({...input,started:false}).status,'Ready to scan');
+ const v=ctx.ownerScannerPresentation(input);assert.equal(v.action,'BUY UP');assert.equal(v.forecast,'UP');assert.equal(v.target,90000);assert.match(v.evidence.join(' '),/Volume ratio: 1.20×/);assert.match(v.actionHint,/no order/);
+ for(const x of [{...input,ageMs:10001},{...input,stale:true},{...input,market:{...m,close_time:new Date(now-1).toISOString()}},{...input,market:{...m,floor_strike:null}}]){const v=ctx.ownerScannerPresentation(x);assert.equal(v.status,'Data unavailable');assert.equal(v.action,'NO ENTRY');assert.equal(v.forecast,'—');assert.equal(v.ticker,'Awaiting active contract');assert.equal(v.evidence.length,0);}
+ for(const x of [{...input,book:null},{...input,quoteAt:now-11000},{...input,signal:{...signal,paper_entry:{...signal.paper_entry,ask:.58}}},{...input,now:Date.parse(m.close_time)-30000,deviceNow:now}])assert.equal(ctx.ownerScannerPresentation(x).action,'NO ENTRY');
+ const neutral=ctx.ownerScannerPresentation({...input,signal:{direction:'WAIT',paper_entry:{status:'NO_DIRECTION',eligible:false,reason:'No confirmed technical setup'}},forecast:{bias:'NEUTRAL'}});assert.equal(neutral.action,'NO ENTRY');assert.match(neutral.reason,/No confirmed technical setup/);
+ const rows=[{status:'RESOLVED',won:1},{status:'RESOLVED',won:false},{status:'RESOLVED',won:null},{status:'PENDING',won:1},{status:'VOID',won:true}];
+ const score=ctx.ownerScannerScore(rows,now,'SETTLEMENT VERIFIED');assert.equal(score.value,'50.0%');assert.match(score.scope,/1\/2 correct.*latest reported paper calls/);assert.match(ctx.ownerScannerScore(rows,now,'LAST VERIFIED · STALE').scope,/last verified/);assert.equal(ctx.ownerScannerScore(rows,null,'TRACKING UNAVAILABLE').value,'—');assert.equal(ctx.ownerScannerScore([],now,'SETTLEMENT VERIFIED').value,'—');
+});
