@@ -6,6 +6,8 @@ preview_urls = false
 # Owner-authorized private display only; the raw entitled CF route remains disabled.
 [vars]
 KALSHI_PUBLIC_REFERENCE_ENABLED = "true"
+# Owner-authorized one-shot 48-hour public Coinbase trial; durable cap/expiry, no retries.
+COINBASE_FLOW_TRIAL_ENABLED = "true"
 
 [secrets]
 required = ["ADMIN_PASSWORD", "AUTH_SECRET", "MONITOR_TOKEN"]
