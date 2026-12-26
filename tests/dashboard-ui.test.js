@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {createHash} from 'node:crypto';
+import {INDICATOR_KEYS} from '../src/indicator-health.js';
 const html=fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
 const script=html.slice(html.lastIndexOf('<script>')+8,html.lastIndexOf('</script>'));
 const context=vm.createContext({Date,Number,Math,Map,Set,price:n=>String(n),money:n=>String(n)});
@@ -594,4 +595,13 @@ test('owner scanner reads only fresh verified existing decisions and reports act
  assert.match(html,/EXISTING STRATEGY · PAPER REFERENCE/);assert.match(html,/Independent scanner model<\/span><b>Training · not validated yet/);
  const rows=[{status:'RESOLVED',won:1},{status:'RESOLVED',won:false},{status:'RESOLVED',won:null},{status:'PENDING',won:1},{status:'VOID',won:true}];
  const score=ctx.ownerScannerScore(rows,now,'SETTLEMENT VERIFIED');assert.equal(score.value,'50.0%');assert.match(score.scope,/1\/2 correct.*latest reported paper calls/);assert.match(ctx.ownerScannerScore(rows,now,'LAST VERIFIED · STALE').scope,/last verified/);assert.equal(ctx.ownerScannerScore(rows,null,'TRACKING UNAVAILABLE').value,'—');assert.equal(ctx.ownerScannerScore([],now,'SETTLEMENT VERIFIED').value,'—');
+});
+
+test('scanner indicator table uses all whitelist states and historical correct/total, never invented live confidence',()=>{
+ const ctx=vm.createContext({Date,Math,Number});vm.runInContext(extract('const SCANNER_INDICATOR_LABELS=','let latestScannerIndicatorStates='),ctx);
+ const field={version:1,status:'AVAILABLE',ticker:market.ticker,decision_at:now,states:{ema1:'up',ema3:'down',ema5:'neutral',ema15:'conflict',volume:'neutral',atr:'up',unknown:'up'}};
+ const data={ok:true,indicator_outcomes_v1:{version:1,status:'FORWARD_ONLY',as_of:new Date(now).toISOString(),finalized:6,captured:4,indicators:{ema1:{by_direction:{UP:{correct:3,wrong:1,calls:4,accuracy:.99},DOWN:{correct:0,wrong:0,calls:0}}},ema3:{by_direction:{DOWN:{correct:1,wrong:1,calls:2}}},ema5:{by_direction:{UP:{correct:10,wrong:0,calls:10}}}}}};
+ const history=ctx.scannerIndicatorHistory(data),v=ctx.scannerIndicatorRows(field,market,true,now,history);assert.deepEqual(Array.from(v.rows,x=>x.key),INDICATOR_KEYS);assert.equal(v.rows.length,22);assert.equal(v.rows[0].state,'up');assert.equal(v.rows[0].up,'3/4 · 75.0% · small n');assert.equal(v.rows[0].down,'—');assert.equal(v.rows[1].down,'1/2 · 50.0% · small n');assert.equal(v.rows[2].up,'—');assert.equal(v.rows[3].state,'conflict');assert.equal(v.rows.find(x=>x.key==='volume').state,'input');assert.equal(v.rows.find(x=>x.key==='volume').up,'Input only');assert.equal(v.rows.find(x=>x.key==='atr').state,'unavailable');
+ for(const [f,fresh,n] of [[field,false,now],[field,true,now+10001],[{...field,ticker:'KXBTC15M-WRONG'},true,now]]){const stale=ctx.scannerIndicatorRows(f,market,fresh,n,history);assert.ok(stale.rows.every(x=>x.state==='unavailable'));assert.equal(stale.rows[0].up,'3/4 · 75.0% · small n');}
+ assert.equal(ctx.scannerIndicatorHistory({ok:false}),null);assert.match(html,/Independent scanner checkpoints: training; no directional call until validated/);for(const t of ['12m','9m','6m'])assert.ok(html.includes('<b>'+t+'</b><small>Not validated</small>'));
 });

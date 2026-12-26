@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {captureResearchFeatures} from "../src/tape-features.js";
 import {tapeObservation} from "../src/paper-tape.js";
+import {ownerIndicatorView} from "../src/owner-indicator-view.js";
+import {INDICATOR_KEYS,indicatorSample} from "../src/indicator-health.js";
+import {sanitizeIndicatorStates} from "../src/indicator-outcomes.js";
+import {sanitizeResearchFeatures} from "../src/tape-features.js";
 import {bookEntry} from "../src/market-integrity.js";
 const MIN=60000,open=Date.parse("2026-12-25T20:00:00Z"),now=open+2*MIN+5000,decision=now-500,start=now-3000,cutoff=open+2*MIN;
 const iso=t=>new Date(t).toISOString();
@@ -43,4 +47,11 @@ test("missing, delayed, future, partial and fractional observations stay explici
  assert.deepEqual(captureResearchFeatures(partial,now).candle,captureResearchFeatures(fixture(),now).candle);
  partial.candles.latest_completed_at=iso(cutoff+MIN);assert.equal(captureResearchFeatures(partial,now).candle,null);
  const stale=fixture();stale.snapshot_started_at=iso(now-10001);assert.equal(captureResearchFeatures(stale,now),null);
+});
+
+test("owner live indicator view uses the exact whitelisted source-valid outcome states without storage",()=>{
+ const s=fixture();s.snapshot_status="LIVE";s.signal.metrics={...s.signal.metrics,ema9_1m:10,ema21_1m:9,rsi_1m:45,rsi_5m:50,macd_1m:{histogram:2},up_break:true,down_break:true,volume_ratio:2,atr_1m:5,orderbook_imbalance:.2,spot_feed_check_enabled:true,healthy_spot_feeds:2,spot_spread_pct:.01};s.signal.forecast={...s.signal.forecast,roc_3m_pct:1,roc_5m_pct:-1,live_move_pct:-1};
+ const v=ownerIndicatorView(s,now),features=sanitizeResearchFeatures(captureResearchFeatures(s,now),{start,decision,observed:now});assert.equal(v.status,"AVAILABLE");assert.deepEqual(Object.keys(v.states),INDICATOR_KEYS);assert.deepEqual(v.states,sanitizeIndicatorStates(indicatorSample(s.signal),features));assert.equal(v.states.ema1,"up");assert.equal(v.states.rsi1,"down");assert.equal(v.states.rsi5,"neutral");assert.equal(v.states.breakout,"conflict");assert.equal(v.states.volume,"neutral");assert.equal(v.states.atr,"neutral");
+ const bad=structuredClone(s);bad.kalshi.orderbook.observed_at=decision+1;bad.candles.latest_completed_at=iso(cutoff+MIN);const b=ownerIndicatorView(bad,now);assert.equal(b.states.book,null);assert.equal(b.states.ema1,null);assert.equal(b.states.volume,null);
+ for(const x of [{...s,snapshot_status:"STALE"},{...s,snapshot_stale:true},{...s,snapshot_started_at:iso(now-11000)}]){const v=ownerIndicatorView(x,now);assert.equal(v.status,"UNAVAILABLE");assert.ok(Object.values(v.states).every(x=>x===null));}
 });

@@ -181,6 +181,12 @@ export class PaperDecisionTape{
     const meta=await store.get("health");
     return response({...paperTapeHealth(meta,now),indicators:meta?.indicators_v2??meta?.indicators});
    }
+   // Owner scanner projection: aggregate buckets only; no contract-row scan.
+   if(path==="/indicator-outcomes"&&request.method==="GET"){
+    const meta=await store.get("health");
+    const buckets=[...(await store.list({prefix:"h:",start:horizonRetentionKey(now),limit:HORIZON_RETENTION_DAYS})).values()];
+    return response({ok:true,indicator_outcomes_v1:indicatorOutcomeSummary(buckets,meta?.indicator_outcomes_start_at,now)});
+   }
    if(path==="/report"&&request.method==="GET"){
     const rows=[...(await store.list({prefix:"c:",start:"c:"+String(now-RETENTION),reverse:true,limit:MAX_CONTRACTS})).values()];
     const gaps=await store.get("gaps")||[];
@@ -329,6 +335,9 @@ export async function collectPaperTape(env,snapshot,lookup,now=Date.now(),schedu
   }
   return {ok:true};
  }catch(e){return {ok:false,error:String(e.message||e)};}
+}
+export async function readPaperTapeIndicatorOutcomes(env){
+ try{return await call(env,"/indicator-outcomes");}catch{return {ok:false,error:"Verified indicator outcomes unavailable."};}
 }
 export async function readPaperTape(env){
  try{return await call(env,"/report");}catch{return {ok:false,error:"Independent paper tape unavailable; no observation assumed."};}
