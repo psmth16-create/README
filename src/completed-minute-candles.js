@@ -32,7 +32,7 @@ export function verifyCompletedCandles(rows,normalize,minute,minimum){
  if(candles.length<minimum||candles.at(-1)?.time!==minute-MINUTE||candles.some((c,i)=>i>0&&c.time!==candles[i-1].time+MINUTE))throw Error("Exact latest closed minute or contiguous candle history unavailable.");
  return Object.freeze(candles.map(c=>Object.freeze(c)));
 }
-export function createCompletedMinuteReader({clock=Date.now}={}){
+export function createCompletedMinuteReader({clock=()=>Date.now()}={}){
  const slots=new Map();
  return async function read({source,limit,minimum,load,normalize}){
   if(typeof source!=="string"||!source||!Number.isInteger(limit)||limit<minimum||minimum<1)throw Error("Invalid completed candle request.");
