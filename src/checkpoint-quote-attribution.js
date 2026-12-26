@@ -33,7 +33,11 @@ function sanitizedCapture(p,o,h){
  return {...status(h,"CAPTURED"),source:SOURCE,scheduled_at:o.scheduled_at,snapshot_started_at:o.snapshot_started_at,snapshot_at:o.snapshot_at,decision_at:o.decision_at,observed_at:o.observed_at,book_at:p.book_at,sides:quoted};
 }
 export function captureCheckpointQuote(snapshot,o){
- const h=checkpointObservationHorizon(o);if(h===null)return null;
+ const h=checkpointObservationHorizon(o);return h===null?null:captureExactMinuteQuote(snapshot,o,h);
+}
+// Research-only quote observation at a specified scheduled minute; no new fetch.
+export function captureExactMinuteQuote(snapshot,o,h){
+ if(!Number.isInteger(h)||h<0||h>=15||Math.floor((o?.scheduled_at-o?.open)/60000)!==h)return null;
  const timing=checkpointObservationTiming(o,h);if(timing!=="CAPTURED")return status(h,timing);
  const m=snapshot?.kalshi?.market,book=snapshot?.kalshi?.orderbook,at=book?.observed_at;
  if(snapshot?.kalshi?.ok!==true||m?.ticker!==o.ticker||Date.parse(m.open_time)!==o.open||Date.parse(m.close_time)!==o.close||!freshBook(at,o))return status(h,"UNAVAILABLE");
@@ -124,3 +128,5 @@ export function sanitizeCheckpointQuoteAudit(a,open,close,firstObserved,lastObse
   return sanitizedCapture(p,{open,scoring_policy:"FRESH_BOOK_V1",scheduled_at:p.scheduled_at,snapshot_started_at:p.snapshot_started_at,snapshot_at:p.snapshot_at,decision_at:p.decision_at,observed_at:p.observed_at},h);
  })};
 }
+
+export {sanitizedCapture as sanitizeExactMinuteQuote};
