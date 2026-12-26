@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {scoreIndicatorContract,indicatorOutcomeSummary,sanitizeIndicatorStates} from "../src/indicator-outcomes.js";
+import {PaperDecisionTape} from "../src/paper-tape.js";
 import {horizonCapture} from "../src/tape-horizons.js";
 const MIN=60000,open=Date.parse("2026-12-25T20:00:00Z"),policy="FRESH_BOOK_V1";
 function contract(t=0,result="UP",roc="up",mid=.6){
@@ -46,4 +47,10 @@ test("source-invalid indicator states and missing or tied midpoint remain unavai
  assert.equal(sanitizeIndicatorStates("raw",{book:{}}),null);
  const sparse=sanitizeIndicatorStates({roc3:"up",roc5:"down",atr:"neutral",volume:"neutral"},{candle:{at:open}});assert.equal(sparse.roc3,null);assert.equal(sparse.roc5,null);assert.equal(sparse.atr,null);assert.equal(sparse.volume,null);
  const safe=sanitizeIndicatorStates({book:"private raw",roc3:"up",unknown:"secret"},{});assert.equal(safe.book,null);assert.equal(safe.roc3,null);assert.equal(safe.unknown,undefined);
+});
+
+test("scanner indicator outcome projection reads aggregate buckets only, never raw contract rows",async()=>{
+ const bucket={};scoreIndicatorContract(bucket,contract(0,"UP","up",.6),open);const reads=[];
+ const tape=new PaperDecisionTape({storage:{get:async key=>{reads.push(key);assert.equal(key,"health");return {indicator_outcomes_start_at:open};},list:async options=>{reads.push(options.prefix);assert.equal(options.prefix,"h:");assert.equal(options.limit,30);return new Map([["h:fixture",bucket]]);}}});
+ const response=await tape.fetch(new Request("https://paper-tape.internal/indicator-outcomes")),data=await response.json();assert.equal(response.status,200);assert.equal(data.ok,true);assert.equal(data.indicator_outcomes_v1.indicators.roc3.by_direction.UP.correct,1);assert.deepEqual(reads,["health","h:"]);assert.equal(data.recent_contracts,undefined);
 });
