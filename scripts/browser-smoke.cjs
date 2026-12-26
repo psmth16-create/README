@@ -68,6 +68,7 @@ async function compareSilverVisual(page,name){
 async function authVisualScenario(){
  const {accessLogin,waitingPage}=await import("../src/visitor-admission.js");
  const {default:worker}=await import("../src/index.js");
+ const {ensureCoinbaseTrial,coinbaseTrialMonitor}=await import("../src/coinbase-flow-trial.js");
  // Actual templates and owner authorization, only an ephemeral synthetic test password.
  const fixtureReport={ok:true,gap_minutes:0,fresh_book_summary:{contracts:5,settled_contracts:5,pending_contracts:0,void_contracts:0,no_entry:5,technical_withdrawals:0,technical_reversals:0,blocked_correct:0,blocked_contracts:0},summary:{settled_contracts:5},indicator_outcomes_v1:{start_at:new Date(1700000000000).toISOString(),finalized:5,captured:3,missing:1,late:1,unverified:0,indicators:{roc3:{input_only:false,by_direction:{UP:{correct:2,wrong:0,calls:2},DOWN:{correct:0,wrong:1,calls:1}},accuracy:2/3,coverage:3/5,neutral:0,conflict:0,unavailable:0,paired_midpoint:{indicator_correct:2,midpoint_correct:1,calls:3}}}}};
  const metricAll={correct:2,wrong:1,calls:3,accuracy:2/3,coverage:.6,by_direction:{UP:{correct:2,wrong:0,accuracy:1},DOWN:{correct:0,wrong:1,accuracy:0}}};
@@ -77,17 +78,25 @@ async function authVisualScenario(){
  fixtureReport.checkpoint_quote_attribution_v1={start_at:new Date(1700000000000).toISOString(),horizons:[{remaining_minutes:12,finalized:5,captured:3,missing:1,late:1,unavailable:0,unverified:0,all:quoteExample,selected:quoteExample}],repricing:[{earlier_elapsed_minutes:3,later_elapsed_minutes:6,all:{forecast_calls:3,paired:2,earlier_cheaper:1,equal:0,earlier_more_expensive:1,mean_earlier_ask:.5,mean_later_ask:.55,mean_later_minus_earlier_ask:.05},selected:{forecast_calls:3,paired:2,earlier_cheaper:1,equal:0,earlier_more_expensive:1,mean_earlier_ask:.5,mean_later_ask:.55,mean_later_minus_earlier_ask:.05}}]};
  const policyMetric={entries:2,correct:1,wrong:1,accuracy:.5,coverage:.4,total_estimated_cost:1.32,estimated_fees:.04,hypothetical_net:-.32,net_roi:-.32/1.32};
  fixtureReport.checkpoint_policy_v1={policy:"EARLIEST_HIGH_12_9_COST80_V1",start_at:new Date(1700000000000).toISOString(),finalized:5,no_entry:3,...policyMetric,by_direction:{UP:{entries:1,correct:0,wrong:1,accuracy:0,coverage:.2,total_estimated_cost:.8,estimated_fees:.02,hypothetical_net:-.8,net_roi:-1},DOWN:{entries:1,correct:1,wrong:0,accuracy:1,coverage:.2,total_estimated_cost:.52,estimated_fees:.02,hypothetical_net:.48,net_roi:.48/.52}},slippage_1c_same_sample:{hypothetical_net:-.34,net_roi:-.34/1.34},considered_by_checkpoint:[{remaining_minutes:12,considered:5,selected:1,counts:{SELECTED:1,COST_ABOVE_80:2,FORECAST_MISSING:2}},{remaining_minutes:9,considered:4,selected:1,counts:{SELECTED:1,NOT_HIGH:3,NOT_CONSIDERED_AFTER_ENTRY:1}}],observed_pre_d1_benchmark:{entries:0,correct:0,wrong:0,accuracy:null,coverage:0,total_estimated_cost:null,estimated_fees:null,hypothetical_net:null,net_roi:null,statuses:{NO_OBSERVED_ELIGIBLE_SIGNAL:4,UNVERIFIED_FIRST_SIGNAL:1,OBSERVED_ELIGIBLE_QUOTE:0}}};
+ fixtureReport.coinbase_flow_trial_v1={id:"CB_BTCUSD_FLOW_2M_TRIAL_V1",status:"COLLECTING",reservations:1,max_per_utc_day:96,max_total:192};
+ const fixtureTrial=ensureCoinbaseTrial({},Date.now(),true),fixtureMonitor=coinbaseTrialMonitor(fixtureTrial,{},Date.now());
  let legacyTape=false;
- const env={ADMIN_PASSWORD:"offline-visual-fixture-only",AUTH_SECRET:"offline-visual-fixture-secret-long-enough",
+ const env={ADMIN_PASSWORD:"offline-visual-fixture-only",AUTH_SECRET:"offline-visual-fixture-secret-long-enough",MONITOR_TOKEN:"offline-scoped-monitor-fixture",
   VISITOR_ADMISSIONS:{idFromName:()=>0,get:()=>({fetch:async()=>Response.json({ok:true,status:"approved"})})},
-  PAPER_DECISION_TAPE:{idFromName:()=>0,get:()=>({fetch:async()=>{const report=structuredClone(fixtureReport);if(legacyTape){delete report.indicator_outcomes_v1;delete report.checkpoint_forecasts_v1;delete report.checkpoint_quote_attribution_v1;delete report.checkpoint_policy_v1;}return Response.json(report);}})}};
+  PAPER_DECISION_TAPE:{idFromName:()=>0,get:()=>({fetch:async url=>{if(new URL(url).pathname==="/health")return Response.json({ok:true,status:"EMPTY",coinbase_trial_monitor:fixtureMonitor});const report=structuredClone(fixtureReport);if(legacyTape){delete report.indicator_outcomes_v1;delete report.checkpoint_forecasts_v1;delete report.checkpoint_quote_attribution_v1;delete report.checkpoint_policy_v1;delete report.coinbase_flow_trial_v1;}return Response.json(report);}})}};
  const login=await worker.fetch(new Request(origin+"/auth/admin",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({password:env.ADMIN_PASSWORD})}),env,{});
  assert.equal(login.status,303);
  const cookie=login.headers.get("Set-Cookie")?.split(";")[0];assert.ok(cookie);
  const admin=await worker.fetch(new Request(origin+"/admin",{headers:{Cookie:cookie}}),env,{});assert.equal(admin.status,200);
  const visitor=await worker.fetch(new Request(origin+"/auth/login",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({password:"offline-visitor-fixture-only"})}),env,{});assert.equal(visitor.status,303);
  const visitorCookie=visitor.headers.get("Set-Cookie")?.split(";")[0];assert.ok(visitorCookie);
- const denied=await worker.fetch(new Request(origin+"/api/paper-tape",{headers:{Cookie:visitorCookie}}),env,{});assert.equal(denied.status,401);assert.doesNotMatch(await denied.text(),/indicator_outcomes_v1|checkpoint_forecasts_v1|checkpoint_quote_attribution_v1|checkpoint_policy_v1|roc3/);
+ const trialReport=await worker.fetch(new Request(origin+"/api/paper-tape",{headers:{Cookie:cookie}}),env,{});assert.equal(trialReport.status,200);assert.equal((await trialReport.json()).coinbase_flow_trial_v1.reservations,1);
+ const ownerHealth=await worker.fetch(new Request(origin+"/api/health",{headers:{Cookie:cookie}}),env,{});assert.equal(ownerHealth.status,200);assert.equal((await ownerHealth.json()).paper_tape.coinbase_trial_monitor.id,"CB_BTCUSD_FLOW_2M_TRIAL_V1");
+ const monitorHealth=await worker.fetch(new Request(origin+"/api/health",{headers:{Authorization:"Bearer "+env.MONITOR_TOKEN}}),env,{});assert.equal(monitorHealth.status,200);assert.equal((await monitorHealth.json()).paper_tape.coinbase_trial_monitor.completeness,"LOWER_BOUND_PARTIAL_OWNER_BUCKETS_AUTHORITATIVE");
+ const visitorHealth=await worker.fetch(new Request(origin+"/api/health",{headers:{Cookie:visitorCookie}}),env,{});assert.equal(visitorHealth.status,403);assert.doesNotMatch(await visitorHealth.text(),/coinbase_trial_monitor|CB_BTCUSD/);
+ const anonymousHealth=await worker.fetch(new Request(origin+"/api/health"),env,{});assert.equal(anonymousHealth.status,401);assert.doesNotMatch(await anonymousHealth.text(),/coinbase_trial_monitor|CB_BTCUSD/);
+ const anonymousTrialReport=await worker.fetch(new Request(origin+"/api/paper-tape"),env,{});assert.equal(anonymousTrialReport.status,401);assert.doesNotMatch(await anonymousTrialReport.text(),/coinbase_flow_trial_v1/);
+ const denied=await worker.fetch(new Request(origin+"/api/paper-tape",{headers:{Cookie:visitorCookie}}),env,{});assert.equal(denied.status,401);assert.doesNotMatch(await denied.text(),/indicator_outcomes_v1|checkpoint_forecasts_v1|checkpoint_quote_attribution_v1|checkpoint_policy_v1|coinbase_flow_trial_v1|roc3/);
  const visitorAdmin=await worker.fetch(new Request(origin+"/admin",{headers:{Cookie:visitorCookie}}),env,{});assert.doesNotMatch(await visitorAdmin.text(),/Official \+3-minute indicator outcomes|Recent pattern checkpoint forecasts/);
  const pages={"/pending":await waitingPage().text(),"/owner-login":await accessLogin(true).text(),"/visitor-login":await accessLogin(false,"",200,true).text(),"/owner-console":await admin.text()};
  const browser=await launch();
@@ -112,7 +121,7 @@ async function authVisualScenario(){
     const view=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth,backdrop:getComputedStyle(document.body).backgroundImage,card:getComputedStyle(document.querySelector("main .panel")||document.querySelector("main")).backgroundImage}));
     assert.ok(view.width<=view.viewport+2,name+" horizontal overflow");assert.match(view.backdrop,/radial-gradient/);assert.match(view.card,/linear-gradient/);
     if(name==="owner-console"){
-     assert.equal(await page.getByRole("heading",{name:"Owner console",exact:true}).count(),1);assert.equal(await page.locator("#admissionConfig").count(),1);
+     assert.equal(await page.getByRole("heading",{name:"Owner console",exact:true}).count(),1);assert.equal(await page.locator("#admissionConfig").count(),1);assert.doesNotMatch(await page.locator("main").textContent(),/CB_BTCUSD_FLOW_2M_TRIAL_V1|coinbase_flow_trial_v1/);
      await page.locator("#tapeDetails > summary").click();
      const table=page.locator("#indicatorOutcomeRows");
      await page.waitForFunction(()=>document.querySelector("#indicatorOutcomeRows tr"));
