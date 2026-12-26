@@ -28,6 +28,51 @@ async function launch() {
   const executablePath=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
   return chromium.launch({headless:true,timeout:20_000,...(executablePath?{executablePath,args:["--no-sandbox","--disable-dev-shm-usage","--single-process","--no-zygote"]}:{})});
 }
+async function captureVisual(page,name){
+ const dir=process.env.BROWSER_SMOKE_SCREENSHOT_DIR;
+ if(!dir)return;
+ fs.mkdirSync(dir,{recursive:true});
+ await page.screenshot({path:path.join(dir,name+".png"),animations:"disabled",caret:"hide"});
+}
+async function authVisualScenario(){
+ const {accessLogin}=await import("../src/visitor-admission.js");
+ const {default:worker}=await import("../src/index.js");
+ // Actual templates and owner authorization, only an ephemeral synthetic test password.
+ const env={ADMIN_PASSWORD:"offline-visual-fixture-only",AUTH_SECRET:"offline-visual-fixture-secret-long-enough"};
+ const login=await worker.fetch(new Request(origin+"/auth/admin",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({password:env.ADMIN_PASSWORD})}),env,{});
+ assert.equal(login.status,303);
+ const cookie=login.headers.get("Set-Cookie")?.split(";")[0];assert.ok(cookie);
+ const admin=await worker.fetch(new Request(origin+"/admin",{headers:{Cookie:cookie}}),env,{});assert.equal(admin.status,200);
+ const pages={"/owner-login":await accessLogin(true).text(),"/visitor-login":await accessLogin(false,"",200,true).text(),"/owner-console":await admin.text()};
+ const browser=await launch();
+ try{
+  const context=await browser.newContext({viewport:{width:1366,height:768},serviceWorkers:"block"});
+  const page=await context.newPage();page.setDefaultTimeout(8000);const errors=[],outside=[];
+  page.on("pageerror",e=>errors.push(String(e.message||e)));
+  await context.route("**/*",async route=>{
+   const url=new URL(route.request().url());
+   if(url.origin!==origin){outside.push(url.hostname);return route.abort();}
+   if(pages[url.pathname])return route.fulfill({contentType:"text/html",body:pages[url.pathname]});
+   if(url.pathname.startsWith("/api/"))return route.fulfill({json:{ok:false,error:"Offline visual fixture"}});
+   return route.fulfill({status:404,body:""});
+  });
+  for(const viewport of [{width:1366,height:768},{width:390,height:844}]){
+   await page.setViewportSize(viewport);
+   for(const [route,name] of [["/owner-login","owner-login"],["/visitor-login","visitor-login"],["/owner-console","owner-console"]]){
+    await page.goto(origin+route,{waitUntil:"domcontentloaded"});
+    await page.waitForFunction(()=>document.querySelector("main"));
+    const view=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth,backdrop:getComputedStyle(document.body).backgroundImage,card:getComputedStyle(document.querySelector("main .panel")||document.querySelector("main")).backgroundImage}));
+    assert.ok(view.width<=view.viewport+2,name+" horizontal overflow");assert.match(view.backdrop,/radial-gradient/);assert.match(view.card,/linear-gradient/);
+    if(name==="owner-console"){assert.equal(await page.getByRole("heading",{name:"Owner console",exact:true}).count(),1);assert.equal(await page.locator("#admissionConfig").count(),1);}
+    else{const form=page.locator("form");assert.equal(await form.getAttribute("action"),name==="owner-login"?"/auth/admin":"/auth/login");assert.equal(await page.locator('input[name="password"][type="password"][required]').count(),1);assert.match(await page.locator("button").first().evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient/);}
+    if(name==="visitor-login"){assert.equal(await page.getByRole("link",{name:"Owner sign in",exact:true}).getAttribute("href"),"/admin");assert.match(await page.getByRole("link",{name:"Owner sign in",exact:true}).evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient/);}
+    await captureVisual(page,name+"-"+viewport.width);
+   }
+  }
+  assert.deepEqual(errors,[],"auth template page errors");assert.deepEqual(outside,[],"auth template external request");
+  console.log(JSON.stringify({fixture:"actual owner and visitor password pages + owner console",status:"PASS",desktop:true,mobile:true,zeroProviderRequests:true}));
+ }finally{await browser.close();}
+}
 async function scenario(owner, viewport) {
   const browser=await launch();
   try{
@@ -100,6 +145,12 @@ async function scenario(owner, viewport) {
     assert.ok(await page.locator("#priceChart").evaluate(node=>node.innerHTML.includes("pricePlotClip")));
     const dimensions=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,viewport:innerWidth}));
     assert.ok(dimensions.scroll<=dimensions.viewport+2,"horizontal overflow");
+    assert.match(await page.locator("body").evaluate(el=>getComputedStyle(el).backgroundImage),/radial-gradient/);
+    assert.match(await page.locator(".kalshi-chart").evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient/);
+    assert.match(await page.locator("#chartBuyUp").evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient/);
+    await captureVisual(page,owner?"dashboard-owner-desktop":"dashboard-visitor-mobile");
+    await page.emulateMedia({reducedMotion:"reduce"});assert.equal(await page.locator("#rainGlass").isHidden(),true);await page.emulateMedia({reducedMotion:"no-preference"});
+
     assert.equal(await page.locator("#simpleDirection").locator("..").locator("span").first().textContent(),"Forecast Outlook");
     assert.equal(await page.locator("#forecastWorkspace").isVisible(),true);assert.equal(await page.locator("#simpleForecastDirection").isVisible(),true);
     await page.click("#chartBuyUp");
@@ -184,4 +235,5 @@ async function scenario(owner, viewport) {
 (async()=>{
   await scenario(true,{width:1366,height:768});
   await scenario(false,{width:390,height:844});
+  await authVisualScenario();
 })().catch(error=>{console.error("OFFLINE BROWSER SMOKE FAILED:",error.message);process.exitCode=1;});
