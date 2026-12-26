@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import worker from "../src/index.js";
-import {createDashboardReportReader,refreshDashboardReport,isMaintenanceSlot,isReportRefreshSlot,validVisitorId,ACTIVE_VISITOR_MS} from "../src/dashboard-reporting.js";
+import {createDashboardReportReader,refreshDashboardReport,isMaintenanceSlot,isReportRefreshSlot,isBacktestRefreshSlot,REPORT_POLICIES,validVisitorId,ACTIVE_VISITOR_MS} from "../src/dashboard-reporting.js";
 
 function fakeD1(){
  const rows=new Map(),queries=[];let unavailable=false;
@@ -36,7 +36,7 @@ test("refresh cadence is persistent across collector cold starts, and failure do
  assert.equal(await refreshDashboardReport(d.env,"backtest",build,t+3600000),false);assert.equal(builds,1);
  await assert.rejects(refreshDashboardReport(d.env,"backtest",async()=>{throw Error("unavailable");},t+21600000),/unavailable/);
  assert.equal(JSON.parse(d.rows.get("backtest").payload_json).summary.wins,1);
- assert.equal(isReportRefreshSlot(t),true);assert.equal(isReportRefreshSlot(t+60000),false);
+ assert.equal(isReportRefreshSlot(t),false);assert.equal(isReportRefreshSlot(t+2*60000),true);assert.equal(isReportRefreshSlot(t+60000),false);
  assert.equal(isMaintenanceSlot(Date.parse("2026-12-26T00:20Z")),true);
  assert.equal(isMaintenanceSlot(Date.parse("2026-12-26T00:50Z")),true);
  assert.equal(isMaintenanceSlot(Date.parse("2026-12-26T01:20Z")),false);
@@ -65,4 +65,31 @@ test("heavy reads are behind scheduled report builders, retention uses date guar
  assert.match(source,/if\(existing\)return;/);assert.match(source,/latest\?\.snapshot_at\?\.slice\(0,10\)===day/);
  assert.match(source,/WHEN direction='UP' THEN CASE WHEN \?='yes'/);
  assert.doesNotMatch(source,/DELETE FROM trade_calls|DELETE FROM session_forecasts/);
+});
+test("scheduled reports use one materialization per settlement quarter and four backtests daily, not every minute",async()=>{
+ const start=Date.parse("2026-12-26T00:00Z"),minutes=Array.from({length:1440},(_,i)=>start+i*60000);
+ const perf=minutes.filter(isReportRefreshSlot),bt=minutes.filter(isBacktestRefreshSlot);
+ assert.equal(perf.length,96);assert.equal(bt.length,4);
+ assert.deepEqual(perf.slice(0,4).map(x=>new Date(x).getUTCMinutes()),[2,17,32,47]);
+ assert.deepEqual(bt.map(x=>new Date(x).toISOString().slice(11,16)),["00:14","06:14","12:14","18:14"]);
+ assert.equal(REPORT_POLICIES.performance.refreshMs,900000);
+ // Full bounded query sample cost comparison, not measured Cloudflare billing rows.
+ const oldMaterializations=minutes.filter(t=>new Date(t).getUTCMinutes()%5===0).length;
+ assert.equal(oldMaterializations,288);assert.equal((oldMaterializations-perf.length)*1650,316800);
+ const source=await readFile(new URL("../src/index.js",import.meta.url),"utf8"),scheduled=source.slice(source.indexOf("async scheduled(controller"));
+ assert.ok(scheduled.indexOf("collectPaperTape(")<scheduled.indexOf("await runTrackingCycle("));
+ assert.ok(scheduled.indexOf("await runTrackingCycle(")<scheduled.indexOf("isReportRefreshSlot("));
+ assert.match(scheduled,/if\(env.DB&&isBacktestRefreshSlot\(scheduledAt\)\)\{/);
+ const config=await readFile(new URL("../wrangler.toml",import.meta.url),"utf8");assert.match(config,/crons = \["\* \* \* \* \*"\]/);
+});
+test("performance cadence is persistent; genuine generated timestamp and stale state stay explicit",async()=>{
+ const d=fakeD1(),t=Date.parse("2026-12-25T12:02Z");let builds=0;const build=async()=>{builds++;return report;};
+ assert.equal(await refreshDashboardReport(d.env,"performance",build,t),true);
+ assert.equal(await refreshDashboardReport(d.env,"performance",build,t+300000),false);
+ assert.equal(await refreshDashboardReport(d.env,"performance",build,t+600000),false);assert.equal(builds,1);
+ const fresh=await createDashboardReportReader({now:()=>t+15*60000}).read(d.env,"performance");
+ assert.equal(fresh.stale,false);assert.equal(fresh.generated_at,new Date(t).toISOString());assert.equal(fresh.refresh_interval_ms,900000);
+ const old=await createDashboardReportReader({now:()=>t+17*60000+1}).read(d.env,"performance");
+ assert.equal(old.stale,true);assert.equal(old.generated_at,fresh.generated_at);
+ assert.equal(await refreshDashboardReport(d.env,"performance",build,t+15*60000),true);assert.equal(builds,2);
 });
