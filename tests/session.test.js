@@ -299,11 +299,15 @@ test("owner lock shortcut is visible only in authenticated owner HTML; visitor l
  const oh=await (await s.fetch("/",{headers:{Cookie:owner}})).text();
  assert.match(oh,/<a id="ownerAdminLink" class="button admin-link" href="\/admin" aria-label="Owner admin" title="Owner admin">/);
  assert.doesNotMatch(oh,/<a id="ownerAdminLink" hidden/);
+ assert.match(oh,/<button id="ownerScannerOpen"[^>]+hidden[^>]+aria-haspopup="dialog"/);
+ assert.match(oh,/<dialog id="ownerScannerDialog" aria-labelledby="scannerTitle"/);
  await s.ownerAction(owner,{action:"configure",ownerPassword:s.env.ADMIN_PASSWORD,visitorPassword:p});
  await s.ownerAction(owner,{action:"enable"});
  const v=s.cookies(await s.form("/auth/login",{password:p,label:"Fixture visitor"}));
  await s.ownerAction(owner,{action:"approve",id:(await s.getOwner(owner)).records[0].id});
  const vh=await (await s.fetch("/",{headers:{Cookie:v}})).text();
  assert.match(vh,/<a id="ownerAdminLink" hidden class="button admin-link" href="\/admin"/);
+ assert.match(vh,/<button id="ownerScannerOpen"[^>]+hidden[^>]+aria-haspopup="dialog"/);
+ assert.doesNotMatch(vh,/<dialog id="ownerScannerDialog"[^>]+\bopen(?:\s|>)/);
  assert.doesNotMatch(await (await s.fetch("/admin",{headers:{Cookie:v}})).text(),/Live audience/);
 });
