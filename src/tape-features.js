@@ -93,3 +93,28 @@ export function captureResearchFeatures(snapshot,now=Date.now()){
  return {version:1,book:bookFeatures(snapshot.kalshi.orderbook,start,decision,now),
   spot:spotFeatures(snapshot,start,decision,now,strike),candle:candleFeatures(snapshot.candles,decision,strike)};
 }
+
+// Sanitize the compact research record again before an authenticated health
+// digest is encrypted. Only fixed numeric fields survive; invalid source times
+// are unavailable, not substituted. This is not a reconstruction from outcome.
+export function sanitizeResearchFeatures(f,{start,decision,observed}={}){
+ if(f?.version!==1||![start,decision,observed].every(Number.isSafeInteger)||start>decision||decision>observed||observed-start>MAX_AGE)return null;
+ const fresh=at=>validSourceAt(at,start,decision,observed);
+ const b=f.book,bookCandidate=b&&fresh(b.at)?{
+  at:b.at,up_mid:bounded(b.up_mid,0,1,5),down_mid:bounded(b.down_mid,0,1,5),
+  up_spread:bounded(b.up_spread,0,1,5),down_spread:bounded(b.down_spread,0,1,5),
+  up_bid_depth:bounded(b.up_bid_depth,0,1e10,3),up_ask_depth:bounded(b.up_ask_depth,0,1e10,3),
+  down_bid_depth:bounded(b.down_bid_depth,0,1e10,3),down_ask_depth:bounded(b.down_ask_depth,0,1e10,3),
+  up_top_depth:bounded(b.up_top_depth,0,1e10,3),down_top_depth:bounded(b.down_top_depth,0,1e10,3),
+  top_depth_imbalance:bounded(b.top_depth_imbalance,-1,1),best_depth_imbalance:bounded(b.best_depth_imbalance,-1,1)
+ }:null;
+ const book=bookCandidate&&[bookCandidate.up_mid,bookCandidate.down_mid,bookCandidate.up_spread,bookCandidate.down_spread].every(finite)&&Math.abs(bookCandidate.up_mid+bookCandidate.down_mid-1)<.00011&&Math.abs(bookCandidate.up_spread-bookCandidate.down_spread)<.00011?bookCandidate:null;
+ const source=f.spot||{},times={};
+ for(const k of ["coinbase_at","kraken_at","binance_at"])times[k]=fresh(source[k])?source[k]:null;
+ const count=Object.values(times).filter(v=>v!==null).length;
+ const spot={...times,count,live_strike_bps:count>=2?bounded(source.live_strike_bps,-100000,100000,3):null,live_spread_bps:count>=2?bounded(source.live_spread_bps,0,100000,3):null};
+ const c=f.candle,candle=c&&Number.isSafeInteger(c.at)&&c.at%MIN===0&&c.at<=decision&&decision-c.at<=CANDLE_AGE?{
+  at:c.at,candle_strike_bps:bounded(c.candle_strike_bps,-100000,100000,3),roc3_bps:bounded(c.roc3_bps,-100000,100000,3),roc5_bps:bounded(c.roc5_bps,-100000,100000,3),atr14_sma_bps:bounded(c.atr14_sma_bps,0,100000,3),volume_ratio20:bounded(c.volume_ratio20,0,10000,4)
+ }:null;
+ return {version:1,book,spot,candle};
+}
