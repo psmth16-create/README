@@ -2,6 +2,7 @@ import {ownerVolatilityResearch} from "./owner-volatility-research.js";
 import {ownerExperimentalPriceForecast} from "./owner-experimental-forecast.js";
 import {OWNER_LATE_PREVIEW,captureOwnerLatePreview,ownerLatePreview} from "./owner-late-preview.js";
 import { analyzeMarket, backtest15m } from "./strategy.js";
+import {createCompletedMinuteReader,binanceCompletedRow,krakenCompletedRow,coinbaseCompletedRow} from "./completed-minute-candles.js";
 import {createSnapshotReader,within,coherentSnapshot,staleSnapshot} from "./snapshot-cache.js";
 import {createOwnerBrtiReader} from "./owner-brti.js";
 import {createOwnerKalshiReferenceReader} from "./owner-kalshi-reference.js";
@@ -26,6 +27,7 @@ const readOwnerKalshiReference=createOwnerKalshiReferenceReader();
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Cache-Control":"no-store"};
 // Reuse the latest exchange snapshot between rapid browser polls.
 const getCachedSnapshot=createSnapshotReader({read:()=>snapshot()});
+const readCompletedMinute=createCompletedMinuteReader();
 let settlementCheckAt=0,settlementCheckInFlight=null;
 // Dashboard reads are cached; the scheduled collector is the single persistence writer.
 const dashboardReports=createDashboardReportReader({edge:globalThis.caches?.default||null});
@@ -76,9 +78,6 @@ async function getJson(url,init={}){
   }
   throw lastError||new Error("Request failed after 3 attempts.");
 }
-function binanceCandle(row){return {time:Number(row[0]),open:Number(row[1]),high:Number(row[2]),low:Number(row[3]),close:Number(row[4]),volume:Number(row[5])};}
-function coinbaseCandle(row){return {time:Number(row[0])*1000,low:Number(row[1]),high:Number(row[2]),open:Number(row[3]),close:Number(row[4]),volume:Number(row[5])};}
-function krakenCandle(row){return {time:Number(row[0])*1000,open:Number(row[1]),high:Number(row[2]),low:Number(row[3]),close:Number(row[4]),volume:Number(row[6])};}
 function firstKrakenResult(result){return result?.result?Object.entries(result.result).find(([key])=>key!=="last")?.[1]:null;}
 function priceDollars(value){const n=Number(value);return Number.isFinite(n)?(n>1?n/100:n):null;}
 function bestBid(levels){if(!Array.isArray(levels)||!levels.length)return null;return levels.reduce((best,row)=>priceDollars(row[0])>(priceDollars(best?.[0])??-Infinity)?row:best,levels[0])?priceDollars(levels.reduce((best,row)=>priceDollars(row[0])>priceDollars(best[0])?row:best,levels[0])[0]):null;}
@@ -114,6 +113,23 @@ async function getBinanceKlines(limit,minimum=330){
   if(best&&best.data.length>=330)return best;
   throw new Error("No Binance source returned the required candle history. Best available: "+(best?.data?.length||0)+"; "+errors.join(" | "));
 }
+// Dedicated completed-candle cache; spot and book still use their original live fetches.
+function verifiedBinanceCandles(limit,minimum){
+ return readCompletedMinute({source:"api.binance.us",limit,minimum:330,normalize:binanceCompletedRow,load:async()=>{
+  const r=await getBinanceKlines(limit,minimum);if(r.source!=="api.binance.us")throw Error("Unexpected Binance candle source.");return r.data;
+ }});
+}
+function verifiedKrakenCandles(){
+ return readCompletedMinute({source:"Kraken XBT/USD 1-minute OHLC",limit:720,minimum:35,normalize:krakenCompletedRow,load:async()=>{
+  const r=await getJson("https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1");return firstKrakenResult(r);
+ }});
+}
+function verifiedCoinbaseCandles(){
+ return readCompletedMinute({source:"Coinbase Exchange BTC-USD 1-minute candles (fallback)",limit:300,minimum:35,normalize:coinbaseCompletedRow,load:()=>getJson("https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60",{headers:{"User-Agent":"BTC-Kalshi-PaperBot/1.0"}})});
+}
+function candleMetadata(r,source){
+ return {ok:r.candles.length>=35,forecast_ready:r.candles.length>=330,count:r.candles.length,source,error:null,latest_completed_at:new Date(r.latest_completed_at).toISOString()};
+}
 async function readFlipQuotes(market,now){
  const end=Math.floor(now/60000)*60,open=Date.parse(market?.open_time);
  if(!market?.ticker||!Number.isFinite(open)||end*1000-open<180000)return [];
@@ -140,9 +156,9 @@ async function snapshot(includeHistory=false){
     getJson(BASE+"/markets?series_ticker=KXBTC15M&status=open&limit=100"),
     observedSpot(getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot")),
     observedSpot(getBinanceJson("/api/v3/ticker/price?symbol=BTCUSDT")),
-    getBinanceKlines(includeHistory?1000:360,includeHistory?900:330),
+    verifiedBinanceCandles(includeHistory?1000:360,includeHistory?900:330),
     observedSpot(getJson("https://api.kraken.com/0/public/Ticker?pair=XBTUSD")),
-    getJson("https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1")
+    verifiedKrakenCandles()
   ]);
   const out={timestamp:new Date(Date.now()).toISOString(),snapshot_started_at:snapshotStartedAt,kalshi:{ok:false,error:null,market:null,orderbook:null},coinbase:{ok:false,price:null,error:null},binance:{ok:false,price:null,error:null},kraken:{ok:false,price:null,error:null},candles:{ok:false,count:0,source:null,error:null},signal:{direction:"WAIT",setup:"NONE",confidence:null,reasons:["Signal not evaluated."],executable:false,mode:"PAPER_ONLY"}};
   if(results[0].status==="fulfilled"){
@@ -182,20 +198,18 @@ async function snapshot(includeHistory=false){
   if(results[4].status==="fulfilled"){const ticker=firstKrakenResult(results[4].value.payload);out.kraken.observed_at=results[4].value.observed_at;out.kraken.ok=!!ticker;out.kraken.price=ticker?Number(ticker.c?.[0]):null;if(!ticker||!Number.isFinite(out.kraken.price))out.kraken.error="Kraken returned no usable BTC/USD ticker";}else out.kraken.error=String(results[4].reason);
   let candles=[];
   if(results[3].status==="fulfilled"){
-    candles=(results[3].value.data||[]).map(binanceCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
-    out.candles={ok:candles.length>=35,forecast_ready:candles.length>=330,count:candles.length,source:"Binance BTCUSDT 1-minute klines via "+results[3].value.source,error:null};
+    const r=results[3].value;candles=r.candles;
+    out.candles=candleMetadata(r,"Binance BTCUSDT 1-minute klines via "+r.source);
   }else{
     out.candles.error=String(results[3].reason);
     try{
       if(results[5].status!=="fulfilled")throw new Error(String(results[5].reason));
-      const rows=firstKrakenResult(results[5].value)||[];
-      candles=rows.map(krakenCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
-      out.candles={ok:candles.length>=35,forecast_ready:candles.length>=330,count:candles.length,source:"Kraken XBT/USD 1-minute OHLC",error:null};
+      const r=results[5].value;candles=r.candles;
+      out.candles=candleMetadata(r,r.source);
     }catch(krakenError){
       try{
-        const fallback=await getJson("https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60",{headers:{"User-Agent":"BTC-Kalshi-PaperBot/1.0"}});
-        candles=(fallback||[]).map(coinbaseCandle).filter(c=>Object.values(c).every(Number.isFinite)&&c.time+60000<=Date.now()).sort((a,b)=>a.time-b.time);
-        out.candles={ok:candles.length>=35,forecast_ready:candles.length>=330,count:candles.length,source:"Coinbase Exchange BTC-USD 1-minute candles (fallback)",error:null};
+        const r=await verifiedCoinbaseCandles();candles=r.candles;
+        out.candles=candleMetadata(r,r.source);
       }catch(e){out.candles={ok:false,count:0,source:null,error:"Kraken: "+String(krakenError.message||krakenError)+"; Coinbase: "+String(e.message||e)};}
     }
   }
