@@ -12,15 +12,18 @@ function prepare(snapshot,elapsed,now){
  const ticker=/^KXBTC15M-[A-Z0-9-]+$/.test(m?.ticker||'')?m.ticker:null,validWindow=ticker&&Number.isSafeInteger(open)&&open%(15*MIN)===0&&close-open===15*MIN&&open<=now&&now<close;
  const decision=validWindow&&PATTERN_CHECKPOINTS.includes(elapsed)?open+elapsed*MIN:null;
  const base={model:PATTERN_MODEL_ID,mode:'FORECAST_RESEARCH_ONLY',source:PATTERN_SOURCE,contract_ticker:ticker,elapsed_minutes:elapsed,remaining_minutes_at_checkpoint:PATTERN_CHECKPOINTS.includes(elapsed)?15-elapsed:null,decision_ts:decision===null?null:decision/1000,as_of_completed_at:decision,available:false,executable:false,direction:'UNAVAILABLE',confidence_high:false,estimate:null,up_probability_estimate:null,captured_at:Number.isSafeInteger(now)?now:null,snapshot_started_at:Number.isSafeInteger(start)?start:null,decision_captured_at:Number.isSafeInteger(captured)?captured:null,latest_checkpoint:false};
- const unavailable=reason=>({...base,status:'UNAVAILABLE',reason});
- if(!validWindow||decision===null||snapshot?.kalshi?.ok!==true)return {result:unavailable('No verified active quarter-hour contract.')};
- if(!Number.isSafeInteger(now)||snapshot?.ok===false||snapshot.snapshot_stale===true||(snapshot.snapshot_status&&snapshot.snapshot_status!=='LIVE')||![start,stamp,captured].every(Number.isSafeInteger)||start<open||start>stamp||stamp>captured||captured>now||now-start>MAX_AGE)return {result:unavailable('Fresh verified snapshot timestamps required.')};
- if(now<decision)return {result:{...base,status:'WAIT_FOR_WINDOW',reason:'Waiting for the fixed completed checkpoint.'}};
+ const unavailable=(reason,unavailable_code)=>({...base,status:'UNAVAILABLE',reason,unavailable_code});
+ if(!validWindow||decision===null||snapshot?.kalshi?.ok!==true)return {result:unavailable('No verified active quarter-hour contract.','CONTRACT_UNAVAILABLE')};
+ if(!Number.isSafeInteger(now)||snapshot?.ok===false||snapshot.snapshot_stale===true||(snapshot.snapshot_status&&snapshot.snapshot_status!=='LIVE')||![start,stamp,captured].every(Number.isSafeInteger)||start<open||start>stamp||stamp>captured||captured>now||now-start>MAX_AGE)return {result:unavailable('Fresh verified snapshot timestamps required.','SNAPSHOT_TIMESTAMPS')};
+ if(now<decision)return {result:{...base,status:'WAIT_FOR_WINDOW',reason:'Waiting for the fixed completed checkpoint.',unavailable_code:'CHECKPOINT_NOT_READY'}};
  // Current snapshot must start after checkpoint, cannot certify a candle that closed during the request.
- if(start<decision)return {result:unavailable('Awaiting a fresh snapshot after the fixed completed checkpoint.')};
+ if(start<decision)return {result:unavailable('Awaiting a fresh snapshot after the fixed completed checkpoint.','CHECKPOINT_BOUNDARY')};
  const candles=snapshot.candles,latest=time(candles?.latest_completed_at),strike=m.floor_strike??m.cap_strike;
- if(candles?.ok!==true||candles.source!==CORE_SOURCE||!Array.isArray(candles.series)||!Number.isSafeInteger(latest)||latest%MIN!==0||latest<decision||latest>captured||captured-latest>MIN+MAX_AGE)return {result:unavailable('Exact fresh completed Binance.US candle source required.')};
- if(!finiteNum(strike)||Number(strike)<=0)return {result:unavailable('Verified positive Kalshi strike required.')};
+ if(candles?.ok!==true)return {result:unavailable('Exact fresh completed Binance.US candle source required.','CANDLE_SOURCE_UNAVAILABLE')};
+ if(candles.source!==CORE_SOURCE)return {result:unavailable('Exact fresh completed Binance.US candle source required.','NON_BINANCE_SOURCE')};
+ if(!Array.isArray(candles.series))return {result:unavailable('Exact fresh completed Binance.US candle source required.','CANDLE_HISTORY_UNAVAILABLE')};
+ if(!Number.isSafeInteger(latest)||latest%MIN!==0||latest<decision||latest>captured||captured-latest>MIN+MAX_AGE)return {result:unavailable('Exact fresh completed Binance.US candle source required.','LATEST_CLOSED_MINUTE_UNVERIFIED')};
+ if(!finiteNum(strike)||Number(strike)<=0)return {result:unavailable('Verified positive Kalshi strike required.','STRIKE_UNAVAILABLE')};
  const w=candles.series.filter(c=>Number.isSafeInteger(c?.time)&&c.time>=decision-(61+elapsed)*MIN&&c.time<decision).sort((a,b)=>a.time-b.time);
  return {base,decision,market:{ticker,open_ts:open/1000,close_ts:close/1000,strike:Number(strike)},candles:w};
 }
@@ -32,9 +35,20 @@ function evaluatePrepared(prepared,now,memo=false){
  const {base,market,candles,decision}=prepared;
  let output=null,key=null;
  if(memo){if(ownerMemoTicker!==market.ticker){ownerMemoTicker=market.ticker;ownerMemo.clear();}key=JSON.stringify([base.elapsed_minutes,market.strike,candles.map(c=>keyFields.map(k=>c[k]))]);output=ownerMemo.get(key)||null;}
- if(!output){try{output=evaluatePattern({artifact,elapsed:base.elapsed_minutes,market,candles,source:PATTERN_SOURCE,asOfMs:now});}catch{return {...base,status:'UNAVAILABLE',reason:'Frozen pattern inference unavailable.'};}
+ if(!output){try{output=evaluatePattern({artifact,elapsed:base.elapsed_minutes,market,candles,source:PATTERN_SOURCE,asOfMs:now});}catch{return {...base,status:'UNAVAILABLE',reason:'Frozen pattern inference unavailable.',unavailable_code:'INFERENCE_EXCEPTION'};}
   if(memo&&output?.available===true){if(ownerMemo.size>=6)ownerMemo.delete(ownerMemo.keys().next().value);ownerMemo.set(key,output);}}
- if(output?.available!==true)return {...base,status:'UNAVAILABLE',reason:output?.reason||'Fixed completed inputs unavailable.'};
+ if(output?.available!==true){
+  // Diagnostic only after inference has already declined; never substitute a
+  // missing field, repair an unavailable result or re-run the model.
+  let code='INFERENCE_UNAVAILABLE';
+  if(output?.reason==='Exact completed Binance.US OHLCV, quote-volume and taker-buy-quote fields missing or invalid.'){
+   const expected=61+base.elapsed_minutes,start=decision-expected*MIN;
+   if(candles.length!==expected||candles.some((c,i)=>c.time!==start+i*MIN))code='CANDLE_HISTORY_UNAVAILABLE';
+   else if(candles.some(c=>!['quoteVolume','takerQuoteVolume'].every(k=>typeof c[k]==='number'&&Number.isFinite(c[k]))||c.quoteVolume<0||c.takerQuoteVolume<0||c.takerQuoteVolume>c.quoteVolume+1e-5))code='CANDLE_FLOW_FIELDS_UNAVAILABLE';
+   else code='CANDLE_INPUT_INVALID';
+  }
+  return {...base,status:'UNAVAILABLE',reason:output?.reason||'Fixed completed inputs unavailable.',unavailable_code:code};
+ }
  return {...output,...{status:'AVAILABLE',captured_at:base.captured_at,snapshot_started_at:base.snapshot_started_at,decision_captured_at:base.decision_captured_at,latest_checkpoint:now<decision+MIN}};
 }
 export function evaluateSnapshotPatternCheckpoint(snapshot,elapsed,now=Date.now()){
