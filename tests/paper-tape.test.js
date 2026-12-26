@@ -256,3 +256,19 @@ test("scheduled denominator counts gaps once, stale unknown, strict policy start
   assert.equal([...map.keys()].filter(k=>k.startsWith("c:")).length,2);
  }finally{Date.now=realNow;}
 });
+
+test("research features stay on the existing owner-only observation; no health exposure or retroactive writes",async()=>{
+ const {env,map}=envFor(),realNow=Date.now;let now=Date.parse("2026-12-25T20:00:00Z"),open=now;Date.now=()=>now;
+ try{
+  const s=makeSnapshot(now,open,"WAIT","UP");
+  await collectPaperTape(env,s,async()=>({}));
+  const stored=[...map.entries()].find(([k])=>k.startsWith("c:"));assert.ok(stored[1].observations[0].research_features_v1.book);
+  let r=await readPaperTape(env);assert.equal(r.recent_contracts[0].observations[0].research_features_v1.version,1);assert.equal(r.recent_contracts[0].observations[0].quote_eligible,false);
+  assert.doesNotMatch(JSON.stringify(await readPaperTapeHealth(env)),/research_features_v1|up_mid|top_depth_imbalance/);
+  // Existing historical rows without feature versions are kept unchanged;
+  // duplicate observations never retroactively rewrite them.
+  delete stored[1].observations[0].research_features_v1;map.set(stored[0],stored[1]);
+  await collectPaperTape(env,s,async()=>({}));
+  r=await readPaperTape(env);assert.equal(r.recent_contracts[0].observations.length,1);assert.equal(r.recent_contracts[0].observations[0].research_features_v1,undefined);
+ }finally{Date.now=realNow;}
+});

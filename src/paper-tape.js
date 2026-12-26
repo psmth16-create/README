@@ -1,4 +1,5 @@
 import {indicatorSample,recordIndicators,indicatorSummary} from "./indicator-health.js";
+import {captureResearchFeatures} from "./tape-features.js";
 import {bookEntry} from "./market-integrity.js";
 import {captureDecisionAttribution,sanitizeAttribution} from "./tape-attribution.js";
 import {HORIZONS,HORIZON_RETENTION_DAYS,horizonStart,horizonDayKey,horizonRetentionKey,horizonCapture,newHorizonBucket,scoreHorizonContract,horizonSummary} from "./tape-horizons.js";
@@ -50,7 +51,7 @@ export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(n
   reasons:(Array.isArray(s.reasons)?s.reasons:[]).slice(0,6).map(r=>bounded(r,140)).filter(Boolean),
   score:num(f.score),strike:num(m.floor_strike??m.cap_strike),spot:num(s.metrics?.price),
   candle_source:bounded(snapshot.candles?.source,100),flip:bounded(s.market_flip?.status,40),
-  indicators:indicatorSample(s),audit_codes,...(HORIZONS.includes(Math.floor((scheduledAt-open)/MIN))?{attribution}:{})};
+  indicators:indicatorSample(s),research_features_v1:captureResearchFeatures(snapshot,now),audit_codes,...(HORIZONS.includes(Math.floor((scheduledAt-open)/MIN))?{attribution}:{})};
 }
 
 function summarize(rows){
