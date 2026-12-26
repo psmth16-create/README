@@ -6,7 +6,11 @@ export const completedMinute=now=>Math.floor(now/MINUTE)*MINUTE;
 export function binanceCompletedRow(row){
  if(!numeric(row,[0,1,2,3,4,5,6]))return null;
  const time=Number(row[0]);if(+row[6]!==time+MINUTE-1)return null;
- return {time,open:+row[1],high:+row[2],low:+row[3],close:+row[4],volume:+row[5]};
+ const candle={time,open:+row[1],high:+row[2],low:+row[3],close:+row[4],volume:+row[5]};
+ // Same verified Binance.US response, optional research fields. Invalid/missing
+ // extras never alter the original OHLCV acceptance or primary strategy.
+ if(numeric(row,[7,10])&&[row[7],row[10]].every(v=>typeof v==="number"||typeof v==="string"&&v.trim()!=="")&&+row[7]>=0&&+row[10]>=0&&+row[10]<=+row[7]+1e-5){candle.quoteVolume=+row[7];candle.takerQuoteVolume=+row[10];}
+ return candle;
 }
 export function krakenCompletedRow(row){
  if(!numeric(row,[0,1,2,3,4,6]))return null;
