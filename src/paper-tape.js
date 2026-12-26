@@ -1,5 +1,5 @@
 import {indicatorSample,recordIndicators,indicatorSummary} from "./indicator-health.js";
-import {captureResearchFeatures} from "./tape-features.js";
+import {captureResearchFeatures,sanitizeResearchFeatures} from "./tape-features.js";
 import {bookEntry} from "./market-integrity.js";
 import {captureDecisionAttribution,sanitizeAttribution} from "./tape-attribution.js";
 import {HORIZONS,HORIZON_RETENTION_DAYS,horizonStart,horizonDayKey,horizonRetentionKey,horizonCapture,newHorizonBucket,scoreHorizonContract,horizonSummary} from "./tape-horizons.js";
@@ -119,6 +119,30 @@ function sanitizeAuditPoint(p,open,close){
  const a=sanitizeAttribution({version:1,codes:{entry_gate:p.entry_gate,flip:p.flip,source_validity:p.source_validity}});
  return {at:p.at,forecast:auditDir(p.forecast),strategy:auditDir(p.strategy),decision:auditDecision(p.decision),entry_gate:a.codes.entry_gate,flip:a.codes.flip,source_validity:a.codes.source_validity};
 }
+// Exactly one early feature point per official finalized window. The same
+// existing row is already read during settlement; no later reconstruction.
+// Explicit status prevents missing, late, or legacy captures entering training.
+function earlyResearchPoint(input,open){
+ const policy="FRESH_BOOK_V1",start=open+3*MIN,end=start+MIN;
+ if(!input||input.version!==1||input.elapsed_minute!==3)return {version:1,elapsed_minute:3,status:"UNKNOWN_LEGACY"};
+ if(["MISSING","LATE","UNKNOWN_LEGACY","UNVERIFIED"].includes(input.status))return {version:1,elapsed_minute:3,status:input.status};
+ if(input.status!=="CAPTURED"||input.scoring_policy!==policy)return {version:1,elapsed_minute:3,status:"UNVERIFIED"};
+ const times=[input.scheduled_at,input.snapshot_started_at,input.snapshot_at,input.decision_at,input.observed_at];
+ if(!times.every(t=>Number.isSafeInteger(t)&&t>=start&&t<end)||input.scheduled_at>input.snapshot_started_at||input.snapshot_started_at>input.snapshot_at||input.snapshot_at>input.decision_at||input.decision_at>input.observed_at||input.observed_at-input.snapshot_started_at>MAX_SCORING_AGE)return {version:1,elapsed_minute:3,status:"UNVERIFIED"};
+ const features=sanitizeResearchFeatures(input.features,{start:input.snapshot_started_at,decision:input.decision_at,observed:input.observed_at});
+ if(!features)return {version:1,elapsed_minute:3,status:"UNVERIFIED"};
+ return {version:1,elapsed_minute:3,status:"CAPTURED",scoring_policy:policy,scheduled_at:input.scheduled_at,snapshot_started_at:input.snapshot_started_at,snapshot_at:input.snapshot_at,decision_at:input.decision_at,observed_at:input.observed_at,baseline_forecast:auditDir(input.baseline_forecast),technical_direction:auditDir(input.technical_direction),model_decision:auditDecision(input.model_decision),features};
+}
+function captureEarlyResearch(r,forwardStart){
+ const start=r.open+3*MIN,end=start+MIN;
+ const o=r.observations.find(o=>Number.isSafeInteger(o.scheduled_at)&&o.scheduled_at>=start&&o.scheduled_at<end);
+ const observed=horizonCapture(o),tracked=Number.isFinite(forwardStart)&&r.open>=forwardStart;
+ if(!o)return earlyResearchPoint({version:1,elapsed_minute:3,status:tracked?(r.horizon_observations?.[3]?.status==="LATE"?"LATE":r.horizon_observations?.[3]?.status==="CAPTURED"?"UNVERIFIED":"MISSING"):"UNKNOWN_LEGACY"},r.open);
+ if(o.scoring_policy!==SCORING_POLICY||!o.research_features_v1)return earlyResearchPoint({version:1,elapsed_minute:3,status:"UNKNOWN_LEGACY"},r.open);
+ if(observed?.status==="LATE")return earlyResearchPoint({version:1,elapsed_minute:3,status:"LATE"},r.open);
+ if(observed?.status!=="CAPTURED"||r.horizon_observations?.[3]?.scoring_policy!==SCORING_POLICY||r.horizon_observations?.[3]?.status!=="CAPTURED")return earlyResearchPoint({version:1,elapsed_minute:3,status:"UNVERIFIED"},r.open);
+ return earlyResearchPoint({version:1,elapsed_minute:3,status:"CAPTURED",scoring_policy:o.scoring_policy,scheduled_at:o.scheduled_at,snapshot_started_at:o.snapshot_started_at,snapshot_at:o.snapshot_at,decision_at:o.decision_at,observed_at:o.observed_at,baseline_forecast:o.forecast,technical_direction:o.strategy,model_decision:o.decision,features:o.research_features_v1},r.open);
+}
 export function sanitizeWindowAudit(p){
  const open=auditInt(p?.open_at),close=auditInt(p?.close_at),verified=auditInt(p?.verified_at);
  if(open===null||close===null||verified===null||close-open!==15*MIN||verified<close||!["UP","DOWN","VOID"].includes(p?.result)||!Number.isInteger(p.samples)||p.samples<1||p.samples>15)return null;
@@ -126,17 +150,18 @@ export function sanitizeWindowAudit(p){
  const first=point("first"),last=point("last");
  if(!first||!last||first.at>last.at)return null;
  return {open_at:open,close_at:close,verified_at:verified,result:p.result,samples:p.samples,missing_minutes:15-p.samples,
+  early_research:(()=>{const e=earlyResearchPoint(p.early_research,open);return e.status==="CAPTURED"&&(e.observed_at<first.at||e.observed_at>last.at)?{version:1,elapsed_minute:3,status:"UNVERIFIED"}:e;})(),
   first,last,first_directional_forecast:point("first_directional_forecast"),first_sampled_buy:point("first_sampled_buy"),first_forecast_opposite:point("first_forecast_opposite"),first_buy_invalidated:point("first_buy_invalidated"),
   scope:"Scheduled pre-D1 model samples only; gaps or between-minute changes unknown; no browser/user trade or fill recorded; reason codes are associations, not proven causes."};
 }
-export function windowAudit(r){
+export function windowAudit(r,forwardStart){
  if(!["UP","DOWN","VOID"].includes(r?.result)||r.official_status!=="finalized")return null;
  const rows=(r.observations||[]).filter(o=>Number.isSafeInteger(o.observed_at)&&o.observed_at>=r.open&&o.observed_at<r.close).slice().sort((a,b)=>a.observed_at-b.observed_at);
  const f=rows.find(o=>dir(o.forecast)),b=rows.find(o=>o.decision==="BUY UP"||o.decision==="BUY DOWN");
  const opposite=f&&rows.find(o=>o.observed_at>f.observed_at&&dir(o.forecast)&&o.forecast!==f.forecast);
  const invalid=b&&rows.find(o=>o.observed_at>b.observed_at&&o.decision!==b.decision);
  return sanitizeWindowAudit({open_at:r.open,close_at:r.close,verified_at:r.settled_verified_at,result:r.result,samples:new Set(rows.map(o=>Math.floor((o.observed_at-r.open)/MIN))).size,
-  first:auditPoint(rows[0]),last:auditPoint(rows.at(-1)),first_directional_forecast:auditPoint(f),first_sampled_buy:auditPoint(b),first_forecast_opposite:auditPoint(opposite),first_buy_invalidated:auditPoint(invalid)});
+  early_research:captureEarlyResearch(r,forwardStart),first:auditPoint(rows[0]),last:auditPoint(rows.at(-1)),first_directional_forecast:auditPoint(f),first_sampled_buy:auditPoint(b),first_forecast_opposite:auditPoint(opposite),first_buy_invalidated:auditPoint(invalid)});
 }
 
 // Only a single compact row is read; no report scans or raw decision fields.
@@ -174,6 +199,7 @@ export class PaperDecisionTape{
     if(o&&(!validTicker(o.ticker)||!Number.isFinite(o.close)||!Number.isFinite(o.observed_at)||o.close-o.open!==15*MIN||o.observed_at<o.open||o.observed_at>=o.close||Math.abs(now-o.observed_at)>2*MIN))return response({ok:false,error:"Invalid observation"},400);
     return await store.transaction(async tx=>{
      const meta=await tx.get("health")||{first_attempt_at:now,latest_attempt_at:now,latest_observation_at:null,latest_gap_at:null,observations_recorded:0};
+     if(!Number.isFinite(meta.research_audit_start_at))meta.research_audit_start_at=horizonStart(now);
      if(!Number.isFinite(meta.strict_start_at))meta.strict_start_at=horizonStart(now);
      if(!Number.isFinite(meta.late_start_at))meta.late_start_at=horizonStart(now);
      if(!Number.isFinite(meta.horizons_start_at))meta.horizons_start_at=horizonStart(now);
@@ -242,7 +268,7 @@ export class PaperDecisionTape{
       await tx.delete(item.pending_key);
       if(item.status==="finalized"&&["UP","DOWN","VOID"].includes(item.result)){
        r.result=item.result;r.official_status=item.status;r.settled_verified_at=now;r.official_settlement_time=bounded(item.settlement_time,80);r.pending_key=null;
-       const digest=windowAudit(r);
+       const digest=windowAudit(r,meta?.research_audit_start_at);
        if(meta&&digest&&(!meta.recent_finalized_model_window||digest.close_at>meta.recent_finalized_model_window.close_at)){
         meta.recent_finalized_model_window=digest;auditChanged=true;
        }
