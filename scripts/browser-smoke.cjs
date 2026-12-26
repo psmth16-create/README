@@ -155,6 +155,8 @@ async function scenario(owner, viewport) {
         if(coreMode==="watch-down-forecast"||coreMode==="watch-down-pressure"){const d=coreSnapshot(market);d.signal={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No live entry setup."},forecast:{bias:"DOWN",reason:"Strict DOWN proxy",...(coreMode==="watch-down-pressure"?{live_bias:"DOWN",live_pressure:"Synthetic sell pressure"}:{})},reasons:["No setup passed directional and momentum checks."],metrics:{down_early:{eligible:false,reason:"Generic requirements"}},entry_path_diagnostics:{DOWN:{DEVELOPING:{passed:false,checks:{"price below EMA9":true,"bearish 1m body":false,"close in lower 45%":true,"volume ≥0.65×":false}},EARLY:{passed:false,checks:{"volume ≥0.85×":false}}}}};return route.fulfill({json:d});}
         if(coreMode==="neutral"){const d=coreSnapshot(market);d.signal={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No confirmed technical setup"},forecast:{bias:"NEUTRAL",reason:"Mixed technical evidence"},metrics:{}};return route.fulfill({json:d});}
         if(coreMode==="research-disabled"){const d=withResearch(coreSnapshot(market));delete d.experimental_volatility_research;return route.fulfill({json:d});}
+        if(coreMode==="experimental-unavailable"){const d=withResearch(coreSnapshot(market));d.experimental_price_forecast={...d.experimental_price_forecast,status:"UNAVAILABLE",available:false,direction:null,estimated_model_confidence:null,reason:"Exact Binance.US completed candle source unavailable."};return route.fulfill({json:d});}
+        if(coreMode==="experimental-wrong-ticker"){const d=withResearch(coreSnapshot(market));d.experimental_price_forecast.ticker="KXBTC15M-PREVIOUS";return route.fulfill({json:d});}
         if(coreMode==="no-book"){
           const d=coreSnapshot(market);d.kalshi.orderbook=null;
           d.signal.paper_entry={eligible:false,reason:"No verified book."};
@@ -203,7 +205,7 @@ async function scenario(owner, viewport) {
     // The historic renderer exception was caught by refresh(), so pageerror alone would miss it.
     assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
     assert.equal(await page.locator("#simpleAction").textContent(),"BUY UP");
-    if(owner){assert.match(await page.locator("#ownerVolatilityLine").textContent(),/Normal-vol DOWN research · MATCH · history 81\.8%/);assert.match(await page.locator("#experimentalPriceLine").textContent(),/Experimental 12m call · DOWN/);assert.match(await page.locator("#experimentalPriceMeta").textContent(),/score 0.63 uncal./);assert.match(await page.locator("#researchCandidateText").textContent(),/Experimental paper candidate · DOWN · fixed 12m hypothetical ask/);assert.equal(await page.locator("#researchCandidateDisclosureHint").isVisible(),true);}else{assert.equal(await page.locator("#ownerVolatilityLine").isHidden(),true);assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#latePreviewLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);}
+    if(owner){assert.match(await page.locator("#ownerVolatilityLine").textContent(),/Normal-vol DOWN research · MATCH · history 81\.8%/);assert.equal(await page.locator("#simpleDirection").textContent(),"DOWN");assert.match(await page.locator("#forecastHint").textContent(),/Experimental research · fixed 12m/);assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.match(await page.locator("#experimentalPriceMeta").textContent(),/As of.*score 0.63 uncal.*not live/);assert.equal(await page.locator("#strictForecastReference").textContent(),"Strict reference · UP");assert.equal(await page.locator("#forecastWorkspaceTitle").textContent(),"Strict forecast reference");assert.match(await page.locator("#researchCandidateText").textContent(),/Experimental paper candidate · DOWN · fixed 12m hypothetical ask/);assert.equal(await page.locator("#researchCandidateDisclosureHint").isVisible(),true);}else{assert.equal(await page.locator("#ownerVolatilityLine").isHidden(),true);assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#experimentalPriceMeta").isHidden(),true);assert.equal(await page.locator("#strictForecastReference").isHidden(),true);assert.equal(await page.locator("#latePreviewLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);}
     const scanner=page.locator("#ownerScannerOpen"),dialog=page.locator("#ownerScannerDialog");
     if(owner){
       assert.equal(await scanner.isVisible(),true);assert.equal(await scanner.getAttribute("aria-haspopup"),"dialog");
@@ -220,6 +222,11 @@ async function scenario(owner, viewport) {
       coreMode="explicit-stale";await page.evaluate(()=>{refresh();});await page.waitForFunction(()=>document.querySelector("#scannerStatus").textContent==="Data unavailable");assert.equal(await page.locator("#scannerEntry").textContent(),"NO ENTRY");assert.equal(await page.locator("#scannerTarget").textContent(),"—");assert.equal(await page.locator("#scannerForecast").textContent(),"—");assert.match(await page.locator("#scannerEntryHint").textContent(),/Wait for fresh verified/);assert.match(await page.locator("#scannerNextCheck").textContent(),/next verified snapshot/);assert.equal(await page.locator("#scannerIndicatorRows td[data-state=unavailable]").count(),22);assert.match(await page.locator("#scannerIndicatorRows tr").first().textContent(),/Unavailable3\/4 · 75.0% · small n/);assert.equal(indicatorReads,1);await captureVisual(page,"scanner-owner-stale");
       coreMode="good";await page.evaluate(()=>{refresh();});await page.waitForFunction(()=>document.querySelector("#scannerEntry").textContent==="BUY UP");await page.keyboard.press("Escape");assert.equal(await dialog.isHidden(),true);assert.equal(await scanner.evaluate(el=>document.activeElement===el),true);
     }else{assert.equal(await scanner.isHidden(),true);await scanner.evaluate(el=>el.click());assert.equal(await dialog.isHidden(),true);assert.equal(await page.locator("#scannerScore").textContent(),"—");assert.equal(indicatorReads,0);}
+    if(owner){
+      coreMode="experimental-unavailable";await page.evaluate(()=>{refresh();});await page.waitForFunction(()=>document.querySelector("#experimentalPriceMeta").textContent.includes("Exact Binance.US source unavailable"));assert.equal(await page.locator("#simpleDirection").textContent(),"UP");assert.match(await page.locator("#forecastHint").textContent(),/Strict reference/);assert.equal(await page.locator("#simpleAction").textContent(),"BUY UP");assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
+      coreMode="experimental-wrong-ticker";await page.evaluate(()=>{refresh();});await page.waitForFunction(()=>document.querySelector("#experimentalPriceMeta").textContent==="No verified fixed-window reading");assert.equal(await page.locator("#simpleDirection").textContent(),"UP");assert.match(await page.locator("#forecastHint").textContent(),/Strict reference/);assert.equal(await page.locator("#strictForecastReference").isHidden(),true);
+      coreMode="good";await page.evaluate(()=>{refresh();});await page.waitForFunction(()=>document.querySelector("#simpleDirection").textContent==="DOWN");await page.evaluate(()=>renderSimpleOverview({}, {}, window.latestExitReport||{}));assert.equal(await page.locator("#simpleDirection").textContent(),"DOWN");assert.equal(await page.locator("#strictForecastReference").textContent(),"Strict reference · UP");assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
+    }else{assert.equal(await page.locator("#simpleDirection").textContent(),"UP");assert.equal(await page.locator("#strictForecastReference").isHidden(),true);assert.equal(await page.locator("#forecastWorkspaceTitle").textContent(),"15-minute forecast");}
     const studySwitch=page.getByRole("switch",{name:"Normal-vol DOWN research display on this device"});
     if(owner){
       assert.equal(await studySwitch.isVisible(),true);assert.equal(await studySwitch.getAttribute("aria-checked"),"true");
@@ -232,7 +239,7 @@ async function scenario(owner, viewport) {
       coreMode="good";await page.evaluate(()=>{refresh();});await page.waitForFunction(()=>!document.querySelector("#ownerVolatilityLine").hidden);
     }else {assert.equal(await studySwitch.count(),0);assert.equal(await page.locator("#ownerVolatilityControl").isHidden(),true);}
     assert.match(await page.locator("#entryHint").textContent(),/UP · paper at 62¢/);
-    assert.equal(await page.locator("#simpleDirection").textContent(),"UP");
+    assert.equal(await page.locator("#simpleDirection").textContent(),owner?"DOWN":"UP");
     assert.equal(await page.locator("#feederrors").textContent(),"All requested feeds responded.");
     assert.ok(await page.locator("#priceChart").evaluate(node=>node.innerHTML.includes("pricePlotClip")));
     const dimensions=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,viewport:innerWidth}));
@@ -261,7 +268,7 @@ async function scenario(owner, viewport) {
       await page.waitForFunction(()=>!document.querySelector("#refresh").disabled,{}, {timeout:12000});
       assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
     assert.match(await page.locator("#entryHint").textContent(),/UP · paper at 62¢/);
-    assert.equal(await page.locator("#simpleDirection").textContent(),"UP");
+    assert.equal(await page.locator("#simpleDirection").textContent(),"DOWN");
       assert.equal(await page.locator("#manualOpenTrade").isDisabled(),false);
       const age=Number((await page.locator("#updated").textContent()).match(/verified age ([0-9]+)ms/)?.[1]);assert.ok(age>=5000&&age<10000,"coherent slow server age should stay verified");
       coreMode="good";
@@ -277,7 +284,7 @@ async function scenario(owner, viewport) {
       await page.waitForFunction(()=>document.querySelector("#simpleAction").textContent==="WAIT");
       assert.equal(await page.locator("#manualOpenTrade").isDisabled(),true);
       assert.equal(await page.locator("#manualFocusSell").isDisabled(),true);
-      assert.equal(await page.locator("#ownerVolatilityLine").isHidden(),true);assert.equal(await studySwitch.isVisible(),true);assert.match(await page.locator("#ownerVolatilityState").textContent(),/awaiting fresh data/);assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#latePreviewLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);
+      assert.equal(await page.locator("#ownerVolatilityLine").isHidden(),true);assert.equal(await studySwitch.isVisible(),true);assert.match(await page.locator("#ownerVolatilityState").textContent(),/awaiting fresh data/);assert.equal(await page.locator("#experimentalPriceLine").isHidden(),true);assert.equal(await page.locator("#experimentalPriceMeta").isHidden(),true);assert.equal(await page.locator("#strictForecastReference").isHidden(),true);assert.match(await page.locator("#forecastHint").textContent(),/Experimental unavailable/);assert.equal(await page.locator("#latePreviewLine").isHidden(),true);assert.equal(await page.locator("#researchCandidate").evaluate(el=>el.hidden),true);assert.equal(await page.locator("#researchCandidateDisclosureHint").isHidden(),true);
       assert.equal(await page.locator("#chartBuyUp").isDisabled(),true);
       assert.equal(await page.locator("#chartNowLabel").textContent(),"Now · reference");
       assert.match(await page.locator("#chartSpotSource").textContent(),/contract last verified/);
@@ -288,7 +295,7 @@ async function scenario(owner, viewport) {
       await page.waitForFunction(()=>!document.querySelector("#chartBuyUp").disabled,{}, {timeout:20_000});
       assert.equal(await page.locator("#signalDirection").textContent(),"ENTER NOW");
     assert.match(await page.locator("#entryHint").textContent(),/UP · paper at 62¢/);
-    assert.equal(await page.locator("#simpleDirection").textContent(),"UP");
+    assert.equal(await page.locator("#simpleDirection").textContent(),"DOWN");
       assert.equal(await page.locator("#manualFocusSell").isDisabled(),false);
       assert.equal(await page.locator("#chartNowLabel").textContent(),"Now · reference");
       await page.click("#manualFocusSell");
@@ -317,7 +324,7 @@ async function scenario(owner, viewport) {
       market.ticker="KXBTC15M-FIXTURE-02";market.floor_strike=90075;coreMode="no-book";
       const beforeChecks=resultChecks;
       await page.reload({waitUntil:"domcontentloaded"});
-      await page.waitForFunction(()=>document.querySelector("#liveContractLabel").textContent.includes("FIXTURE-02"));
+      await page.waitForFunction(()=>document.querySelector("#liveContractLabel").textContent.includes("FIXTURE-02"));assert.equal(await page.locator("#simpleDirection").textContent(),"UP");assert.match(await page.locator("#forecastHint").textContent(),/Strict reference/);assert.equal(await page.locator("#strictForecastReference").isHidden(),true);assert.match(await page.locator("#experimentalPriceMeta").textContent(),/No verified fixed-window reading/);
       await page.waitForFunction(()=>manualSettlementChecked.has("KXBTC15M-FIXTURE-01")&&!manualSettlementBusy.size);
       assert.ok(resultChecks>beforeChecks);
       assert.equal(await page.evaluate(()=>manualTrades.at(-1).status),"OPEN");
