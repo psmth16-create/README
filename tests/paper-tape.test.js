@@ -272,3 +272,36 @@ test("research features stay on the existing owner-only observation; no health e
   r=await readPaperTape(env);assert.equal(r.recent_contracts[0].observations.length,1);assert.equal(r.recent_contracts[0].observations[0].research_features_v1,undefined);
  }finally{Date.now=realNow;}
 });
+
+test("official finalized audit carries one exact +3 research point without fee or raw data; missing/late/legacy explicit",async()=>{
+ const {env,map}=envFor(),realNow=Date.now;let now=Date.parse("2026-12-25T20:00:00Z"),open=now+15*MIN;Date.now=()=>now;
+ try{
+  await collectPaperTape(env,null,async()=>({}));
+  now=open+2*MIN+1000;await collectPaperTape(env,makeSnapshot(now,open,"UP","DOWN"),async()=>({}));
+  now=open+3*MIN+1000;
+  const s=makeSnapshot(now,open,"WAIT","UP");await collectPaperTape(env,s,async()=>({}),now,open+3*MIN);
+  now=open+4*MIN+1000;await collectPaperTape(env,makeSnapshot(now,open,"DOWN","DOWN"),async()=>({}));
+  now=open+15*MIN;
+  await collectPaperTape(env,null,async()=>({market:{ticker,status:"determined",result:"no"}}));
+  assert.equal((await readPaperTapeHealth(env)).recent_finalized_model_window,null);
+  now+=5*MIN;await collectPaperTape(env,null,async()=>({market:{ticker,status:"finalized",result:"no"}}));
+  const a=(await readPaperTapeHealth(env)).recent_finalized_model_window;
+  const e=a.early_research;assert.equal(a.result,"DOWN");assert.equal(e.status,"CAPTURED");
+  assert.equal(e.elapsed_minute,3);assert.equal(e.decision_at,open+3*MIN+1000);assert.equal(e.baseline_forecast,"UP");assert.equal(e.technical_direction,"WAIT");
+  assert.equal(e.features.book.up_mid,.415);assert.equal(e.features.spot.live_strike_bps,null);
+  assert.doesNotMatch(JSON.stringify(e),/estimated_fee|yes_bids|ticker|raw|visitor|account/i);
+  const r=[...map.entries()].find(([k])=>k.startsWith("c:"))[1],old=structuredClone(r);
+  const point=old.observations.find(o=>o.scheduled_at===open+3*MIN);delete point.research_features_v1;
+  assert.equal(windowAudit(old,open).early_research.status,"UNKNOWN_LEGACY");
+  const missing=structuredClone(r);missing.observations=missing.observations.filter(o=>o.scheduled_at!==open+3*MIN);delete missing.horizon_observations[3];
+  assert.equal(windowAudit(missing,open).early_research.status,"MISSING");assert.equal(windowAudit(missing,open+15*MIN).early_research.status,"UNKNOWN_LEGACY");
+  const late=structuredClone(r),lp=late.observations.find(o=>o.scheduled_at===open+3*MIN);
+  lp.snapshot_started_at=lp.snapshot_at=lp.decision_at=lp.observed_at=open+4*MIN+500;
+  late.horizon_observations[3]={status:"LATE",scoring_policy:"FRESH_BOOK_V1"};
+  assert.equal(windowAudit(late,open).early_research.status,"LATE");
+  const forged=structuredClone(a);forged.early_research.features.raw="DO NOT EXPOSE";forged.early_research.features.book.up_mid="DO NOT EXPOSE";
+  const clean=sanitizeWindowAudit(forged);assert.equal(clean.early_research.features.raw,undefined);assert.equal(clean.early_research.features.book,null);
+  forged.early_research.decision_at=open+4*MIN;assert.equal(sanitizeWindowAudit(forged).early_research.status,"UNVERIFIED");
+  const legacy=structuredClone(a);delete legacy.early_research;assert.equal(sanitizeWindowAudit(legacy).early_research.status,"UNKNOWN_LEGACY");
+ }finally{Date.now=realNow;}
+});
