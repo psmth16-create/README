@@ -13,8 +13,9 @@ import { createUsLiveShadowReader,US_RESEARCH_ID,US_RESEARCH_SOURCE } from "./us
 import { evaluatePaperEntry, paperDirectionFromStrategy } from "./trade-decision.js";
 import { buildLearningReport, learningEntryGate } from "./learning.js";
 import { buildExitAdvisor } from "./exit-advisor.js";
+import {retryTracking,isDailyD1QuotaError} from "./tracking-retry.js";
 import { snapshotSourceChecks, buildTrackingHealth } from "./tracking.js";
-import { createDashboardReportReader, refreshDashboardReport, isReportRefreshSlot, isMaintenanceSlot, validVisitorId, ACTIVE_VISITOR_MS } from "./dashboard-reporting.js";
+import { createDashboardReportReader, refreshDashboardReport, isReportRefreshSlot, isBacktestRefreshSlot, isMaintenanceSlot, validVisitorId, ACTIVE_VISITOR_MS } from "./dashboard-reporting.js";
 
 const BASE="https://external-api.kalshi.com/trade-api/v2";
 const TRACKING_START = "1970-01-01T00:00:00.000Z";
@@ -37,14 +38,7 @@ let trackingSchemaCheckAt=0,trackingSchemaReady=false;
 // Only the non-secret serving version ID. Never serialize the metadata binding or tags.
 function releaseVersion(env){const id=env.CF_VERSION_METADATA?.id;return typeof id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)?id.toLowerCase():null;}
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...CORS,"Content-Type":"application/json"}});
-async function retryTracking(task, attempts=3){
- let lastError=null;
- for(let attempt=1;attempt<=attempts;attempt++){
-  try{return {ok:true,attempts:attempt,value:await task()};}
-  catch(error){lastError=error;if(attempt<attempts)await new Promise(resolve=>setTimeout(resolve,150*attempt));}
- }
- return {ok:false,attempts,error:String(lastError?.message||lastError||"Unknown tracking error")};
-}
+
 
 const enc=new TextEncoder();
 const b64u=s=>btoa(s).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
@@ -309,7 +303,7 @@ async function resolveSessionForecasts(env,schemaReady){
    .bind(result==="void"?"VOID":"RESOLVED",result,won===null?null:(won?1:0),settledAt,x.ticker).run();
   if(schemaReady)await settleSignalLifecycle(env,x.ticker,result,settledAt);
   settled++;
- }catch(e){errors++;console.error("session forecast settlement check failed",x.ticker,String(e));}}
+ }catch(e){if(isDailyD1QuotaError(e))throw e;errors++;console.error("session forecast settlement check failed",x.ticker,String(e));}}
  return {checked,settled,errors};
 }
 async function persistSignal(env,d){
@@ -363,7 +357,7 @@ async function resolvePending(env,schemaReady){
    .bind(result==="void"?"VOID":"RESOLVED",result,won==null?null:(won?1:0),settledAt,m.settlement_value_dollars??null,Number.isFinite(fee)?fee:null,gross,net,won===false?(why.slice(0,3).join("; ")||"No single entry indicator explains the miss; review the full candle path."):"",x.ticker+"|15M_HOLD").run();
   if(schemaReady)await settleSignalLifecycle(env,x.ticker,result,settledAt);
   settled++;
- }catch(e){errors++;console.error("settlement check failed",x.ticker,String(e));}}
+ }catch(e){if(isDailyD1QuotaError(e))throw e;errors++;console.error("settlement check failed",x.ticker,String(e));}}
  return {checked,settled,errors};
 }
 async function settleSignalLifecycle(env,ticker,result,settledAt){
@@ -451,7 +445,7 @@ async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new D
  else trackingErrors.push("Tracking-health schema migration is pending; core market and paper ledgers continue collecting.");
  for(const [name,task] of tasks){
   const result=await retryTracking(task);attempts+=result.attempts-1;
-  if(!result.ok){trackingErrors.push(name+": "+result.error);console.error("tracking task failed after retries",name,result.error);}
+  if(!result.ok){trackingErrors.push(name+": "+result.error);console.error("tracking task failed",name,"attempts",result.attempts,result.error);}
  }
  const settlementResult=await retryTracking(async()=>{const result=await ensureSettlementFresh(env,schemaReady);if(!result?.ok)throw new Error(result?.error||"Settlement verification is incomplete.");return result;});attempts+=settlementResult.attempts-1;
  const settlement=settlementResult.ok?settlementResult.value:{ok:false,error:settlementResult.error};
@@ -852,6 +846,8 @@ el("admissionRefreshTop").addEventListener("click",()=>el("admissionRefresh").cl
   if(env.DB&&isMaintenanceSlot(scheduledAt)&&await hasTrackingSchema(env))await refreshDatabaseUsageSnapshot(env,scheduledAt);
   if(env.DB&&isReportRefreshSlot(scheduledAt)){
    try{await refreshDashboardReport(env,"performance",()=>performance(env));}catch(e){console.error("scheduled performance report unavailable",String(e.message||e));}
+  }
+  if(env.DB&&isBacktestRefreshSlot(scheduledAt)){
    try{await refreshDashboardReport(env,"backtest",()=>persistentBacktest(env,d));}catch(e){console.error("scheduled backtest report unavailable",String(e.message||e));}
   }
  }
