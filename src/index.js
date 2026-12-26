@@ -1,3 +1,4 @@
+import {ownerPatternScanner,publicPatternCandles} from "./owner-pattern-scanner.js";
 import {ownerIndicatorView} from "./owner-indicator-view.js";
 import {ownerVolatilityResearch} from "./owner-volatility-research.js";
 import {ownerExperimentalPriceForecast} from "./owner-experimental-forecast.js";
@@ -900,7 +901,7 @@ el("admissionRefreshTop").addEventListener("click",()=>el("admissionRefresh").cl
       // label a now-expired core as executable (next poll retries normally).
       const live=core.snapshot_status==="LIVE"&&coherentSnapshot(core,Date.now());
       const freshCore=live||core.snapshot_status!=="LIVE"?core:staleSnapshot(core,Date.now());
-      const d={...freshCore,exit_advisor:live?exit_advisor:noExit,...(!exit_advisor.ok?{database_status:"DEGRADED",database_warning:noExit.reason}:{})};
+      const d={...freshCore,candles:publicPatternCandles(freshCore.candles),exit_advisor:live?exit_advisor:noExit,...(!exit_advisor.ok?{database_status:"DEGRADED",database_warning:noExit.reason}:{})};
       // Owner-only descriptive model; reads the already-verified core snapshot.
       // Never pass it to analyzeMarket, entry eligibility, tracking or paper tape.
       const ownerExperiment=isOwner&&!monitorAuth&&request.method==="GET"&&url.pathname==="/api/snapshot";
@@ -908,7 +909,8 @@ el("admissionRefreshTop").addEventListener("click",()=>el("admissionRefresh").cl
       const volatility=ownerExperiment&&env.OWNER_VOLATILITY_RESEARCH_ENABLED!=="false"?{experimental_volatility_research:ownerVolatilityResearch(freshCore,Date.now())}:{};
       const late=ownerExperiment&&env.OWNER_LATE_PREVIEW_ENABLED!=="false"?{experimental_late_preview:ownerLatePreview(freshCore,Date.now())}:{};
       const indicatorView=ownerExperiment?{owner_indicator_states:ownerIndicatorView(freshCore,Date.now())}:{};
-      return await refreshApprovedCookie(json({...d,...experimental,...volatility,...late,...indicatorView,release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()}));
+      const patternScanner=ownerExperiment?{owner_pattern_scanner:ownerPatternScanner(freshCore,Date.now())}:{};
+      return await refreshApprovedCookie(json({...d,...experimental,...volatility,...late,...indicatorView,...patternScanner,release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()}));
     }catch(e){return json({ok:false,error:String(e.message||e),timestamp:new Date().toISOString(),release_version:releaseVersion(env),request_received_ms,server_time_ms:Date.now()},502);}
   }
   if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
