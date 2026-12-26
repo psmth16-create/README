@@ -9,7 +9,7 @@ import {classifyIndicators} from "../scripts/health-status.mjs";
 import {newHorizonBucket,scoreHorizonContract,horizonSummary,horizonCapture} from "../src/tape-horizons.js";
 const open=Date.parse("2026-12-25T23:45:00Z"),now=open+180000;
 const m={ticker:"KXBTC15M-TEST-001",open_time:new Date(open).toISOString(),close_time:new Date(open+900000).toISOString(),floor_strike:100,yes_bid:.6,yes_ask:.68};
-const book={yes_bids_top:[[.41,7]],yes_asks_top:[[.44,2]],no_bids_top:[[.56,2]],no_asks_top:[[.59,7]]};
+const book={observed_at:now-500,yes_bids_top:[[.41,7]],yes_asks_top:[[.44,2]],no_bids_top:[[.56,2]],no_asks_top:[[.59,7]]};
 const args={market:m,now,startedAt:now-1000,direction:"UP",orderbook:book};
 test("real complementary book sets paper ask, depth, cap and decision time independent of listing",()=>{
  const fractional={...book,yes_asks_top:[[.442,2]],no_bids_top:[[.558,2]]};
@@ -17,9 +17,10 @@ test("real complementary book sets paper ask, depth, cap and decision time indep
  const up=bookEntry(args),down=bookEntry({...args,direction:"DOWN"});
  assert.deepEqual([up.eligible,up.ask,up.bid,up.ask_depth,up.max_ask,up.decision_at,up.review_at],[true,.44,.41,2,.53,now,now+60000]);
  assert.deepEqual([down.eligible,down.ask,down.bid,down.ask_depth,down.max_ask],[true,.59,.56,7,.68]);
- const snapshot={timestamp:new Date(now).toISOString(),kalshi:{ok:true,market:m,orderbook:book},signal:{direction:"UP",paper_entry:up}};
+ const snapshot={snapshot_started_at:new Date(now-1000).toISOString(),timestamp:new Date(now-1000).toISOString(),kalshi:{ok:true,market:m,orderbook:book},signal:{direction:"UP",forecast:{bias:"UP"},paper_entry:up}};
  assert.equal(tapeObservation(snapshot,now+100).decision_at,now);
- assert.equal(tapeObservation({...snapshot,snapshot_stale:true},now+100).eligible,false);
+ assert.equal(tapeObservation({...snapshot,snapshot_stale:true},now+100),null);
+ assert.equal(tapeObservation(snapshot,now+100).quote_eligible,true);
  for(const orderbook of [null,{}, {...book,no_bids_top:[]},{...book,no_bids_top:[[.55,2]]},{...book,yes_asks_top:[[.44,.99]]},{...book,yes_bids_top:[[.45,3]]},{...book,yes_asks_top:[[.44,8]]}]){
   assert.equal(bookQuote(orderbook,"UP"),null);assert.equal(bookEntry({...args,orderbook}).eligible,false);
  }
@@ -40,8 +41,8 @@ test("late cohorts never treat earlier deployment rows as misses or retroactive 
  const old=newHorizonBucket();delete old.horizons[8];delete old.horizons[10];old.settled=1;
  const current={result:"UP",open,official_status:"finalized",horizon_observations:{}};
  const at=open+8*60000;
- current.horizon_observations[8]=horizonCapture({open,scheduled_at:at,snapshot_at:at,observed_at:at+500,forecast:"DOWN",strategy:"UP",quote_eligible:true,eligible:true,quote:{ask:.51,estimated_fee:.02}});
- current.horizon_observations[10]=horizonCapture({open,scheduled_at:open+600000,snapshot_at:open+600000,observed_at:open+660000});
+ current.horizon_observations[8]=horizonCapture({open,scheduled_at:at,snapshot_started_at:at,snapshot_at:at,decision_at:at+400,observed_at:at+500,forecast:"DOWN",strategy:"UP",quote_eligible:true,eligible:true,quote:{ask:.51,estimated_fee:.02,source:"NORMALIZED_ORDER_BOOK"}});
+ current.horizon_observations[10]=horizonCapture({open,scheduled_at:open+600000,snapshot_started_at:open+659000,snapshot_at:open+659000,decision_at:open+660000,observed_at:open+660000});
  scoreHorizonContract(old,current,{lateStart:open});
  const [seven,five]=horizonSummary([old],open-900000,now,open,open).horizons.slice(-2);
  assert.equal(seven.finalized_binary_contracts,1);assert.equal(seven.forecast.incorrect,1);assert.equal(seven.hypothetical_entry.net_after_estimated_cost,.47);
