@@ -1,5 +1,6 @@
 import {indicatorSample,recordIndicators,indicatorSummary} from "./indicator-health.js";
 import {CHECKPOINT_MODEL,captureCheckpointForecast,scoreCheckpointContract,checkpointForecastSummary,checkpointAuditFor,sanitizeCheckpointAudit} from "./checkpoint-forecast-score.js";
+import {captureCheckpointQuote,scoreCheckpointQuoteContract,checkpointQuoteSummary,checkpointQuoteAuditFor,sanitizeCheckpointQuoteAudit} from "./checkpoint-quote-attribution.js";
 import {scoreIndicatorContract,indicatorOutcomeSummary,sanitizeIndicatorStates} from "./indicator-outcomes.js";
 import {captureResearchFeatures,sanitizeResearchFeatures} from "./tape-features.js";
 import {bookEntry} from "./market-integrity.js";
@@ -57,6 +58,8 @@ export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(n
  if(typeof checkpointEvaluator==="function"){
   const prediction=captureCheckpointForecast(snapshot,observation,checkpointEvaluator);
   if(prediction)observation.checkpoint_forecast_v1=prediction;
+  const quote=captureCheckpointQuote(snapshot,observation);
+  if(quote)observation.checkpoint_quote_v1=quote;
  }
  return observation;
 }
@@ -158,18 +161,19 @@ export function sanitizeWindowAudit(p){
  if(!first||!last||first.at>last.at)return null;
  return {open_at:open,close_at:close,verified_at:verified,result:p.result,samples:p.samples,missing_minutes:15-p.samples,
   checkpoint_forecasts:dir(p.result)?sanitizeCheckpointAudit(p.checkpoint_forecasts,open,close,first.at,last.at):null,
+  checkpoint_quotes:dir(p.result)?sanitizeCheckpointQuoteAudit(p.checkpoint_quotes,open,close,first.at,last.at):null,
   early_research:(()=>{const e=earlyResearchPoint(p.early_research,open);return e.status==="CAPTURED"&&(e.observed_at<first.at||e.observed_at>last.at)?{version:1,elapsed_minute:3,status:"UNVERIFIED"}:e;})(),
   first,last,first_directional_forecast:point("first_directional_forecast"),first_sampled_buy:point("first_sampled_buy"),first_forecast_opposite:point("first_forecast_opposite"),first_buy_invalidated:point("first_buy_invalidated"),
   scope:"Scheduled pre-D1 model samples only; gaps or between-minute changes unknown; no browser/user trade or fill recorded; reason codes are associations, not proven causes."};
 }
-export function windowAudit(r,forwardStart,checkpointStart){
+export function windowAudit(r,forwardStart,checkpointStart,quoteStart){
  if(!["UP","DOWN","VOID"].includes(r?.result)||r.official_status!=="finalized")return null;
  const rows=(r.observations||[]).filter(o=>Number.isSafeInteger(o.observed_at)&&o.observed_at>=r.open&&o.observed_at<r.close).slice().sort((a,b)=>a.observed_at-b.observed_at);
  const f=rows.find(o=>dir(o.forecast)),b=rows.find(o=>o.decision==="BUY UP"||o.decision==="BUY DOWN");
  const opposite=f&&rows.find(o=>o.observed_at>f.observed_at&&dir(o.forecast)&&o.forecast!==f.forecast);
  const invalid=b&&rows.find(o=>o.observed_at>b.observed_at&&o.decision!==b.decision);
  return sanitizeWindowAudit({open_at:r.open,close_at:r.close,verified_at:r.settled_verified_at,result:r.result,samples:new Set(rows.map(o=>Math.floor((o.observed_at-r.open)/MIN))).size,
-  checkpoint_forecasts:checkpointAuditFor(r,checkpointStart),early_research:captureEarlyResearch(r,forwardStart),first:auditPoint(rows[0]),last:auditPoint(rows.at(-1)),first_directional_forecast:auditPoint(f),first_sampled_buy:auditPoint(b),first_forecast_opposite:auditPoint(opposite),first_buy_invalidated:auditPoint(invalid)});
+  checkpoint_forecasts:checkpointAuditFor(r,checkpointStart),checkpoint_quotes:checkpointQuoteAuditFor(r,quoteStart),early_research:captureEarlyResearch(r,forwardStart),first:auditPoint(rows[0]),last:auditPoint(rows.at(-1)),first_directional_forecast:auditPoint(f),first_sampled_buy:auditPoint(b),first_forecast_opposite:auditPoint(opposite),first_buy_invalidated:auditPoint(invalid)});
 }
 
 // Only a single compact row is read; no report scans or raw decision fields.
@@ -205,6 +209,7 @@ export class PaperDecisionTape{
       fresh_book_horizons:{...horizonSummary(buckets.map(b=>b.strict_policy).filter(Boolean),meta?.strict_start_at,now,undefined,meta?.strict_start_at),scope:"FRESH_BOOK_V1 only: verified exact-minute timestamps, normalized book eligibility, official finalized outcome. Entirely unseen and unsettled excluded; missing/late never invented."},
       indicator_outcomes_v1:indicatorOutcomeSummary(buckets,meta?.indicator_outcomes_start_at,now),
       checkpoint_forecasts_v1:checkpointForecastSummary(buckets,meta?.checkpoint_model===CHECKPOINT_MODEL?meta?.checkpoint_model_start_at:undefined,now),
+      checkpoint_quote_attribution_v1:checkpointQuoteSummary(buckets,meta?.checkpoint_quote_model===CHECKPOINT_MODEL?meta?.checkpoint_quote_start_at:undefined,now),
       gap_minutes:gaps.filter(t=>t>=now-RETENTION).length,latest_observation_at:rows[0]?.observations.at(-1)?.observed_at??null,summary:summarize(rows),indicator_health:indicatorSummary(meta?.indicators_v2??meta?.indicators),legacy_indicator_health:indicatorSummary(meta?.indicators),exact_horizon_summary:horizonSummary(buckets,meta?.horizons_start_at,now,meta?.attribution_start_at,meta?.late_start_at),
       recent_contracts:rows.slice(0,16).map(({pending_key,...r})=>({...r,observations:r.observations.map(o=>({...o,forecast_correct:dir(o.forecast)&&dir(r.result)?o.forecast===r.result:null})),first_quote_eligible_buy:r.observations.find(o=>o.quote_eligible)?(()=>{const o=r.observations.find(o=>o.quote_eligible),correct=dir(r.result)?o.strategy===r.result:null;return {observed_at:o.observed_at,direction:o.strategy,correct,hypothetical_net:correct===null?null:Number(((correct?1:0)-o.quote.ask-o.quote.estimated_fee).toFixed(4))};})():null}))});
    }
@@ -216,6 +221,7 @@ export class PaperDecisionTape{
     return await store.transaction(async tx=>{
      const meta=await tx.get("health")||{first_attempt_at:now,latest_attempt_at:now,latest_observation_at:null,latest_gap_at:null,observations_recorded:0};
      if(body.checkpoint_model===CHECKPOINT_MODEL&&(meta.checkpoint_model!==CHECKPOINT_MODEL||!Number.isFinite(meta.checkpoint_model_start_at))){meta.checkpoint_model=CHECKPOINT_MODEL;meta.checkpoint_model_start_at=horizonStart(now);}
+     if(body.checkpoint_quote_model===CHECKPOINT_MODEL&&(meta.checkpoint_quote_model!==CHECKPOINT_MODEL||!Number.isFinite(meta.checkpoint_quote_start_at))){meta.checkpoint_quote_model=CHECKPOINT_MODEL;meta.checkpoint_quote_start_at=horizonStart(now);}
      if(!Number.isFinite(meta.indicator_outcomes_start_at))meta.indicator_outcomes_start_at=horizonStart(now);
      if(!Number.isFinite(meta.research_audit_start_at))meta.research_audit_start_at=horizonStart(now);
      if(!Number.isFinite(meta.strict_start_at))meta.strict_start_at=horizonStart(now);
@@ -286,7 +292,7 @@ export class PaperDecisionTape{
       await tx.delete(item.pending_key);
       if(item.status==="finalized"&&["UP","DOWN","VOID"].includes(item.result)){
        r.result=item.result;r.official_status=item.status;r.settled_verified_at=now;r.official_settlement_time=bounded(item.settlement_time,80);r.pending_key=null;
-       const digest=windowAudit(r,meta?.research_audit_start_at,meta?.checkpoint_model===CHECKPOINT_MODEL?meta?.checkpoint_model_start_at:undefined);
+       const digest=windowAudit(r,meta?.research_audit_start_at,meta?.checkpoint_model===CHECKPOINT_MODEL?meta?.checkpoint_model_start_at:undefined,meta?.checkpoint_quote_model===CHECKPOINT_MODEL?meta?.checkpoint_quote_start_at:undefined);
        if(meta&&digest&&(!meta.recent_finalized_model_window||digest.close_at>meta.recent_finalized_model_window.close_at)){
         meta.recent_finalized_model_window=digest;auditChanged=true;
        }
@@ -299,6 +305,7 @@ export class PaperDecisionTape{
          }
          scoreIndicatorContract(bucket,r,meta.indicator_outcomes_start_at);
          if(meta.checkpoint_model===CHECKPOINT_MODEL)scoreCheckpointContract(bucket,r,meta.checkpoint_model_start_at);
+         if(meta.checkpoint_quote_model===CHECKPOINT_MODEL)scoreCheckpointQuoteContract(bucket,r,meta.checkpoint_quote_start_at);
          await tx.put(day,bucket);
          await tx.put(seen,day);await tx.put("hx:"+day.slice(2)+":"+r.ticker,seen);
         }
@@ -329,7 +336,7 @@ async function call(env,path,body){
 export async function collectPaperTape(env,snapshot,lookup,now=Date.now(),scheduledAt=Math.floor(now/MIN)*MIN,checkpointEvaluator){
  if(!env.PAPER_DECISION_TAPE)return {ok:false,error:"Paper decision tape binding unavailable"};
  try{
-  const data=await call(env,"/collect",{observation:tapeObservation(snapshot,now,scheduledAt,checkpointEvaluator),failure:tapeFailure(snapshot,now,scheduledAt),scheduled_at:scheduledAt,...(typeof checkpointEvaluator==="function"?{checkpoint_model:CHECKPOINT_MODEL}:{})});
+  const data=await call(env,"/collect",{observation:tapeObservation(snapshot,now,scheduledAt,checkpointEvaluator),failure:tapeFailure(snapshot,now,scheduledAt),scheduled_at:scheduledAt,...(typeof checkpointEvaluator==="function"?{checkpoint_model:CHECKPOINT_MODEL,checkpoint_quote_model:CHECKPOINT_MODEL}:{})});
   if(data.due.length){
    const results=await Promise.all(data.due.map(async item=>{
     try{

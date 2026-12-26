@@ -116,3 +116,5 @@ export function sanitizeCheckpointAudit(a,open,close,firstObserved,lastObserved)
  });
  return {version:1,model:CHECKPOINT_MODEL,horizons:rows};
 }
+
+export {horizon as checkpointObservationHorizon,pointTiming as checkpointObservationTiming};
