@@ -27,5 +27,5 @@ export function evaluatePaperEntry({direction,market,secondsRemaining,maximumSpr
   const fee = Math.ceil((0.07 * ask * (1 - ask) - 1e-10) * 100) / 100;
   if (ask + fee >= 1)
     return result("BLOCKED","Entry price plus estimated taker fee leaves no positive maximum payout.",{bid,ask,spread,fee});
-  return {status:"ELIGIBLE",eligible:true,direction:side,bid,ask,spread,fee,unit_cost:Number((ask+fee).toFixed(2)),maximum_spread:maximumSpread,price_quality:"TWO_SIDED_QUOTE_VALIDATED_NOT_EDGE_VALIDATED",reason:"Valid two-sided quote and spread; profitability is not established because calibrated win probabilities are unavailable."};
+  return {status:"ELIGIBLE",eligible:true,direction:side,bid,ask,spread,fee,unit_cost:Number((ask+fee).toFixed(4)),maximum_spread:maximumSpread,price_quality:"TWO_SIDED_QUOTE_VALIDATED_NOT_EDGE_VALIDATED",reason:"Valid two-sided quote and spread; profitability is not established because calibrated win probabilities are unavailable."};
 }

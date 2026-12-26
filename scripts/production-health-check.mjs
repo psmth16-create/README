@@ -1,5 +1,6 @@
 import {createHmac} from "node:crypto";
-import {classifyResearchHealth,safeHistoryIssue,classifyTapeHealth} from "./health-status.mjs";
+import {activeQuarter,bookQuote} from "../src/market-integrity.js";
+import {classifyIndicators,classifyResearchHealth,safeHistoryIssue,classifyTapeHealth} from "./health-status.mjs";
 import {sanitizeWindowAudit} from "../src/paper-tape.js";
 import {sealModelAudit,PREFIX} from "./model-audit-envelope.mjs";
 const base = process.env.DASHBOARD_URL || "https://autumn-dawn-7169.psmth16.workers.dev";
@@ -35,6 +36,10 @@ try {
   check("Worker health", health.ok === true && health.service === "btc-kalshi-auto-analysis-bot", "service health returned");
   check("D1 database", health.database === true, health.database===true?"Database binding present":"Database binding missing");
 
+  const indicators=classifyIndicators(health.paper_tape?.indicator_health);
+  if(indicators.status==="WARN")warn("Live indicator activations",indicators.detail);
+  else check("Live indicator activations",indicators.status==="PASS",indicators.detail);
+  if(health.latest_run?.status!=="HEALTHY"&&health.latest_run?.status!=="OK"&&health.latest_run?.status!=="SUCCESS")warn("Minute collector","Tracking is unavailable or degraded.");
   const tape=classifyTapeHealth(health.paper_tape);
   if(tape.status==="WARN")warn("Independent paper decision tape",tape.detail);
   else check("Independent paper decision tape",tape.status==="PASS",tape.detail);
@@ -53,12 +58,18 @@ try {
 
   const snapshot = await read("/api/snapshot");
   check("Snapshot response", !!snapshot.timestamp && !!snapshot.signal && !!snapshot.kalshi, "Snapshot structure returned");
-  check("Kalshi active contract", snapshot.kalshi?.ok === true && !!snapshot.kalshi?.market?.ticker, snapshot.kalshi?.ok?"Active contract returned":"Contract unavailable");
-  check("Kalshi order book", !!snapshot.kalshi?.orderbook && (snapshot.kalshi.orderbook.yes_bids_top?.length || snapshot.kalshi.orderbook.no_bids_top?.length), "Order book returned");
+  const current=activeQuarter(snapshot.kalshi?.market,Date.now())&&snapshot.kalshi?.ok&&Number(snapshot.kalshi.market.floor_strike??snapshot.kalshi.market.cap_strike)>0;
+  check("Kalshi active contract",!!current,current?"Current quarter and target verified":"Current contract or target unavailable");
+  const validBook=!!bookQuote(snapshot.kalshi?.orderbook,"UP");
+  if(validBook)check("Kalshi order book",true,"Verified two-sided depth.");
+  else if(snapshot.signal?.paper_entry?.eligible)check("Kalshi order book",false,"Eligible entry without valid depth.");
+  else warn("Kalshi order book","Missing, inconsistent or thin book. Entries blocked.");
+  check("Snapshot freshness",snapshot.snapshot_status==="LIVE"&&snapshot.snapshot_age_ms<=10000,"Live snapshot within age limit required.");
+  if(typeof snapshot.release_version==="string"&&/^[0-9a-f-]{36}$/i.test(snapshot.release_version))report.serving_version=snapshot.release_version;
   check("Coinbase spot", snapshot.coinbase?.ok === true && Number.isFinite(snapshot.coinbase.price), snapshot.coinbase?.ok?"Coinbase connected":"Coinbase unavailable");
   check("Kraken spot", snapshot.kraken?.ok === true && Number.isFinite(snapshot.kraken.price), snapshot.kraken?.ok?"Kraken connected":"Kraken unavailable");
   check("Binance spot", snapshot.binance?.ok === true && Number.isFinite(snapshot.binance.price), snapshot.binance?.ok?"Binance connected":"Binance unavailable");
-  check("Completed candle feed", snapshot.candles?.ok === true && Number(snapshot.candles.count) >= 35, "count=" + (Number(snapshot.candles?.count)||0) + "; " + (snapshot.candles?.ok?"available":"source unavailable"));
+  check("Completed candle feed", snapshot.candles?.ok === true && Number(snapshot.candles.count) >= 330, "count=" + (Number(snapshot.candles?.count)||0) + "; " + (snapshot.candles?.ok?"available":"source unavailable"));
   check("Signal engine", !!snapshot.signal && ["UP", "DOWN", "WAIT"].includes(snapshot.signal.direction), "Signal engine response verified");
 
   const researchHealth=classifyResearchHealth(snapshot.signal?.research_candidate);

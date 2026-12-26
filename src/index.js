@@ -11,7 +11,8 @@ import { PaperDecisionTape, collectPaperTape, readPaperTape, readPaperTapeHealth
 export { VisitorAdmissions, PaperDecisionTape };
 import { detectMarketFlip, applyMarketFlipProtection } from "./market-flip.js";
 import { createUsLiveShadowReader,US_RESEARCH_ID,US_RESEARCH_SOURCE } from "./us-research.js";
-import { evaluatePaperEntry, paperDirectionFromStrategy } from "./trade-decision.js";
+import {bookEntry,bookQuote,activeQuarter,finalResult} from "./market-integrity.js";
+import { paperDirectionFromStrategy } from "./trade-decision.js";
 import { buildLearningReport, learningEntryGate } from "./learning.js";
 import { buildExitAdvisor } from "./exit-advisor.js";
 import {retryTracking,isDailyD1QuotaError} from "./tracking-retry.js";
@@ -71,7 +72,7 @@ async function getJson(url,init={}){
       const r=await fetch(url,{...init,signal:AbortSignal.timeout(8000),headers:{"Accept":"application/json",...(init.headers||{})}});
       if(!r.ok){
         const error=new Error("HTTP "+r.status+" from "+new URL(url).hostname);
-        if(r.status<500&&r.status!==429)throw Object.assign(error,{permanent:true});
+        if(r.status<500)throw Object.assign(error,{permanent:true});
         lastError=error;
       }else return await r.json();
     }catch(e){lastError=e;if(e?.permanent)throw e;}
@@ -167,7 +168,7 @@ async function snapshot(includeHistory=false){
       // Kalshi's status filter is "open", but returned market.status is normally "active".
       const market=markets.filter(m=>m&&["active","open"].includes(String(m.status||"").toLowerCase()))
         .map(m=>({...m,_close:Date.parse(m.close_time||m.expiration_time||m.latest_expiration_time||"")}))
-        .filter(m=>Number.isFinite(m._close)&&m._close>now)
+        .filter(m=>activeQuarter(m,now))
         .sort((a,b)=>a._close-b._close)[0];
       if(!market)out.kalshi.error="No future active KXBTC15M contract returned. Verify the series ticker and market listing.";
       else{
@@ -177,9 +178,10 @@ async function snapshot(includeHistory=false){
         }
         const bookData=await getJson(BASE+"/markets/"+encodeURIComponent(market.ticker)+"/orderbook");
         const book=bookData.orderbook_fp||bookData.orderbook||{};
+        const bookAt=Date.now();
         const yes=book.yes_dollars||book.yes||[],no=book.no_dollars||book.no||[];
         const yb=bestBid(yes),nb=bestBid(no);
-        const orderbook={yes_bids:yes,no_bids:no,yes_bids_top:topLevels(yes),yes_asks_top:asksFromBids(no),no_bids_top:topLevels(no),no_asks_top:asksFromBids(yes),yes_bid_size:depthSize(yes),no_bid_size:depthSize(no),yes_ask_size:depthSize(no),no_ask_size:depthSize(yes),yes_best_size:topSize(yes),no_best_size:topSize(no),yes_ask:nb===null?null:1-nb,no_ask:yb===null?null:1-yb};
+        const orderbook={observed_at:bookAt,yes_bids:yes,no_bids:no,yes_bids_top:topLevels(yes),yes_asks_top:asksFromBids(no),no_bids_top:topLevels(no),no_asks_top:asksFromBids(yes),yes_bid_size:depthSize(yes),no_bid_size:depthSize(no),yes_ask_size:depthSize(no),no_ask_size:depthSize(yes),yes_best_size:topSize(yes),no_best_size:topSize(no),yes_ask:nb===null?null:1-nb,no_ask:yb===null?null:1-yb};
         out.kalshi={ok:true,market:{
           ticker:market.ticker,title:market.title||market.subtitle||market.ticker,
           close_time:market.close_time||market.expiration_time||market.latest_expiration_time||null,open_time:market.open_time||null,
@@ -190,6 +192,11 @@ async function snapshot(includeHistory=false){
           open_interest:market.open_interest_fp??market.open_interest??null,rules_primary:market.rules_primary||null,
           rules_secondary:market.rules_secondary||null,reference_price:market.reference_price||null
         },orderbook};
+        // A market-list snapshot can lag a separately fetched book.
+        const q=bookQuote(orderbook,"UP");
+        const m=out.kalshi.market;
+        m.listing={yes_bid:m.yes_bid,no_bid:m.no_bid,yes_ask:m.yes_ask,no_ask:m.no_ask};
+        Object.assign(m,{yes_bid:q?.bid??null,yes_ask:q?.ask??null,no_bid:q?Number((1-q.ask).toFixed(4)):null,no_ask:q?Number((1-q.bid).toFixed(4)):null});
       }
     }catch(e){out.kalshi.error=String(e.message||e);}
   }else out.kalshi.error=String(results[0].reason);
@@ -227,9 +234,15 @@ async function snapshot(includeHistory=false){
     if(out.kalshi.market?.close_time&&Date.now()>=Date.parse(out.kalshi.market.close_time))out.signal.research_candidate={model:US_RESEARCH_ID,source:US_RESEARCH_SOURCE,exploratory:true,status:"EXPIRED",mode:"SHADOW_ONLY",direction:"WAIT",eligible:false,available:false,reason:"Research decision window expired."};
   }
   // Paper entries must follow the actual strategy decision, never a watch-only forecast bias.
-  const liveEntryDirection=paperDirectionFromStrategy(out.signal);
+
   const riskBlock=(out.signal.reasons||[]).find(reason=>/spot feeds disagree|order-book pressure strongly conflicts|No verified active Kalshi contract window/i.test(reason))||null;
-  out.signal.paper_entry=evaluatePaperEntry({direction:liveEntryDirection,market:out.kalshi.market,secondsRemaining:out.signal.seconds_remaining,blockedReason:riskBlock});
+  const decisionAt=Date.now();
+  if(out.kalshi.ok&&!activeQuarter(out.kalshi.market,decisionAt)){
+    out.kalshi={ok:false,market:null,orderbook:null,error:"Contract rolled over during capture."};
+    out.signal={direction:"WAIT",forecast:{bias:"NEUTRAL"},reasons:["Waiting for the new contract."],mode:"PAPER_ONLY",executable:false};
+  }
+  const liveEntryDirection=paperDirectionFromStrategy(out.signal);
+  out.signal.paper_entry=bookEntry({direction:liveEntryDirection,market:out.kalshi.market,orderbook:out.kalshi.orderbook,startedAt:Date.parse(snapshotStartedAt),now:decisionAt,blockedReason:riskBlock});
   out.signal.paper_executable=out.signal.paper_entry.eligible;
   return out;
 }
@@ -237,11 +250,11 @@ async function snapshot(includeHistory=false){
 async function persistObservation(env,d,{backfill=false}={}){
  if(!env.DB)return;
  const m=d?.kalshi?.market,s=d?.signal||{},ticker=m?.ticker;
- const now=new Date(),minute=new Date(Math.floor(now.getTime()/60000)*60000).toISOString(),metrics=s.metrics||{};
+ const now=new Date(s.paper_entry?.decision_at??Date.now()),minute=new Date(Math.floor(now.getTime()/60000)*60000).toISOString(),metrics=s.metrics||{};
  if(ticker){
   const key=ticker+"|"+minute;
-  await env.DB.prepare("INSERT INTO market_observations(observation_key,ticker,observed_at,direction,setup,confidence,spot_price,strike,seconds_remaining,diagnostic_json) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(observation_key) DO UPDATE SET direction=excluded.direction,setup=excluded.setup,confidence=excluded.confidence,spot_price=excluded.spot_price,strike=excluded.strike,seconds_remaining=excluded.seconds_remaining,diagnostic_json=excluded.diagnostic_json")
-   .bind(key,ticker,minute,["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(s.forecast?.bias)?s.forecast.bias:"WAIT"),s.setup||"15M_HOLD_BIAS",s.confidence??s.forecast?.score??null,metrics.price??null,m.floor_strike??m.cap_strike??null,s.seconds_remaining??null,JSON.stringify({reasons:s.reasons||[],metrics,market_flip:s.market_flip||null,research_candidate:s.research_candidate||null,forecast:s.forecast||null,paper_entry:s.paper_entry||null,paper_executable:!!s.paper_executable,kalshi:{yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null},orderbook:d.kalshi?.orderbook||null,spot:{coinbase:d.coinbase?.price??null,kraken:d.kraken?.price??null,binance:d.binance?.price??null},cf_benchmarks_reference:m.reference_price??null,candle_source:d.candles?.source||null})).run();
+  await env.DB.prepare("INSERT INTO market_observations(observation_key,ticker,observed_at,direction,setup,confidence,spot_price,strike,seconds_remaining,diagnostic_json) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(observation_key) DO NOTHING")
+   .bind(key,ticker,minute,["UP","DOWN"].includes(s.direction)?s.direction:(["UP","DOWN"].includes(s.forecast?.bias)?s.forecast.bias:"WAIT"),s.setup||"15M_HOLD_BIAS",s.confidence??s.forecast?.score??null,metrics.price??null,m.floor_strike??m.cap_strike??null,s.seconds_remaining??null,JSON.stringify({decision_at:now.toISOString(),technical_direction:s.direction||"WAIT",reasons:s.reasons||[],metrics,market_flip:s.market_flip||null,research_candidate:s.research_candidate||null,forecast:s.forecast||null,paper_entry:s.paper_entry||null,paper_executable:!!s.paper_executable,kalshi:{yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null},orderbook:d.kalshi?.orderbook||null,spot:{coinbase:d.coinbase?.price??null,kraken:d.kraken?.price??null,binance:d.binance?.price??null},cf_benchmarks_reference:m.reference_price??null,candle_source:d.candles?.source||null})).run();
  }
  await persistCandles(env,d,{backfill});
 }
@@ -292,7 +305,7 @@ async function persistSessionForecast(env,d){
  const m=d?.kalshi?.market,s=d?.signal||{},f=s.forecast||{};
  if(!env.DB||!m?.ticker)return null;
  if(["UP","DOWN"].includes(f.bias)){
-  const now=new Date().toISOString(),metrics=s.metrics||{};
+  const now=new Date(s.paper_entry?.decision_at??Date.now()).toISOString(),metrics=s.metrics||{};
   await env.DB.prepare("INSERT OR IGNORE INTO session_forecasts(ticker,direction,locked_at,reference_price,strike,close_time,forecast_score,diagnostic_json,status) VALUES(?,?,?,?,?,?,?,?, 'PENDING')")
    .bind(m.ticker,f.bias,now,metrics.price??null,m.floor_strike??m.cap_strike??null,m.close_time||null,f.score??null,JSON.stringify({forecast:f,metrics,reasons:s.reasons||[],candle_source:d.candles?.source||null,locked_policy:"FIRST_NON_NEUTRAL_FORECAST_FOR_THIS_15M_TICKER"})).run();
  }
@@ -303,13 +316,13 @@ async function persistSessionForecast(env,d){
  }
  return row||null;
 }
-async function resolveSessionForecasts(env,schemaReady){
+async function resolveSessionForecasts(env,schemaReady,lookup){
  if(!env.DB)return {checked:0,settled:0,errors:0};
  const {results=[]}=await env.DB.prepare("SELECT ticker,direction,close_time FROM session_forecasts WHERE status='PENDING' ORDER BY locked_at LIMIT 100").all();
  let checked=0,settled=0,errors=0;
  for(const x of results){try{
   if(Number.isFinite(Date.parse(x.close_time))&&Date.parse(x.close_time)>Date.now())continue;
-  const data=await getJson(BASE+"/markets/"+encodeURIComponent(x.ticker)),m=data.market||{},result=String(m.result||"").toLowerCase();
+  const data=await lookup(x.ticker),m=data.market||{},result=finalResult(m,x.ticker);
   checked++;
   if(!["yes","no","void"].includes(result))continue;
   const won=result==="void"?null:(x.direction==="UP"?result==="yes":result==="no"),settledAt=m.settlement_ts||m.settled_time||new Date().toISOString();
@@ -336,7 +349,7 @@ async function persistSignal(env,d){
  if(gate.blocked){s.paper_entry={...decision,status:"LEARNING_BLOCKED",eligible:false,reason:gate.reason,learning_gate:gate};s.paper_executable=false;return;}
  const ask=Number(decision.ask);
  if(!Number.isFinite(ask)||ask<=0||ask>=1)return;
- const fee=Number(decision.fee),unitCost=ask+fee,createdAt=new Date().toISOString(),setup="15M_HOLD";
+ const fee=Number(decision.fee),unitCost=ask+fee,createdAt=new Date(decision.decision_at).toISOString(),setup="15M_HOLD";
  // Adaptive risk is based only on completed, settlement-verified paper outcomes.
  const history=(await env.DB.prepare("SELECT won FROM trade_calls WHERE status='RESOLVED' AND won IS NOT NULL AND created_at>=? ORDER BY settled_at DESC LIMIT 20").bind(TRACKING_START).all()).results||[];
  const wins=history.filter(x=>Number(x.won)===1).length,winRate=history.length?wins/history.length:null;
@@ -349,20 +362,20 @@ async function persistSignal(env,d){
  const pending=(await env.DB.prepare("SELECT entry_ask,fee_per_contract,diagnostic_json FROM trade_calls WHERE status='PENDING' AND created_at>=?").bind(TRACKING_START).all()).results||[];
  const committed=pending.reduce((sum,x)=>{let q=1;try{q=Math.max(1,Number(JSON.parse(x.diagnostic_json||"{}").contracts)||1)}catch{}return sum+((Number(x.entry_ask)||0)+(Number(x.fee_per_contract)||0))*q;},0);
  const maxNewSpend=Math.min(equity*riskPct,Math.max(0,equity*.20-committed),Math.max(0,equity-committed));
- const contracts=Math.floor(maxNewSpend/unitCost);
+ const contracts=Math.min(decision.ask_depth,Math.floor(maxNewSpend/unitCost));
  if(contracts<1)return;
- const diagnostic={snapshot_time:d.timestamp||createdAt,learning_gate:gate,position_policy:"RISK_LIMITED_PAPER_POSITION_HELD_TO_OFFICIAL_KALSHI_SETTLEMENT",contracts,unit_cost:unitCost,risk_budget_pct:riskPct,adaptive_review:{settled_sample:history.length,rolling_win_rate:winRate,policy:"5% base; 2.5% after <40% rolling win rate; 6% after >=60% with 20 outcomes; total open exposure capped at 20% of equity"},direction_source:"15M_FORECAST_FIRST",paper_entry:decision,window_direction:s.locked_forecast?.direction||f.bias||direction,window_score:f.score??null,locked_forecast:s.locked_forecast||null,metrics:s.metrics||{},reasons:s.reasons||[],bullish_evidence:s.bullish_evidence||[],bearish_evidence:s.bearish_evidence||[],forecast:f,scalp:s.scalp||null,main:s.main||null,bucko_signal:s.bucko_signal||null,settlement_forecast:s.settlement_forecast||null,cf_benchmarks_reference:m.reference_price??null,kalshi:{ticker:m.ticker,yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null,strike:m.floor_strike??m.cap_strike??null,orderbook:d.kalshi?.orderbook||null},candle_source:d.candles?.source||null,candle_source_time:s.candle_source_time||null,fee_per_contract:fee};
+ const diagnostic={snapshot_time:d.timestamp||createdAt,learning_gate:gate,position_policy:"RISK_LIMITED_PAPER_POSITION_HELD_TO_OFFICIAL_KALSHI_SETTLEMENT",contracts,unit_cost:unitCost,risk_budget_pct:riskPct,adaptive_review:{settled_sample:history.length,rolling_win_rate:winRate,policy:"5% base; 2.5% after <40% rolling win rate; 6% after >=60% with 20 outcomes; total open exposure capped at 20% of equity"},direction_source:"TECHNICAL_SETUP_VERIFIED_BOOK",paper_entry:decision,window_direction:s.locked_forecast?.direction||f.bias||direction,window_score:f.score??null,locked_forecast:s.locked_forecast||null,metrics:s.metrics||{},reasons:s.reasons||[],bullish_evidence:s.bullish_evidence||[],bearish_evidence:s.bearish_evidence||[],forecast:f,scalp:s.scalp||null,main:s.main||null,bucko_signal:s.bucko_signal||null,settlement_forecast:s.settlement_forecast||null,cf_benchmarks_reference:m.reference_price??null,kalshi:{ticker:m.ticker,yes_bid:m.yes_bid??null,yes_ask:m.yes_ask??null,no_bid:m.no_bid??null,no_ask:m.no_ask??null,close_time:m.close_time||null,open_time:m.open_time||null,strike:m.floor_strike??m.cap_strike??null,orderbook:d.kalshi?.orderbook||null},candle_source:d.candles?.source||null,candle_source_time:s.candle_source_time||null,fee_per_contract:fee};
  await env.DB.prepare("INSERT OR IGNORE INTO trade_calls(call_key,ticker,direction,setup,created_at,entry_ask,confidence,diagnostic_json,status,fee_per_contract) VALUES(?,?,?,?,?,?,?,?, 'PENDING',?)")
  .bind(m.ticker+"|15M_HOLD",m.ticker,direction,setup,createdAt,ask,f.score??s.confidence??null,JSON.stringify(diagnostic),fee).run();
 }
-async function resolvePending(env,schemaReady){
+async function resolvePending(env,schemaReady,lookup){
  if(!env.DB)return {checked:0,settled:0,errors:0};
  const {results=[]}=await env.DB.prepare("SELECT ticker,direction,setup,entry_ask,diagnostic_json FROM trade_calls WHERE status='PENDING' AND created_at>=? ORDER BY created_at LIMIT 100").bind(TRACKING_START).all();
  let checked=0,settled=0,errors=0;
  for(const x of results){try{
   const diag=JSON.parse(x.diagnostic_json||"{}"),close=Date.parse(diag.kalshi?.close_time);
   if(Number.isFinite(close)&&close>Date.now())continue;
-  const data=await getJson(BASE+"/markets/"+encodeURIComponent(x.ticker)),m=data.market||{},result=String(m.result||"").toLowerCase();checked++;
+  const data=await lookup(x.ticker),m=data.market||{},result=finalResult(m,x.ticker);checked++;
   if(!["yes","no","void"].includes(result))continue;
   const won=result==="void"?null:(x.direction==="UP"?result==="yes":result==="no"),q=diag.metrics||{},r=Number(q.rsi_1m),r5=Number(q.rsi_5m),vol=Number(q.volume_ratio),mac=Number(q.macd_1m?.histogram??q.macd_1m),why=[];
   if(x.direction==="UP"&&r>=68)why.push("UP entered overbought");if(x.direction==="DOWN"&&r<=32)why.push("DOWN entered oversold");if(x.direction==="UP"&&mac<0)why.push("MACD bearish at entry");if(x.direction==="DOWN"&&mac>0)why.push("MACD bullish at entry");if(x.direction==="UP"&&r5<45)why.push("5m momentum did not confirm");if(x.direction==="DOWN"&&r5>55)why.push("5m momentum did not confirm");if(vol<.8)why.push("weak volume");
@@ -380,13 +393,13 @@ async function settleSignalLifecycle(env,ticker,result,settledAt){
  await env.DB.prepare("UPDATE signal_lifecycle SET status='SETTLED',settled_result=?,won=CASE WHEN ?='void' THEN NULL WHEN direction='UP' THEN CASE WHEN ?='yes' THEN 1 ELSE 0 END ELSE CASE WHEN ?='no' THEN 1 ELSE 0 END END,settled_at=? WHERE ticker=? AND status IN ('ACTIVE','INVALIDATED','EXPIRED')")
   .bind(result,result,result,result,settledAt,ticker).run();
 }
-async function ensureSettlementFresh(env,schemaReady){
+async function ensureSettlementFresh(env,schemaReady,lookup){
  if(!env.DB)return {ok:false,checked:0,settled:0,errors:1,error:"D1 database is unavailable."};
  if(settlementCheckInFlight)return settlementCheckInFlight;
  if(Date.now()-settlementCheckAt<3000)return {ok:true,checked:0,settled:0,errors:0,skipped:true};
  settlementCheckInFlight=(async()=>{
   try{
-   const [trades,forecasts]=await Promise.all([resolvePending(env,schemaReady),resolveSessionForecasts(env,schemaReady)]);
+   const [trades,forecasts]=await Promise.all([resolvePending(env,schemaReady,lookup),resolveSessionForecasts(env,schemaReady,lookup)]);
    settlementCheckAt=Date.now();
    const checked=trades.checked+forecasts.checked,settled=trades.settled+forecasts.settled,errors=trades.errors+forecasts.errors;
    if(errors===0)settlementCheckAt=Date.now();else settlementCheckAt=0;
@@ -446,7 +459,7 @@ async function recordTrackingRun(env,d,{runId=crypto.randomUUID(),startedAt=new 
  await env.DB.batch(statements);
  return {ok:true,status,run_id:runId,completed_at:completedAt,checks};
 }
-async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new Date().toISOString(),scheduledAt=Date.now()}={}){
+async function runTrackingCycle(env,d,{lookup,runId=crypto.randomUUID(),startedAt=new Date().toISOString(),scheduledAt=Date.now()}={}){
  const trackingErrors=[];let attempts=1;
  if(!env.DB)trackingErrors.push("D1 database binding DB is unavailable.");
  const schemaReady=await hasTrackingSchema(env);
@@ -461,7 +474,7 @@ async function runTrackingCycle(env,d,{runId=crypto.randomUUID(),startedAt=new D
   const result=await retryTracking(task);attempts+=result.attempts-1;
   if(!result.ok){trackingErrors.push(name+": "+result.error);console.error("tracking task failed",name,"attempts",result.attempts,result.error);}
  }
- const settlementResult=await retryTracking(async()=>{const result=await ensureSettlementFresh(env,schemaReady);if(!result?.ok)throw new Error(result?.error||"Settlement verification is incomplete.");return result;});attempts+=settlementResult.attempts-1;
+ const settlementResult=await retryTracking(async()=>{const result=await ensureSettlementFresh(env,schemaReady,lookup);if(!result?.ok)throw new Error(result?.error||"Settlement verification is incomplete.");return result;});attempts+=settlementResult.attempts-1;
  const settlement=settlementResult.ok?settlementResult.value:{ok:false,error:settlementResult.error};
  if(!settlementResult.ok)trackingErrors.push("settlement verification: "+settlementResult.error);
  if(!schemaReady)return {ok:false,status:"SCHEMA_PENDING",attempts,trackingErrors,settlement};
@@ -679,7 +692,18 @@ button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{o
 #admissionPanel .device,#admissionPanel .feedback{background:linear-gradient(145deg,#202429,#14171b)!important;border-color:#3b424a!important}
 #admissionPanel .device .danger{background:linear-gradient(150deg,#352028,#26171c)!important;color:#f5b4bb!important;border-color:#75414a!important}
 #admissionPanel input:focus{outline:2px solid #cad6e2!important;outline-offset:2px}
-</style></head><body><main><header><div><div class="eyebrow">BTC / Kalshi Intelligence · Private</div><h1>Owner console</h1><p class="muted">Owner-only audience analytics, access control and paper research.</p></div><nav class="links"><a class="nav-btn" href="/">Dashboard</a><a class="nav-btn" href="/auth/logout">Sign out</a></nav></header><div class="section-label">Audience</div><section class="panel" aria-labelledby="audience"><div class="toolbar"><h2 id="audience" style="margin:0;flex:1">Live audience</h2><button id="admissionRefreshTop" type="button">Refresh</button></div><div class="metrics"><div class="metric"><small>Online visitors / capacity</small><strong id="visitorOnline" class="live">— / 200</strong></div><div class="metric"><small>Approved slots used</small><strong id="visitorSlots">— / 200</strong></div><div class="metric"><small>Pending requests</small><strong id="visitorPending">—</strong></div></div><div id="visitorCapacityStatus" class="status muted" aria-live="polite">Checking visitor heartbeat counts…</div><p class="muted foot">Distinct approved visitor devices only, excluding the owner. Online means a recent heartbeat, not a count of unique people. 200 is the approval-slot limit, not a guaranteed simultaneous service capacity.</p><details id="legacyAudience"><summary class="muted">Additional browser history (D1)</summary><div class="toolbar"><button id="refreshAudience" type="button">Refresh history</button></div><div class="metrics"><div class="metric"><small>Recorded browsers active · last 2 min</small><strong id="activeVisitors">—</strong></div><div class="metric"><small>New browser IDs today · UTC</small><strong id="todayVisitors">—</strong></div><div class="metric"><small>Recorded browser IDs · total</small><strong id="totalVisitors">—</strong></div></div><div id="audienceStatus" class="status muted" aria-live="polite">Expand to load historical browser counts.</div></details></section><div class="section-label">Visitor access control</div>${ownerAdmissionPanel}<div class="section-label">Paper research</div><section class="panel" aria-labelledby="tapeHeading"><div class="toolbar"><h2 id="tapeHeading" style="margin:0;flex:1">Independent paper decisions</h2><button type="button" id="refreshTape">Refresh results</button></div><p class="foot muted">Last 3 days · First directional forecast per contract, and first eligible hypothetical one-unit BUY at the recorded quote. Pre-D1 learning/risk gate; no actual trades, orders or fills.</p><div class="metrics"><div class="metric"><small>Forecast correct / wrong</small><strong id="tapeScore">—</strong><small id="tapeAccuracy">Awaiting finalized results</small></div><div class="metric"><small>Directional coverage</small><strong id="tapeCoverage">—</strong><small id="tapeWindows">Observed contracts only</small></div><div class="metric"><small>Hypothetical net</small><strong id="tapeNet">—</strong><small id="tapeBuys">No real fills</small></div></div><p id="tapeStatus" class="status muted" aria-live="polite">Loading independent observations…</p><h3>Exact-minute research · rolling 30 days</h3><p id="horizonStatus" class="foot muted" aria-live="polite">Awaiting finalized observations…</p><div id="horizonResults" class="foot" aria-live="polite"></div><p class="foot muted">Each decision minute is scored independently, with missing and late samples excluded from accuracy but included in coverage. No interpolated prices or actual trade results.</p><details class="foot"><summary>Decision reason associations (forward research)</summary><p id="reasonStatus" class="muted" aria-live="polite">Awaiting forward reason samples.</p><div id="reasonResults"></div><p class="muted">Counts are associations with the recorded decision context, not proof a reason caused the result. Missing/late samples have no inferred reason. Do not add counts across dimensions or treat hypothetical outcomes as real trades.</p></details><p class="foot"><a href="/api/paper-tape">View owner-only decision details</a></p></section><section class="panel runtime"><h2>System &amp; recovery</h2><p class="muted">Cloudflare Worker, static assets and D1 persistent storage. Trading remains paper-only. Dashboard viewing requires either the owner login or the owner's explicit visitor approval. Audience counts and access controls are owner-only.</p><div class="links"><a href="/">Open dashboard</a><a href="/api/health">View collector health</a><a href="/api/paper-tape">Independent paper decision tape (JSON)</a><a href="/auth/logout">Sign out</a></div></section></main><script>
+.panel{background:linear-gradient(148deg,#20252b,#14181d 60%,#101318);box-shadow:inset 0 1px #ffffff12,0 14px 36px #0006;border-color:#ffffff21}
+.metric{box-shadow:inset 0 1px #ffffff10;min-width:0;font-variant-numeric:tabular-nums}
+.eyebrow,.section-label{letter-spacing:.14em}header h1{letter-spacing:-.045em}
+#tapeDetails{border:1px solid #ffffff24;border-radius:12px;background:#0e1216;padding:12px 15px;margin:14px 0;min-width:0}
+#tapeDetails summary{cursor:pointer;font-weight:650;color:#dde4ed}
+#tapeDetails p{margin:8px 0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#tapeDetails table{width:100%;border-collapse:collapse;font-size:12px;text-align:right;font-variant-numeric:tabular-nums;table-layout:fixed}
+#tapeDetails th,#tapeDetails td{padding:7px 2px;border-bottom:1px solid #ffffff16;overflow-wrap:anywhere;white-space:normal}
+#tapeDetails :is(th,td):first-child{text-align:left;width:34%}
+#tapeDetails td:nth-child(2){color:#66dfb4}#tapeDetails td:nth-child(3){color:#ff93a1}
+@media(max-width:500px){#tapeDetails{padding:10px}#tapeDetails table{font-size:11px}}
+</style></head><body><main><header><div><div class="eyebrow">BTC / Kalshi Intelligence · Private</div><h1>Owner console</h1><p class="muted">Owner-only audience analytics, access control and paper research.</p></div><nav class="links"><a class="nav-btn" href="/">Dashboard</a><a class="nav-btn" href="/auth/logout">Sign out</a></nav></header><div class="section-label">Audience</div><section class="panel" aria-labelledby="audience"><div class="toolbar"><h2 id="audience" style="margin:0;flex:1">Live audience</h2><button id="admissionRefreshTop" type="button">Refresh</button></div><div class="metrics"><div class="metric"><small>Online visitors / capacity</small><strong id="visitorOnline" class="live">— / 200</strong></div><div class="metric"><small>Approved slots used</small><strong id="visitorSlots">— / 200</strong></div><div class="metric"><small>Pending requests</small><strong id="visitorPending">—</strong></div></div><div id="visitorCapacityStatus" class="status muted" aria-live="polite">Checking visitor heartbeat counts…</div><p class="muted foot">Distinct approved visitor devices only, excluding the owner. Online means a recent heartbeat, not a count of unique people. 200 is the approval-slot limit, not a guaranteed simultaneous service capacity.</p><details id="legacyAudience"><summary class="muted">Additional browser history (D1)</summary><div class="toolbar"><button id="refreshAudience" type="button">Refresh history</button></div><div class="metrics"><div class="metric"><small>Recorded browsers active · last 2 min</small><strong id="activeVisitors">—</strong></div><div class="metric"><small>New browser IDs today · UTC</small><strong id="todayVisitors">—</strong></div><div class="metric"><small>Recorded browser IDs · total</small><strong id="totalVisitors">—</strong></div></div><div id="audienceStatus" class="status muted" aria-live="polite">Expand to load historical browser counts.</div></details></section><div class="section-label">Visitor access control</div>${ownerAdmissionPanel}<div class="section-label">Paper research</div><section class="panel" aria-labelledby="tapeHeading"><div class="toolbar"><h2 id="tapeHeading" style="margin:0;flex:1">Independent paper decisions</h2><button type="button" id="refreshTape">Refresh results</button></div><p class="foot muted">Last 3 days · First directional forecast per contract, and first eligible hypothetical one-unit BUY at the recorded quote. Pre-D1 learning/risk gate; no actual trades, orders or fills.</p><div class="metrics"><div class="metric"><small>Forecast correct / wrong</small><strong id="tapeScore">—</strong><small id="tapeAccuracy">Awaiting finalized results</small></div><div class="metric"><small>Directional coverage</small><strong id="tapeCoverage">—</strong><small id="tapeWindows">Observed contracts only</small></div><div class="metric"><small>Hypothetical net</small><strong id="tapeNet">—</strong><small id="tapeBuys">No real fills</small></div></div><p id="tapeStatus" class="status muted" aria-live="polite">Loading independent observations…</p><details id="tapeDetails"><summary>Results by side and live indicator counts</summary><div id="sideSummary"></div><h3>Live indicator activity</h3><p id="indicatorStatus" class="muted">Collecting samples…</p><table><thead><tr><th>Indicator</th><th>UP</th><th>DOWN</th><th>Flat</th><th>Both</th><th>N/A</th></tr></thead><tbody id="indicatorRows"></tbody></table><p class="muted">Volume and ATR measure availability. Flat includes their valid inputs. Divergence and retest are research only. A zero flag prompts review after 200 valid observations.</p></details><h3>Exact-minute research · rolling 30 days</h3><p id="horizonStatus" class="foot muted" aria-live="polite">Awaiting finalized observations…</p><div id="horizonResults" class="foot" aria-live="polite"></div><p class="foot muted">Each decision minute is scored independently, with missing and late samples excluded from accuracy but included in coverage. No interpolated prices or actual trade results.</p><details class="foot"><summary>Decision reason associations (forward research)</summary><p id="reasonStatus" class="muted" aria-live="polite">Awaiting forward reason samples.</p><div id="reasonResults"></div><p class="muted">Counts are associations with the recorded decision context, not proof a reason caused the result. Missing/late samples have no inferred reason. Do not add counts across dimensions or treat hypothetical outcomes as real trades.</p></details><p class="foot"><a href="/api/paper-tape">View owner-only decision details</a></p></section><section class="panel runtime"><h2>System &amp; recovery</h2><p class="muted">Cloudflare Worker, static assets and D1 persistent storage. Trading remains paper-only. Dashboard viewing requires either the owner login or the owner's explicit visitor approval. Audience counts and access controls are owner-only.</p><div class="links"><a href="/">Open dashboard</a><a href="/api/health">View collector health</a><a href="/api/paper-tape">Independent paper decision tape (JSON)</a><a href="/auth/logout">Sign out</a></div></section></main><script>
 const el=id=>document.getElementById(id);let reading=false,hasCounts=false;const fmt=n=>Number.isFinite(n)?n.toLocaleString():"—";
 async function refreshAudience(){if(reading)return;reading=true;try{
 const response=await fetch("/api/visitors/stats",{cache:"no-store",credentials:"same-origin"}),d=await response.json();
@@ -702,12 +726,36 @@ async function refreshTape(){
   el("tapeWindows").textContent=(f.directional??0)+" directional / "+(d.summary?.contracts??0)+" observed windows";
   el("tapeNet").textContent=Number.isFinite(b.hypothetical_net)?(b.hypothetical_net>=0?"+":"-")+"$"+Math.abs(b.hypothetical_net).toFixed(2):"—";
   el("tapeBuys").textContent=(b.settled??0)+" finalized hypothetical buys";
+  const fmt=v=>Number.isFinite(v)?(v<0?"−":"")+"$"+Math.abs(v).toFixed(3):"—";
+  const panel=el("sideSummary"),summary=d.summary||{},book=summary.first_buy_economics?.book_only;
+  panel.replaceChildren();
+  function add(text){const p=document.createElement("p");p.textContent=text;panel.append(p);}
+  add("Rolling 3 days · "+summary.settled_contracts+" settled · "+summary.pending_contracts+" pending · "+summary.void_contracts+" void · "+summary.no_entry+" with no entry so far · "+d.gap_minutes+" recorded gaps");
+  for(const [name,metric] of [["First forecast",f],["First technical signal",summary.first_technical_per_contract],["First quoted entry",b]]){
+   if(!metric?.by_direction)continue;
+   add(name+" · "+["UP","DOWN"].map(side=>{const x=metric.by_direction[side];return side+" "+x.correct+"/"+(x.correct+x.wrong)+" correct ("+pct(x.accuracy)+")";}).join(" · "));
+  }
+  add(summary.technical_withdrawals+" technical signals withdrawn · "+summary.technical_reversals+" later flipped · "+summary.blocked_correct+" of "+summary.blocked_contracts+" unentered setups were directionally correct");
+  if(book)for(const [name,x] of [["Depth-verified entries",book],...Object.entries(book.by_direction)]){
+   add(name+" · "+x.wins+"/"+x.settled+" wins · cost "+fmt(x.cost)+" · gross "+fmt(x.gross)+" · fees "+fmt(x.fees)+" · net "+fmt(x.net)+" · ROI "+pct(x.roi)+" · drawdown "+fmt(x.max_drawdown));
+  }
+  add("One hypothetical contract per first eligible entry. Earlier listing-based estimates appear only in the combined totals.");
+  const audit=d.indicator_health;
+  el("indicatorRows").replaceChildren();
+  el("indicatorStatus").textContent=audit?audit.samples+" scheduled minutes · "+(audit.flags.length?"Review "+audit.flags.join(", ").replaceAll("_"," "):audit.samples<200?"Building sample":"No current alerts"):"Waiting for new indicator observations.";
+  for(const [name,x] of Object.entries(audit?.counts||{})){
+   const tr=document.createElement("tr");
+   for(const value of [name.replaceAll("_"," "),x.up,x.down,x.neutral,x.conflict,x.unavailable]){
+    const td=document.createElement("td");td.textContent=String(value);tr.append(td);
+   }
+   el("indicatorRows").append(tr);
+  }
   const t=d.latest_observation_at;
   el("tapeStatus").className=Number.isFinite(t)&&Date.now()-t<180000?"status muted":"status warn";
   const exact=d.exact_horizon_summary;
   el("horizonResults").replaceChildren();
   el("horizonStatus").textContent=exact?.start_at?"Forward-only since "+new Date(exact.start_at).toLocaleString()+" · "+exact.finalized_binary_contracts+" finalized observed binary contracts.":"Exact-minute tracking not started yet.";
-  for(const h of exact?.horizons||[]){const row=document.createElement("p"),forecast=h.forecast||{},entry=h.hypothetical_entry||{},net=entry.net_after_estimated_cost;row.textContent="+"+h.elapsed_minute+" min ("+h.nominal_minutes_remaining+"m nominal left): strict forecast "+(forecast.correct??0)+" correct / "+(forecast.incorrect??0)+" wrong ("+pct(forecast.accuracy)+") · "+pct(forecast.coverage)+" coverage · "+h.abstain+" abstain / "+h.missing+" missing / "+h.late+" late · "+(entry.calls??0)+" hypothetical buys · "+(entry.correct??0)+" right / "+(entry.incorrect??0)+" wrong ("+pct(entry.accuracy)+") · net "+(Number.isFinite(net)?(net>=0?"+":"-")+"$"+Math.abs(net).toFixed(2):"—");el("horizonResults").append(row);}
+  for(const h of exact?.horizons||[]){const row=document.createElement("p"),forecast=h.forecast||{},entry=h.hypothetical_entry||{},net=entry.net_after_estimated_cost;row.textContent="+"+h.elapsed_minute+" min ("+h.nominal_minutes_remaining+"m nominal left): strict forecast "+(forecast.correct??0)+" correct / "+(forecast.incorrect??0)+" wrong ("+pct(forecast.accuracy)+") · "+pct(forecast.coverage)+" coverage · "+h.abstain+" abstain / "+h.missing+" missing / "+h.late+" late · "+(entry.calls??0)+" hypothetical buys · "+(entry.correct??0)+" right / "+(entry.incorrect??0)+" wrong ("+pct(entry.accuracy)+") · net "+(Number.isFinite(net)?(net>=0?"+":"-")+"$"+Math.abs(net).toFixed(2):"—");row.textContent+=" · "+h.finalized_binary_contracts+" finalized in cohort"+(h.start_at?" since "+new Date(h.start_at).toLocaleString():"");el("horizonResults").append(row);}
   const attribution=exact?.reason_attribution;
   el("reasonResults").replaceChildren();
   el("reasonStatus").textContent=attribution?.start_at?"Forward only since "+new Date(attribution.start_at).toLocaleString()+" · "+attribution.attributed_finalized_contracts+" finalized observed windows · "+attribution.prior_unattributed_finalized_contracts+" older without reason attribution.":"Reason tracking has not started.";
@@ -731,7 +779,7 @@ async function refreshTape(){
   }
   el("tapeStatus").textContent=(Number.isFinite(t)?"Latest observation: "+new Date(t).toLocaleString()+(Date.now()-t>=180000?" · stale":""):"No recorded observations yet")+". Recorded gap minutes: "+(d.gap_minutes??0)+".";
  }catch{
-  el("tapeStatus").className="status warn";el("tapeStatus").textContent="Independent tape unavailable. No new results confirmed.";el("horizonStatus").textContent="No new exact-minute research results confirmed.";el("reasonStatus").textContent="No new reason research results confirmed.";
+  el("indicatorStatus").textContent="Current counters unavailable. Prior values may be stale.";el("tapeStatus").className="status warn";el("tapeStatus").textContent="Independent tape unavailable. No new results confirmed.";el("horizonStatus").textContent="No new exact-minute research results confirmed.";el("reasonStatus").textContent="No new reason research results confirmed.";
  }finally{tapeBusy=false;}
 }
 el("refreshTape").addEventListener("click",refreshTape);refreshTape();
@@ -819,7 +867,10 @@ el("admissionRefreshTop").addEventListener("click",()=>el("admissionRefresh").cl
   if(url.pathname==="/api/market-result"){
     const ticker=url.searchParams.get("ticker")||"";
     if(!/^KXBTC15M-[A-Z0-9-]+$/i.test(ticker))return json({ok:false,error:"Invalid BTC 15-minute market ticker."},400);
-    try{const data=await getJson(BASE+"/markets/"+encodeURIComponent(ticker));const m=data.market||{};return json({ok:true,ticker:m.ticker||ticker,status:m.status||null,result:m.result||null,settlement_value_dollars:m.settlement_value_dollars??null,settlement_ts:m.settlement_ts||m.settled_time||null});}
+    try{const data=await getJson(BASE+"/markets/"+encodeURIComponent(ticker));const m=data.market||{};
+      if(m.ticker!==ticker)return json({ok:false,error:"Settlement ticker mismatch."},502);
+      const result=finalResult(m,ticker);
+      return json({ok:true,ticker,status:m.status||null,result,settlement_value_dollars:result?m.settlement_value_dollars??null:null,settlement_ts:result?m.settlement_ts||m.settled_time||null:null});}
     catch(e){return json({ok:false,ticker,error:String(e.message||e)},502);}
   }
   if(url.pathname==="/api/snapshot"||url.pathname==="/api/signal"){
@@ -864,9 +915,13 @@ el("admissionRefreshTop").addEventListener("click",()=>el("admissionRefresh").cl
  try{
   const d=await snapshot(),scheduledAt=controller?.scheduledTime??Date.now();
   // Start independent capture immediately, before D1 mutations or quota errors.
-  const tapeTask=collectPaperTape(env,d,ticker=>getJson(BASE+"/markets/"+encodeURIComponent(ticker)),Date.now(),scheduledAt).then(result=>{if(!result.ok)console.error("independent paper tape:",result.error);});
+  const pending=new Map(),lookup=ticker=>{
+   if(!pending.has(ticker))pending.set(ticker,getJson(BASE+"/markets/"+encodeURIComponent(ticker)));
+   return pending.get(ticker);
+  };
+  const tapeTask=collectPaperTape(env,d,lookup,Date.now(),scheduledAt).then(result=>{if(!result.ok)console.error("independent paper tape:",result.error);});
   ctx.waitUntil(tapeTask);
-  await runTrackingCycle(env,d,{runId,startedAt,scheduledAt});
+  await runTrackingCycle(env,d,{lookup,runId,startedAt,scheduledAt});
   // Complete the core paper/settlement/health ledger before maintenance or
   // report generation. Only scheduled invocations may compute large reports.
   if(env.DB&&isMaintenanceSlot(scheduledAt)&&await hasTrackingSchema(env))await refreshDatabaseUsageSnapshot(env,scheduledAt);

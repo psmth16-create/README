@@ -8,7 +8,7 @@ test("snapshot checks distinguish independent feeds and required tracking servic
     coinbase: { ok: true }, binance: { ok: false, error: "rate limited" },
     kraken: { ok: true }, candles: { ok: true }
   }, { databaseOk: true, settlementOk: true, trackingOk: false, trackingError: "D1 write failed" });
-  assert.equal(checks.find(x => x.source === "orderbook").ok, true);
+  assert.equal(checks.find(x => x.source === "orderbook").ok, false);
   assert.equal(checks.find(x => x.source === "binance").ok, false);
   assert.equal(checks.find(x => x.source === "tracking").error, "D1 write failed");
 });
