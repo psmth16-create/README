@@ -13,13 +13,14 @@ function classify(pct, deadband) {
   return pct > 0 ? "UP" : "DOWN";
 }
 function stats(rows, key) {
-  const calls = rows.filter(r => r[key] === "UP" || r[key] === "DOWN");
+  const issued = rows.filter(r => r[key] === "UP" || r[key] === "DOWN");
+  const calls = issued.filter(r=>r.outcome !== "FLAT");
   const wins = calls.filter(r => r[key] === r.outcome).length;
   const ups = calls.filter(r => r[key] === "UP");
   const downs = calls.filter(r => r[key] === "DOWN");
   const directional = rows.filter(r => r.outcome !== "FLAT");
   return {
-    windows: rows.length, calls: calls.length, coverage: rows.length ? calls.length / rows.length : null,
+    windows: rows.length, calls: issued.length, flat_calls: issued.length-calls.length, scored_calls: calls.length, coverage: rows.length ? issued.length / rows.length : null,
     wins, losses: calls.length - wins, accuracy: calls.length ? wins / calls.length : null,
     up_calls: ups.length, up_accuracy: ups.length ? ups.filter(r => r.outcome === "UP").length / ups.length : null,
     down_calls: downs.length, down_accuracy: downs.length ? downs.filter(r => r.outcome === "DOWN").length / downs.length : null,
@@ -64,7 +65,7 @@ for (const i of earlyEntryWindowIndices(candles)) {
     : at13.forecast?.short_term_bias === "UP" || at13.forecast?.short_term_bias === "DOWN"
       ? at13.forecast.short_term_bias : momentum13Direction;
   const timingFields = {};
-  for (const [remaining, elapsed] of [[4,11],[2,13]]) {
+  for (const [remaining, elapsed] of [[7,8],[5,10],[4,11],[2,13]]) {
     const read = evaluateAt(i, elapsed);
     const lastIndex = i + elapsed - 1;
     const momentumPct = (candles[lastIndex].close / candles[lastIndex - 5].close - 1) * 100;
@@ -93,17 +94,17 @@ for (const i of earlyEntryWindowIndices(candles)) {
     momentum12: momentum12Direction, spotOpen12, majority12,
   });
 }
-const split = Math.floor(results.length * 0.7);
-const train = results.slice(0, split), holdout = results.slice(split);
-const candidates = ["at13","forecast13","short13","hybrid13","forced13","momentum13","spotOpen13","majority13","at12","forecast12","short12","hybrid12","forced12","momentum12","spotOpen12","majority12",[4,2].flatMap(r=>["strict_r"+r,"forecast_r"+r,"hybrid_r"+r,"spot_open_r"+r,"momentum_r"+r])].flat();
+const split = Math.floor(results.length * 0.6), endValidation = Math.floor(results.length * 0.8);
+const train = results.slice(0, split), validation = results.slice(split,endValidation), holdout = results.slice(endValidation);
+const candidates = ["at13","forecast13","short13","hybrid13","forced13","momentum13","spotOpen13","majority13","at12","forecast12","short12","hybrid12","forced12","momentum12","spotOpen12","majority12",[7,5,4,2].flatMap(r=>["strict_r"+r,"forecast_r"+r,"hybrid_r"+r,"spot_open_r"+r,"momentum_r"+r])].flat();
 const report = {
   source: dataSource, source_kind: sourceKind, retrieval_warning: retrievalWarning, retrieved_at: new Date().toISOString(), range_start: new Date(candles[0].time).toISOString(),
   range_end: new Date(candles.at(-1).time).toISOString(), candle_count: candles.length, total_windows: results.length,
-  split: { training_windows: train.length, untouched_holdout_windows: holdout.length, method: "chronological 70/30; no random shuffle; decisions at 13m and 12m remaining, plus 4m and 2m remaining" },
+  split: { training_windows: train.length, validation_windows: validation.length, holdout_windows: holdout.length, method: "chronological 60/20/20 with 13, 12, 7, 5, 4 and 2 minutes remaining" },
   outcomes: { UP: results.filter(r=>r.outcome==="UP").length, DOWN: results.filter(r=>r.outcome==="DOWN").length, FLAT: results.filter(r=>r.outcome==="FLAT").length },
   candidates: Object.fromEntries(candidates.map(key => [key, {
-    all: stats(results,key), training: stats(train,key), untouched_holdout: stats(holdout,key)
+    all: stats(results,key), training: stats(train,key), validation: stats(validation,key), holdout: stats(holdout,key)
   }])),
-  warning: "BTC spot proxy: first and last 1m typical prices approximate the contract opening/settlement minute averages but are not official BRTI observations. FLAT calls count as incorrect in this conservative early-entry spot-proxy metric (unlike the website directional-only report). No historical Kalshi quotes, spreads, fees, slippage or fills are included."
+  warning: "BTC spot proxy: first and last 1m typical prices approximate the contract opening/settlement minute averages but are not official BRTI observations. FLAT calls are counted separately and excluded from directional accuracy. Repeated historical windows are retrospective. No historical Kalshi quotes, spreads, fees, slippage or fills are included."
 };
 console.log("EARLY_ENTRY_HISTORICAL_BACKTEST " + JSON.stringify(report));

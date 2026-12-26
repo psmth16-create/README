@@ -29,8 +29,9 @@ test('local scorecard only records first eligible displayed buy and scores real 
  assert.equal(call.ask,.62);
  const rows=localDecisionFirst([],call);
  assert.equal(localDecisionFirst(rows,{...call,direction:'DOWN'}),rows);
- const result={ok:true,ticker:market.ticker,status:'settled',result:'yes'};
+ const result={ok:true,ticker:market.ticker,status:'finalized',result:'yes'};
  assert.equal(localDecisionOutcome(call,result,now),null);
+ for(const status of ['determined','disputed','amended','settled'])assert.equal(localDecisionOutcome(call,{...result,status},now+700000),null);
  assert.equal(localDecisionOutcome(call,{...result,ticker:'other'},now+700000),null);
  assert.equal(localDecisionOutcome(call,{...result,status:'active'},now+700000),null);
  assert.equal(localDecisionOutcome(call,result,now+700000).status,'CORRECT');
@@ -160,7 +161,7 @@ test('official settlement reopens current order, clears prior selection and perm
  const m2={...market,ticker:'KXBTC15M-NEXT-02'};
  const prior={id:'old',ticker:market.ticker,direction:'UP',status:'OPEN',qty:10,entry:.62,entryFee:.02,closeTime:new Date(now-1000).toISOString()};
  const nodes={manualOrderForm:{open:false}};
- const ctx=vm.createContext({Date,Math,Number,Map,Set,money:n=>String(n),price:n=>String(n),$:id=>nodes[id],manualTrades:[prior],manualFocusId:prior.id,manualReceiptKey:null,manualMarket:m2,manualSelectedTicker:market.ticker,manualSelectedDirection:'UP',manualQuoteAt:now,manualSettlementBusy:new Map(),manualSettlementChecked:new Map(),manualSettlePlan,lookupOfficialMarketResult:async()=>({ok:true,ticker:market.ticker,status:'settled',result:'yes'}),saveManualTrades:()=>true,manualNote:()=>{},renderManualSimulator:()=>{},resetManualOrderSelection:()=>{ctx.manualSelectedDirection=null;ctx.manualSelectedTicker=null;},updateManualEntry:()=>({plan:manualTicketPlan(manualQuote(m2,now,'DOWN',now),'CONTRACTS',2,99.9,100,10)})});
+ const ctx=vm.createContext({Date,Math,Number,Map,Set,money:n=>String(n),price:n=>String(n),$:id=>nodes[id],manualTrades:[prior],manualFocusId:prior.id,manualReceiptKey:null,manualMarket:m2,manualSelectedTicker:market.ticker,manualSelectedDirection:'UP',manualQuoteAt:now,manualSettlementBusy:new Map(),manualSettlementChecked:new Map(),manualSettlePlan,lookupOfficialMarketResult:async()=>({ok:true,ticker:market.ticker,status:'finalized',result:'yes'}),saveManualTrades:()=>true,manualNote:()=>{},renderManualSimulator:()=>{},resetManualOrderSelection:()=>{ctx.manualSelectedDirection=null;ctx.manualSelectedTicker=null;},updateManualEntry:()=>({plan:manualTicketPlan(manualQuote(m2,now,'DOWN',now),'CONTRACTS',2,99.9,100,10)})});
  vm.runInContext(extract('function openManualTrade(','function autoSettleManualDue('),ctx);
  await ctx.settleManualTrade(prior.id);
  assert.equal(prior.status,'SETTLED');assert.equal(prior.won,true);assert.ok(Math.abs(prior.pnl-3.6)<1e-9);assert.equal(nodes.manualOrderForm.open,true);assert.equal(ctx.manualSelectedTicker,null);

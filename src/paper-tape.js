@@ -1,4 +1,5 @@
-import {evaluatePaperEntry} from "./trade-decision.js";
+import {indicatorSample,recordIndicators,indicatorSummary} from "./indicator-health.js";
+import {bookEntry} from "./market-integrity.js";
 import {captureDecisionAttribution,sanitizeAttribution} from "./tape-attribution.js";
 import {HORIZONS,HORIZON_RETENTION_DAYS,horizonStart,horizonDayKey,horizonRetentionKey,horizonCapture,newHorizonBucket,scoreHorizonContract,horizonSummary} from "./tape-horizons.js";
 
@@ -23,22 +24,22 @@ export function tapeObservation(snapshot,now=Date.now(),scheduledAt=Math.floor(n
  if(!snapshot?.kalshi?.ok||!validTicker(m?.ticker)||!Number.isFinite(open)||!Number.isFinite(close)||close-open!==15*MIN||now<open||now>=close||!Number.isFinite(snapshotAt)||snapshotAt>now||now-snapshotAt>MIN)
   return null;
  const forecast=dir(f.bias),strategy=dir(s.direction),entry=dir(e.direction);
- const watch=strategy||(s.market_flip?.status==="CONFIRMED"?dir(s.market_flip.confirmed_direction):null)||(s.market_flip?.status==="WATCH"?dir(s.market_flip.watch_direction):null)||forecast||dir(f.short_term_bias)||dir(f.live_bias);
+ const watch=(s.market_flip?.status==="CONFIRMED"?dir(s.market_flip.confirmed_direction):null)||dir(f.live_bias)||(s.market_flip?.status==="WATCH"?dir(s.market_flip.watch_direction):null)||dir(f.short_term_bias)||strategy||forecast;
  // Preserve the actual dashboard eligibility, and independently fail closed when
  // recorded evidence cannot support a hypothetical one-unit quote at this time.
- const buy=Boolean(e.eligible===true&&entry&&entry===strategy);
- const verified=evaluatePaperEntry({direction:entry,market:m,secondsRemaining:(close-now)/1000});
+ const buy=Boolean(snapshot.snapshot_stale!==true&&snapshot.snapshot_status!=="UNAVAILABLE"&&snapshot.ok!==false&&e.eligible===true&&entry&&entry===strategy);
+ const verified=bookEntry({direction:entry,market:m,orderbook:snapshot.kalshi.orderbook,now,startedAt:Date.parse(snapshot.snapshot_started_at||snapshot.timestamp)});
  const quoteValid=buy&&verified.eligible===true&&[e.bid,e.ask,e.fee].every(Number.isFinite)&&e.bid===verified.bid&&e.ask===verified.ask&&e.fee===verified.fee;
  const attribution=captureDecisionAttribution(snapshot,quoteValid,now);
  const audit_codes=Object.fromEntries(["entry_gate","flip","source_validity"].map(k=>[k,attribution.codes[k]]));
- return {ticker:m.ticker,open,close,observed_at:now,snapshot_at:snapshotAt,scheduled_at:Number.isFinite(scheduledAt)?scheduledAt:null,minute:Math.floor(now/MIN)*MIN,
-  forecast:forecast||"WAIT",strategy:strategy||"WAIT",decision:buy?"BUY "+entry:watch?"WATCH "+watch:"WAIT",
-  eligible:buy,quote_eligible:quoteValid,quote:quoteValid?{bid:e.bid,ask:e.ask,estimated_fee:e.fee}:null,
+ return {ticker:m.ticker,open,close,decision_at:num(e.decision_at)??now,review_at:num(e.review_at),observed_at:now,snapshot_at:snapshotAt,scheduled_at:Number.isFinite(scheduledAt)?scheduledAt:null,minute:Math.floor(now/MIN)*MIN,
+  forecast:forecast||"WAIT",strategy:strategy||"WAIT",decision:quoteValid?"BUY "+entry:watch?"WATCH "+watch:"WAIT",
+  eligible:quoteValid,quote_eligible:quoteValid,quote:quoteValid?{bid:e.bid,ask:e.ask,estimated_fee:e.fee,depth:verified.ask_depth,max_ask:verified.max_ask,source:verified.quote_source}:null,
   reason:bounded(e.reason),forecast_reason:bounded(f.reason),setup:bounded(s.setup,80),entry_status:bounded(e.status,60),
   reasons:(Array.isArray(s.reasons)?s.reasons:[]).slice(0,6).map(r=>bounded(r,140)).filter(Boolean),
   score:num(f.score),strike:num(m.floor_strike??m.cap_strike),spot:num(s.metrics?.price),
   candle_source:bounded(snapshot.candles?.source,100),flip:bounded(s.market_flip?.status,40),
-  audit_codes,...(HORIZONS.includes(Math.floor((scheduledAt-open)/MIN))?{attribution}:{})};
+  indicators:indicatorSample(s),audit_codes,...(HORIZONS.includes(Math.floor((scheduledAt-open)/MIN))?{attribution}:{})};
 }
 
 function summarize(rows){
@@ -48,8 +49,8 @@ function summarize(rows){
    by_direction:Object.fromEntries(["UP","DOWN"].map(d=>{const a=called.filter(r=>r.direction===d),c=a.filter(r=>r.correct===true).length,w=a.filter(r=>r.correct===false).length;return [d,{calls:a.length,correct:c,wrong:w,accuracy:c+w?c/(c+w):null}];}))};
  };
  const result=(r,d)=>dir(d)&&["UP","DOWN"].includes(r.result)?r.result===d:null;
- const forecasts=[],firstForecasts=[],buys=[],counts={WAIT:0,"WATCH UP":0,"WATCH DOWN":0,"BUY UP":0,"BUY DOWN":0};
- let eligible=0,priced=0,settled=0,voids=0;
+ const forecasts=[],firstForecasts=[],technical=[],buys=[],counts={WAIT:0,"WATCH UP":0,"WATCH DOWN":0,"BUY UP":0,"BUY DOWN":0};
+ let eligible=0,priced=0,settled=0,voids=0,invalidated=0,reversed=0,blocked=0,missed=0;
  for(const r of rows){
   if(dir(r.result))settled++;if(r.result==="VOID")voids++;
   for(const o of r.observations){
@@ -57,13 +58,33 @@ function summarize(rows){
    forecasts.push({direction:o.forecast,correct:result(r,o.forecast)});
   }
   const f=r.observations.find(o=>dir(o.forecast));firstForecasts.push({direction:f?.forecast||"WAIT",correct:result(r,f?.forecast)});
+  const first=r.observations.find(o=>dir(o.strategy));
+  technical.push({direction:first?.strategy||"WAIT",correct:result(r,first?.strategy)});
+  if(first){
+   const later=r.observations.filter(o=>o.observed_at>first.observed_at);
+   if(later.some(o=>o.strategy!==first.strategy))invalidated++;
+   if(later.some(o=>dir(o.strategy)&&o.strategy!==first.strategy))reversed++;
+  }
   // The first quote-eligible BUY per contract only; no repeated simulated profits.
   const b=r.observations.find(o=>o.quote_eligible);
-  if(b){const direction=b.strategy,correct=result(r,direction);buys.push({direction,correct,net:correct===null?null:Number(((correct?1:0)-b.quote.ask-b.quote.estimated_fee).toFixed(4))});}
+  if(!b&&first){blocked++;if(result(r,first.strategy)===true)missed++;}
+  if(b){const direction=b.strategy,correct=result(r,direction);buys.push({direction,correct,close:r.close,book:b.quote.source==="NORMALIZED_ORDER_BOOK",ask:b.quote.ask,fee:b.quote.estimated_fee,net:correct===null?null:Number(((correct?1:0)-b.quote.ask-b.quote.estimated_fee).toFixed(4))});}
  }
  const pricedSettled=buys.filter(r=>r.net!==null);
  const net=a=>a.length?Number(a.reduce((n,r)=>n+r.net,0).toFixed(4)):null;
- return {contracts:rows.length,settled_contracts:settled,void_contracts:voids,pending_contracts:rows.length-settled-voids,decisions:counts,
+ const breakdown=a=>{
+  let cost=0,fees=0,profit=0,peak=0,drawdown=0;
+  for(const b of a.slice().sort((x,y)=>x.close-y.close)){
+   cost+=b.ask+b.fee;fees+=b.fee;profit+=b.net;peak=Math.max(peak,profit);drawdown=Math.max(drawdown,peak-profit);
+  }
+  const round=x=>a.length?Number(x.toFixed(4)):null;
+  return {settled:a.length,wins:a.filter(b=>b.correct).length,cost:round(cost),fees:round(fees),gross:round(profit+fees),net:round(profit),roi:cost?profit/cost:null,max_drawdown:round(drawdown)};
+ };
+ const perSide=a=>Object.fromEntries(["UP","DOWN"].map(d=>[d,breakdown(a.filter(b=>b.direction===d))]));
+ const book=pricedSettled.filter(b=>b.book);
+ return {first_technical_per_contract:score(technical),no_entry:rows.length-buys.length,blocked_contracts:blocked,blocked_correct:missed,technical_withdrawals:invalidated,technical_reversals:reversed,
+  first_buy_economics:{...breakdown(pricedSettled),by_direction:perSide(pricedSettled),book_only:{...breakdown(book),by_direction:perSide(book)}},
+  contracts:rows.length,settled_contracts:settled,void_contracts:voids,pending_contracts:rows.length-settled-voids,decisions:counts,
   strategy_eligible_minutes:eligible,quote_eligible_minutes:priced,forecast_minutes:score(forecasts),first_forecast_per_contract:score(firstForecasts),
   first_quote_eligible_buy_per_contract:{...score(buys),coverage:rows.length?buys.length/rows.length:null,settled:pricedSettled.length,hypothetical_net:net(pricedSettled),net_by_direction:Object.fromEntries(["UP","DOWN"].map(d=>[d,net(pricedSettled.filter(r=>r.direction===d))]))}};
 }
@@ -118,14 +139,17 @@ export class PaperDecisionTape{
  async fetch(request){
   const path=new URL(request.url).pathname,now=Date.now(),store=this.storage;
   try{
-   if(path==="/health"&&request.method==="GET")return response(paperTapeHealth(await store.get("health"),now));
+   if(path==="/health"&&request.method==="GET"){
+    const meta=await store.get("health");
+    return response({...paperTapeHealth(meta,now),indicators:meta?.indicators});
+   }
    if(path==="/report"&&request.method==="GET"){
     const rows=[...(await store.list({prefix:"c:",start:"c:"+String(now-RETENTION),reverse:true,limit:MAX_CONTRACTS})).values()];
     const gaps=await store.get("gaps")||[];
     const meta=await store.get("health");
     const buckets=[...(await store.list({prefix:"h:",start:horizonRetentionKey(now),limit:HORIZON_RETENTION_DAYS})).values()];
-    return response({ok:true,as_of:iso(now),mode:"PAPER_OBSERVATION_ONLY",retention_days:3,scope:"Scheduled dashboard snapshot, pre-D1 learning/risk gate. No orders or fills. Estimated one-unit entry at verified ask, held to official settlement; excludes unverified quotes and voids. Minute observations are correlated; first-forecast-per-contract is the independent window view.",
-      gap_minutes:gaps.filter(t=>t>=now-RETENTION).length,latest_observation_at:rows[0]?.observations.at(-1)?.observed_at??null,summary:summarize(rows),exact_horizon_summary:horizonSummary(buckets,meta?.horizons_start_at,now,meta?.attribution_start_at),
+    return response({ok:true,as_of:iso(now),mode:"PAPER_OBSERVATION_ONLY",retention_days:3,scope:"Scheduled dashboard snapshot, pre-D1 learning/risk gate. No orders or fills. Estimated one-unit entry held to official settlement. Older rows can include listing quotes. Book-only results require rechecked depth and exclude voids. Minute observations are correlated; first-forecast-per-contract is the independent window view.",
+      gap_minutes:gaps.filter(t=>t>=now-RETENTION).length,latest_observation_at:rows[0]?.observations.at(-1)?.observed_at??null,summary:summarize(rows),indicator_health:indicatorSummary(meta?.indicators),exact_horizon_summary:horizonSummary(buckets,meta?.horizons_start_at,now,meta?.attribution_start_at,meta?.late_start_at),
       recent_contracts:rows.slice(0,16).map(({pending_key,...r})=>({...r,observations:r.observations.map(o=>({...o,forecast_correct:dir(o.forecast)&&dir(r.result)?o.forecast===r.result:null})),first_quote_eligible_buy:r.observations.find(o=>o.quote_eligible)?(()=>{const o=r.observations.find(o=>o.quote_eligible),correct=dir(r.result)?o.strategy===r.result:null;return {observed_at:o.observed_at,direction:o.strategy,correct,hypothetical_net:correct===null?null:Number(((correct?1:0)-o.quote.ask-o.quote.estimated_fee).toFixed(4))};})():null}))});
    }
    if(request.method!=="POST")return response({ok:false},404);
@@ -134,6 +158,7 @@ export class PaperDecisionTape{
     const o=body.observation;
     return await store.transaction(async tx=>{
      const meta=await tx.get("health")||{first_attempt_at:now,latest_attempt_at:now,latest_observation_at:null,latest_gap_at:null,observations_recorded:0};
+     if(!Number.isFinite(meta.late_start_at))meta.late_start_at=horizonStart(now);
      if(!Number.isFinite(meta.horizons_start_at))meta.horizons_start_at=horizonStart(now);
      if(!Number.isFinite(meta.attribution_start_at))meta.attribution_start_at=horizonStart(now);
      const oldBuckets=await tx.list({prefix:"h:",end:horizonRetentionKey(now),limit:4});
@@ -159,10 +184,11 @@ export class PaperDecisionTape{
       let horizonChanged=false;
       if(r.result===null&&r.open>=meta.horizons_start_at){
        const h=horizonCapture(o);
-       if(h&&!r.horizon_observations?.[h.h]){r.horizon_observations??={};r.horizon_observations[h.h]=h;horizonChanged=true;}
+       if(h&&(h.h<8||r.open>=meta.late_start_at)&&!r.horizon_observations?.[h.h]){r.horizon_observations??={};r.horizon_observations[h.h]=h;horizonChanged=true;}
       }
       if(r.result===null&&!r.observations.some(x=>x.minute===o.minute)&&r.observations.length<16){
        const fresh=!r.observations.length;
+       recordIndicators(meta,o.indicators,o.observed_at);
        r.observations.push(o);r.observations.sort((a,b)=>a.observed_at-b.observed_at);
        await tx.put(k,r);
        if(fresh)await tx.put(r.pending_key,k);
@@ -194,7 +220,7 @@ export class PaperDecisionTape{
        if(Number.isFinite(start)&&r.open>=start&&horizonDayKey(r.close)>=horizonRetentionKey(now)){
         const day=horizonDayKey(r.close),seen="hs:"+r.ticker;
         if(!await tx.get(seen)){
-         const bucket=await tx.get(day)||newHorizonBucket();scoreHorizonContract(bucket,r,{attribute:Number.isFinite(attributionStart)&&r.open>=attributionStart});await tx.put(day,bucket);
+         const bucket=await tx.get(day)||newHorizonBucket();scoreHorizonContract(bucket,r,{lateStart:meta.late_start_at??Infinity,attribute:Number.isFinite(attributionStart)&&r.open>=attributionStart});await tx.put(day,bucket);
          await tx.put(seen,day);await tx.put("hx:"+day.slice(2)+":"+r.ticker,seen);
         }
        }
@@ -251,6 +277,6 @@ export async function readPaperTapeHealth(env){
  try{
   const data=await call(env,"/health");
   if(!["COLLECTING","EMPTY","STALE","GAP","HEALTHY"].includes(data.status))throw Error("Tape status unavailable");
-  return paperTapeHealth(data);
+  return {...paperTapeHealth(data),indicator_health:indicatorSummary(data.indicators)};
  }catch{return {ok:false,status:"UNAVAILABLE",latest_observation_at:null,observations_recorded:null};}
 }

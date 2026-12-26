@@ -20,7 +20,7 @@ function coreSnapshot(market) {
     kalshi:{ok:true,market,orderbook:book},coinbase:{ok:true,price:90123,observed_at:new Date(now).toISOString()},
     kraken:{ok:true,price:90120,observed_at:new Date(now).toISOString()},binance:{ok:true,price:90121,observed_at:new Date(now).toISOString()},
     candles:{ok:true,series:Array.from({length:40},(_,i)=>({time:now-(41-i)*60_000,open:90100+i,high:90105+i,low:90095+i,close:90101+i,volume:2})),source:"Synthetic offline fixture"},
-    signal:{direction:"UP",paper_entry:{eligible:true,direction:"UP",ask:.62},forecast:{bias:"UP",reason:"Synthetic aligned test setup"},metrics:{}}};
+    signal:{direction:"UP",paper_entry:{eligible:true,direction:"UP",ask:.62,decision_at:now,max_ask:.71,ask_depth:100},forecast:{bias:"UP",reason:"Synthetic aligned test setup"},metrics:{}}};
 }
 async function launch() {
   // CI uses the exact browser installed by pinned Playwright. A local executable override
@@ -35,7 +35,7 @@ async function captureVisual(page,name){
  await page.screenshot({path:path.join(dir,name+".png"),animations:"disabled",caret:"hide"});
 }
 async function authVisualScenario(){
- const {accessLogin}=await import("../src/visitor-admission.js");
+ const {accessLogin,waitingPage}=await import("../src/visitor-admission.js");
  const {default:worker}=await import("../src/index.js");
  // Actual templates and owner authorization, only an ephemeral synthetic test password.
  const env={ADMIN_PASSWORD:"offline-visual-fixture-only",AUTH_SECRET:"offline-visual-fixture-secret-long-enough"};
@@ -43,7 +43,7 @@ async function authVisualScenario(){
  assert.equal(login.status,303);
  const cookie=login.headers.get("Set-Cookie")?.split(";")[0];assert.ok(cookie);
  const admin=await worker.fetch(new Request(origin+"/admin",{headers:{Cookie:cookie}}),env,{});assert.equal(admin.status,200);
- const pages={"/owner-login":await accessLogin(true).text(),"/visitor-login":await accessLogin(false,"",200,true).text(),"/owner-console":await admin.text()};
+ const pages={"/pending":await waitingPage().text(),"/owner-login":await accessLogin(true).text(),"/visitor-login":await accessLogin(false,"",200,true).text(),"/owner-console":await admin.text()};
  const browser=await launch();
  try{
   const context=await browser.newContext({viewport:{width:1366,height:768},serviceWorkers:"block"});
@@ -58,12 +58,13 @@ async function authVisualScenario(){
   });
   for(const viewport of [{width:1366,height:768},{width:390,height:844}]){
    await page.setViewportSize(viewport);
-   for(const [route,name] of [["/owner-login","owner-login"],["/visitor-login","visitor-login"],["/owner-console","owner-console"]]){
+   for(const [route,name] of [["/owner-login","owner-login"],["/visitor-login","visitor-login"],["/owner-console","owner-console"],["/pending","pending"]]){
     await page.goto(origin+route,{waitUntil:"domcontentloaded"});
     await page.waitForFunction(()=>document.querySelector("main"));
     const view=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth,backdrop:getComputedStyle(document.body).backgroundImage,card:getComputedStyle(document.querySelector("main .panel")||document.querySelector("main")).backgroundImage}));
     assert.ok(view.width<=view.viewport+2,name+" horizontal overflow");assert.match(view.backdrop,/radial-gradient/);assert.match(view.card,/linear-gradient/);
     if(name==="owner-console"){assert.equal(await page.getByRole("heading",{name:"Owner console",exact:true}).count(),1);assert.equal(await page.locator("#admissionConfig").count(),1);}
+    else if(name==="pending")assert.equal(await page.getByRole("heading",{name:"Waiting for owner approval"}).count(),1);
     else{const form=page.locator("form");assert.equal(await form.getAttribute("action"),name==="owner-login"?"/auth/admin":"/auth/login");assert.equal(await page.locator('input[name="password"][type="password"][required]').count(),1);assert.match(await page.locator("button").first().evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient/);}
     if(name==="visitor-login"){assert.equal(await page.getByRole("link",{name:"Owner sign in",exact:true}).getAttribute("href"),"/admin");assert.match(await page.getByRole("link",{name:"Owner sign in",exact:true}).evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient/);}
     await captureVisual(page,name+"-"+viewport.width);
@@ -80,6 +81,7 @@ async function scenario(owner, viewport) {
     const page=await context.newPage();page.setDefaultTimeout(15_000);
     const market=fixtureMarket(Date.now());
     function withResearch(d){if(owner){const ts=Math.floor(Date.parse(market.close_time)/1000)-720;d.experimental_price_forecast={model:"INDEPENDENT_PRICE_FORECAST_V1",mode:"FORECAST_RESEARCH_ONLY",source:"Binance.US BTCUSDT",status:"AVAILABLE",available:true,ticker:market.ticker,decision_ts:ts,direction:"DOWN",estimated_model_confidence:.63,reason:"Synthetic research"};d.experimental_volatility_research={model:"BINANCE_US_TECHNICAL_VOLATILITY_DIAGNOSTICS_V1",mode:"DESCRIPTIVE_RESEARCH_ONLY",source:"Binance.US BTCUSDT",status:"AVAILABLE",available:true,ticker:market.ticker,decision_ts:ts,normal_down:true,regime:"NORMAL",technical_direction:"DOWN",executable:false};d.experimental_late_preview={model:"LATE_5M_ENTRY_CONVERSION_V1",mode:"OWNER_PAPER_RESEARCH_ONLY",source:"Binance.US BTCUSDT",status:"WAIT_FOR_WINDOW",available:false,executable:false,ticker:market.ticker,decision_ts:Math.floor(Date.parse(market.close_time)/1000)-300,forecast:null,confidence:null,all_high:null,cost_cap_80:null};d.signal.research_candidate={model:"BINANCE_US_BOTH_12M_20261225_V1",mode:"SHADOW_ONLY",status:"EXPLORATORY_CANDIDATE",available:true,eligible:true,direction:"DOWN",decision_ts:ts,down:{ask:.41},reason:"Synthetic research"};}return d;}
+    let finalStatus="determined",resultChecks=0;
     let coreMode="good",coreReads=0,refReads=0;
     const pageErrors=[],coreQueries=[],outboundProviders=[];
     page.on("pageerror",error=>pageErrors.push(String(error.message||error)));
@@ -98,8 +100,17 @@ async function scenario(owner, viewport) {
         if(coreMode==="neutral-eligible"){const d=coreSnapshot(market);d.signal.forecast={bias:"NEUTRAL",reason:"Mixed higher-timeframe evidence",up_timeframes:2,down_timeframes:2,directional_lean:{direction:"DOWN",basis:"UNCONFIRMED_CONTEXT_ONLY",reason:"Synthetic unconfirmed lean"}};return route.fulfill({json:d});}
         if(coreMode==="neutral"){const d=coreSnapshot(market);d.signal={direction:"WAIT",paper_entry:{eligible:false,status:"NO_DIRECTION",reason:"No confirmed technical setup"},forecast:{bias:"NEUTRAL",reason:"Mixed technical evidence"},metrics:{}};return route.fulfill({json:d});}
         if(coreMode==="research-disabled"){const d=withResearch(coreSnapshot(market));delete d.experimental_volatility_research;return route.fulfill({json:d});}
+        if(coreMode==="no-book"){
+          const d=coreSnapshot(market);d.kalshi.orderbook=null;
+          d.signal.paper_entry={eligible:false,reason:"No verified book."};
+          return route.fulfill({json:d});
+        }
         if(coreMode==="explicit-stale"){const d=coreSnapshot(market);d.snapshot_stale=true;d.kalshi.ok=false;d.kalshi.orderbook=null;return route.fulfill({json:d});}
         return route.fulfill({json:withResearch(coreSnapshot(market))});
+      }
+      if(url.pathname==="/api/market-result"&&url.searchParams.get("ticker")==="KXBTC15M-FIXTURE-01"){
+        resultChecks++;
+        return route.fulfill({json:{ok:true,ticker:"KXBTC15M-FIXTURE-01",status:finalStatus,result:"yes"}});
       }
       if(url.pathname==="/api/chart-reference"){
         refReads++;if(!owner)return route.fulfill({status:403,json:{ok:false}});
@@ -153,6 +164,12 @@ async function scenario(owner, viewport) {
 
     assert.equal(await page.locator("#simpleDirection").locator("..").locator("span").first().textContent(),"Forecast Outlook");
     assert.equal(await page.locator("#forecastWorkspace").isVisible(),true);assert.equal(await page.locator("#simpleForecastDirection").isVisible(),true);
+    for(const range of ["5M","15M","1H","LIVE"]){
+      const btn=page.locator('[data-market-chart="'+range+'"]');await btn.click();
+      assert.equal(await btn.getAttribute("aria-pressed"),"true");
+      assert.equal(await page.locator("#liveSpotPanel").isVisible(),range==="LIVE");
+      if(range!=="LIVE")assert.ok(await page.locator("#tradingViewPanel").isVisible()||await page.locator("#internalChartPanel").isVisible());
+    }
     await page.click("#chartBuyUp");
     await page.waitForFunction(()=>!document.querySelector("#manualOpenTrade").disabled);
     if(owner){
@@ -195,6 +212,43 @@ async function scenario(owner, viewport) {
       assert.equal(await page.locator("#chartNowLabel").textContent(),"Now · reference");
       await page.click("#manualFocusSell");
       await page.waitForFunction(()=>document.querySelector("#manualOpenTrade").disabled===false||document.querySelector("#manualNewTrade").hidden===false);
+      await page.click("#chartBuyDown");
+      await page.fill("#manualQuantity","99999");
+      assert.ok(await page.locator("#manualOpenTrade").isDisabled());
+      await page.fill("#manualQuantity","5");
+      await page.click("#manualOpenTrade");
+      await page.waitForFunction(()=>!document.querySelector("#manualFocusSell").disabled);
+      await page.reload({waitUntil:"domcontentloaded"});
+      await page.waitForFunction(()=>!document.querySelector("#manualFocusSell").disabled);
+      assert.match(await page.locator("#manualFocusTicker").textContent(),/FIXTURE/);
+      await page.click("#manualFocusSell");
+      await page.waitForFunction(()=>!document.querySelector("#manualFocusOutcome").hidden);
+      await page.click("#chartBuyUp");
+      await page.click("#manualOpenTrade");
+      await page.waitForFunction(()=>!document.querySelector("#manualFocusSell").disabled);
+      // Reopen the saved position in the next window without a 15-minute wall-clock wait.
+      await page.evaluate(()=>{
+        const key="btcManualPaperTradesV1",rows=JSON.parse(localStorage.getItem(key)),trade=rows.at(-1);
+        for(const k of ["openedAt","quoteAt","closeTime"])trade[k]=new Date(Date.parse(trade[k])-900000).toISOString();
+        localStorage.setItem(key,JSON.stringify(rows));
+      });
+      market.ticker="KXBTC15M-FIXTURE-02";market.floor_strike=90075;coreMode="no-book";
+      const beforeChecks=resultChecks;
+      await page.reload({waitUntil:"domcontentloaded"});
+      await page.waitForFunction(()=>document.querySelector("#liveContractLabel").textContent.includes("FIXTURE-02"));
+      await page.waitForFunction(()=>manualSettlementChecked.has("KXBTC15M-FIXTURE-01")&&!manualSettlementBusy.size);
+      assert.ok(resultChecks>beforeChecks);
+      assert.equal(await page.evaluate(()=>manualTrades.at(-1).status),"OPEN");
+      assert.ok(await page.locator("#chartBuyUp").isDisabled());
+      assert.ok(await page.locator("#manualFocusSell").isDisabled());
+      finalStatus="finalized";coreMode="good";
+      await page.reload({waitUntil:"domcontentloaded"});
+      await page.waitForFunction(()=>manualTrades.at(-1)?.status==="SETTLED");
+      assert.ok(await page.evaluate(()=>manualTrades.at(-1).won&&manualTrades.at(-1).pnl>0));
+      await page.click("#chartBuyDown");
+      await page.click("#manualOpenTrade");
+      await page.waitForFunction(()=>!document.querySelector("#manualFocusSell").disabled);
+      assert.equal(await page.evaluate(()=>manualTrades.at(-1).ticker),"KXBTC15M-FIXTURE-02");
     }else{
       // An approved visitor is never sent to the owner-only price endpoint.
       await page.waitForTimeout(3300);assert.equal(refReads,0);
@@ -212,7 +266,7 @@ async function scenario(owner, viewport) {
       assert.match(await page.locator("#marketOutlookLine").textContent(),/Market leans UP · 60.5% midpoint/);
       assert.match(await page.locator("#marketOutlookLine").getAttribute("title"),/not a calibrated probability/);
       coreMode="neutral";await page.evaluate(()=>{refresh();});
-      await page.waitForFunction(()=>!document.querySelector("#marketOutlookLine").hidden);
+      await page.waitForFunction(()=>!document.querySelector("#marketOutlookLine").hidden&&document.querySelector("#signalDirection").textContent==="NO ENTRY");
       assert.equal(await page.locator("#simpleDirection").textContent(),"UNCLEAR");
       assert.equal(await page.locator("#signalDirection").textContent(),"NO ENTRY");
       assert.match(await page.locator("#marketOutlookLine").textContent(),/Market leans UP · 60.5% midpoint/);

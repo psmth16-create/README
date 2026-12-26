@@ -30,3 +30,14 @@ export function classifyTapeHealth(tape,now=Date.now()){
  if(tape.status!=="HEALTHY")return {status:"WARN",detail:"Independent paper tape status is unrecognized."};
  return {status:"PASS",detail:"Independent paper tape observation is fresh."};
 }
+
+// Never pass raw indicator names or observations to a public workflow.
+export function classifyIndicators(audit,now=Date.now()){
+ if(!audit||!Number.isSafeInteger(audit.samples)||audit.samples<=0||!Number.isSafeInteger(audit.last)||audit.last>now+60000||now-audit.last>=180000)
+  return {status:"WARN",detail:"Live indicator counters missing or delayed."};
+ const values=Object.values(audit.counts||{});
+ if(values.length<22||!Array.isArray(audit.flags)||values.some(x=>!x||["up","down","neutral","conflict","unavailable"].reduce((a,k)=>a+(Number.isSafeInteger(x[k])&&x[k]>=0?x[k]:NaN),0)!==audit.samples))
+  return {status:"FAIL",detail:"Indicator counter integrity check failed."};
+ const n=audit.flags.length;
+ return {status:n?"WARN":"PASS",detail:audit.samples+" scheduled samples. "+(n?n+" missing-input or zero-activation reviews in owner console.":audit.samples<200?"Collecting toward 200 valid observations.":"No activation alerts.")};
+}

@@ -56,7 +56,7 @@ test("actual worker polls fresh market/spot/book while reusing exact completed c
   if(u.hostname==="api.binance.us"&&u.pathname.includes("/ticker/price")){counts.spot++;return Response.json({price:"100"});}
   if(u.hostname==="api.coinbase.com"){counts.spot++;return Response.json({data:{amount:"100"}});}
   if(u.hostname==="api.kraken.com"&&u.pathname.includes("/Ticker")){counts.spot++;return Response.json({result:{XXBTZUSD:{c:["100"]}}});}
-  if(u.hostname==="external-api.kalshi.com"&&u.pathname.endsWith("/markets")){counts.market++;return Response.json({markets:[{ticker:"KXBTC15M-FIXTURE",status:"active",open_time:new Date(minute).toISOString(),close_time:new Date(minute+900000).toISOString(),floor_strike:100,yes_bid_dollars:.49,yes_ask_dollars:.51,no_bid_dollars:.49,no_ask_dollars:.51}]});}
+  if(u.hostname==="external-api.kalshi.com"&&u.pathname.endsWith("/markets")){counts.market++;return Response.json({markets:[{ticker:"KXBTC15M-FIXTURE",status:"active",open_time:new Date(minute-60000).toISOString(),close_time:new Date(minute+840000).toISOString(),floor_strike:100,yes_bid_dollars:.49,yes_ask_dollars:.51,no_bid_dollars:.49,no_ask_dollars:.51}]});}
   if(u.hostname==="external-api.kalshi.com"&&u.pathname.endsWith("/orderbook")){counts.book++;return Response.json({orderbook_fp:{yes_dollars:[[.49,100]],no_dollars:[[.49,100]]}});}
   throw Error("Unexpected offline fixture URL "+u.hostname+u.pathname);
  };

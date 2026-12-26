@@ -5,8 +5,8 @@ import {evaluatePaperEntry} from "../src/trade-decision.js";
 import worker from "../src/index.js";
 const MIN=60000,ticker="KXBTC15M-26DEC251345-45";
 const makeSnapshot=(time,open,direction="UP",forecast="DOWN")=>{
- const market={ticker,open_time:new Date(open).toISOString(),close_time:new Date(open+15*MIN).toISOString(),yes_bid:"0.41",yes_ask:"0.42",no_bid:"0.57",no_ask:"0.58",floor_strike:87500};
- return {timestamp:new Date(time).toISOString(),kalshi:{ok:true,market},candles:{source:"Binance BTCUSDT 1-minute klines"},signal:{direction,forecast:{bias:forecast,score:5,short_term_bias:"UP",reason:"15m evidence"},paper_entry:evaluatePaperEntry({direction,market,secondsRemaining:(open+15*MIN-time)/1000}),reasons:["Completed candles"],metrics:{price:87600}}};
+ const market={ticker,open_time:new Date(open).toISOString(),close_time:new Date(open+15*MIN).toISOString(),yes_bid:"0.41",yes_ask:"0.42",no_bid:"0.58",no_ask:"0.59",floor_strike:87500};
+ return {timestamp:new Date(time).toISOString(),kalshi:{ok:true,market,orderbook:{yes_bids_top:[[.41,4]],no_bids_top:[[.58,4]],yes_asks_top:[[.42,4]],no_asks_top:[[.59,4]]}},candles:{source:"Binance BTCUSDT 1-minute klines"},signal:{direction,forecast:{bias:forecast,score:5,short_term_bias:"UP",reason:"15m evidence"},paper_entry:evaluatePaperEntry({direction,market,secondsRemaining:(open+15*MIN-time)/1000}),reasons:["Completed candles"],metrics:{price:87600}}};
 };
 function envFor(){
  const map=new Map(),storage={async get(k){return structuredClone(map.get(k))},async put(k,v){map.set(k,structuredClone(v))},async delete(k){map.delete(k)},async transaction(fn){return fn(storage)},async list({prefix="",start="",end="\uffff",reverse=false,limit=1000}={}){
@@ -16,9 +16,9 @@ function envFor(){
  return {map,env:{PAPER_DECISION_TAPE:{idFromName:n=>n,get:()=>({fetch:(url,init)=>tape.fetch(new Request(url,init))})}}};
 }
 test("real snapshot shape: forecast separate from eligible BUY, actual dashboard watch priority, expired/absent quotes fail closed",()=>{
- const open=Math.floor(Date.now()/MIN)*MIN,now=open+3*MIN,s=makeSnapshot(now,open);
+ const open=Math.floor(Date.now()/(15*MIN))*(15*MIN),now=open+3*MIN,s=makeSnapshot(now,open);
  const o=tapeObservation(s,now);assert.equal(o.forecast,"DOWN");assert.equal(o.decision,"BUY UP");assert.equal(o.quote_eligible,true);assert.equal(o.quote.ask,.42);assert.equal(o.quote.estimated_fee,.02);assert.equal(o.close,open+15*MIN);
- let w=makeSnapshot(now,open,"WAIT");assert.equal(tapeObservation(w,now).decision,"WATCH DOWN");
+ let w=makeSnapshot(now,open,"WAIT");w.signal.forecast.short_term_bias=null;assert.equal(tapeObservation(w,now).decision,"WATCH DOWN");
  w.signal.market_flip={status:"WATCH",watch_direction:"UP"};assert.equal(tapeObservation(w,now).decision,"WATCH UP");
  s.signal.paper_entry.ask=null;assert.equal(tapeObservation(s,now).quote_eligible,false);
  assert.equal(tapeObservation(s,open+15*MIN),null);assert.equal(tapeObservation({},now),null);
@@ -26,7 +26,7 @@ test("real snapshot shape: forecast separate from eligible BUY, actual dashboard
  const mismatch=makeSnapshot(now,open);mismatch.signal.paper_entry.ask=.43;assert.equal(tapeObservation(mismatch,now).quote_eligible,false);
 });
 test("independent DO records minute once, settles by exact official ticker, counts first eligible quote once and preserves forecast accuracy",async()=>{
- const {env,map}=envFor(),realNow=Date.now;let now=Math.floor(realNow()/MIN)*MIN;
+ const {env,map}=envFor(),realNow=Date.now;let now=Math.floor(realNow()/(15*MIN))*15*MIN;
  const open=now;Date.now=()=>now;
  try{
   const lookup=async()=>{throw Error("no lookup before close")};
@@ -53,7 +53,7 @@ test("independent DO records minute once, settles by exact official ticker, coun
  }finally{Date.now=realNow;}
 });
 test("retention prunes contracts and pending keys; unavailable storage cannot invent outcomes",async()=>{
- const {env,map}=envFor(),realNow=Date.now;let now=Math.floor(realNow()/MIN)*MIN,open=now;Date.now=()=>now;
+ const {env,map}=envFor(),realNow=Date.now;let now=Math.floor(realNow()/(15*MIN))*15*MIN,open=now;Date.now=()=>now;
  try{
   await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));
   assert.equal(map.size,3);now+=4*86400000;await collectPaperTape(env,null,async()=>({}));
@@ -77,7 +77,7 @@ test("owner-only read route: no public/monitor access, owner can read with no D1
 
 // Privacy is a schema invariant, not a substring match against time digits.
 function assertCoarseTapeHealth(h){
- assert.deepEqual(Object.keys(h).sort(),["ok","status","as_of","first_attempt_at","latest_attempt_at","latest_observation_at","latest_gap_at","observations_recorded","scope","freshness_limit_ms","initial_grace_ms","recent_finalized_model_window"].sort());
+ assert.deepEqual(Object.keys(h).sort(),["ok","status","as_of","first_attempt_at","latest_attempt_at","latest_observation_at","latest_gap_at","observations_recorded","scope","freshness_limit_ms","initial_grace_ms","recent_finalized_model_window","indicator_health"].sort());
  assert.equal(h.ok,true);assert.ok(["COLLECTING","EMPTY","GAP","STALE","HEALTHY"].includes(h.status));
  assert.equal(h.scope,"Since health tracking enabled");
  assert.equal(new Date(h.as_of).toISOString(),h.as_of);
@@ -94,7 +94,7 @@ test("tape health is one-row metadata only; empty/grace/gap/stale/failure and du
   now+=6*MIN;assert.equal((await readPaperTapeHealth(env)).status,"EMPTY");
   await collectPaperTape(env,makeSnapshot(now,open),async()=>({}));
   const h=await readPaperTapeHealth(env);assert.equal(h.status,"HEALTHY");assert.equal(h.observations_recorded,1);assert.equal(h.latest_observation_at,now);
-  assertCoarseTapeHealth(h);
+  assertCoarseTapeHealth(h);assert.equal(h.indicator_health.samples,1);
   await collectPaperTape(env,makeSnapshot(now,open,"DOWN"),async()=>({}));assert.equal((await readPaperTapeHealth(env)).observations_recorded,1);
   now+=MIN;await collectPaperTape(env,null,async()=>({}));assert.equal((await readPaperTapeHealth(env)).status,"GAP");
   now+=3*MIN;assert.equal((await readPaperTapeHealth(env)).status,"STALE");
@@ -138,7 +138,7 @@ test("forward exact horizons score captured, abstention, late and missing separa
   now+=5*MIN;await call(null,async()=>({market:{ticker,status:"finalized",result:"no"}}));
   report=await readPaperTape(env);let x=report.exact_horizon_summary;
   assert.equal(x.finalized_binary_contracts,1);assert.equal(x.reason_attribution.attributed_finalized_contracts,1);assert.equal(x.reason_attribution.horizons[0].dimensions.forecast_basis.STRICT_UNSPECIFIED.forecast.by_direction.UP.incorrect,1);assert.equal(x.horizons[0].forecast.by_direction.UP.incorrect,1);assert.equal(x.horizons[0].hypothetical_entry.by_direction.DOWN.correct,1);
-  assert.equal(x.horizons[0].hypothetical_entry.net_after_estimated_cost,.4);assert.equal(x.horizons[0].forecast.coverage,1);
+  assert.equal(x.horizons[0].hypothetical_entry.net_after_estimated_cost,.39);assert.equal(x.horizons[0].forecast.coverage,1);
   assert.equal(x.horizons[1].missing,1);assert.equal(x.horizons[1].forecast.coverage,0);assert.equal(x.horizons[2].late,1);assert.equal(x.horizons[2].hypothetical_entry.calls,0);
   // A second contract with an abstention at the exact third minute.
   open+=30*MIN;now=open+3*MIN+1000;const w=makeSnapshot(now,open,"WAIT","WAIT");w.kalshi.market.ticker="KXBTC15M-26DEC251400-00";

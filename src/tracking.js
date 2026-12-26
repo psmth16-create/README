@@ -1,3 +1,4 @@
+import {bookQuote} from "./market-integrity.js";
 const SPOT_SOURCES = ["coinbase", "binance", "kraken"];
 const REQUIRED_SOURCES = ["kalshi", "orderbook", "candles", "database", "settlement", "tracking"];
 
@@ -9,10 +10,10 @@ export function snapshotSourceChecks(snapshot, {
   settlementError = null,
   trackingError = null
 } = {}) {
-  const d = snapshot || {};
+  const d = snapshot || {},bookOk=d.kalshi?.ok===true&&!!bookQuote(d.kalshi.orderbook,"UP");
   return [
     { source: "kalshi", ok: d.kalshi?.ok === true, error: d.kalshi?.ok ? null : (d.kalshi?.error || "Kalshi market feed unavailable") },
-    { source: "orderbook", ok: d.kalshi?.ok === true && !!d.kalshi?.orderbook, error: d.kalshi?.ok && d.kalshi?.orderbook ? null : (d.kalshi?.error || "Kalshi order book unavailable") },
+    { source: "orderbook", ok: bookOk, error: bookOk ? null : (d.kalshi?.error || "Kalshi order book unavailable") },
     { source: "coinbase", ok: d.coinbase?.ok === true, error: d.coinbase?.ok ? null : (d.coinbase?.error || "Coinbase feed unavailable") },
     { source: "binance", ok: d.binance?.ok === true, error: d.binance?.ok ? null : (d.binance?.error || "Binance feed unavailable") },
     { source: "kraken", ok: d.kraken?.ok === true, error: d.kraken?.ok ? null : (d.kraken?.error || "Kraken feed unavailable") },
