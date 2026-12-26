@@ -4,7 +4,7 @@ import {captureDecisionAttribution,sanitizeAttribution,scoreReasonAttribution,re
 import {tapeObservation} from "../src/paper-tape.js";
 import {horizonCapture,newHorizonBucket,scoreHorizonContract,horizonSummary} from "../src/tape-horizons.js";
 const now=Date.parse("2026-12-25T20:02:10Z"),open=Date.parse("2026-12-25T20:00:00Z");
-const fixture=(side="UP")=>({timestamp:new Date(now).toISOString(),kalshi:{ok:true,market:{ticker:"KXBTC15M-26DEC252015-15",open_time:new Date(open).toISOString(),close_time:new Date(open+900000).toISOString(),floor_strike:80000,yes_bid:.40,yes_ask:.42,no_bid:.58,no_ask:.60},orderbook:{yes_bids_top:[[.40,10]],no_bids_top:[[.58,10]],yes_asks_top:[[.42,10]],no_asks_top:[[.60,10]]}},candles:{ok:true,forecast_ready:true,count:359,source:"fixture",series:Array.from({length:35},(_,i)=>({time:now-(35-i)*60000,close:80000}))},coinbase:{ok:true,price:80000},kraken:{ok:true,price:80001},binance:{ok:false,price:null},signal:{direction:side,setup:"CONFIRMED CONTINUATION",forecast:{bias:side,strength:"HIGH",up_timeframes:side==="UP"?4:0,down_timeframes:side==="DOWN"?4:0,roc_3m_pct:side==="UP"?.1:-.1,roc_5m_pct:side==="UP"?.2:-.2,reason:"Private free text must not leak into categories"},metrics:{spot_spread_pct:.001,healthy_spot_feeds:2},market_flip:{status:"NO_FLIP"},paper_entry:{status:"ELIGIBLE",eligible:true,direction:side,bid:side==="UP"?.40:.58,ask:side==="UP"?.42:.60,fee:.02,reason:"Fixture eligible"},reasons:["Raw free text"]}});
+const fixture=(side="UP")=>({snapshot_started_at:new Date(now).toISOString(),timestamp:new Date(now).toISOString(),kalshi:{ok:true,market:{ticker:"KXBTC15M-26DEC252015-15",open_time:new Date(open).toISOString(),close_time:new Date(open+900000).toISOString(),floor_strike:80000,yes_bid:.40,yes_ask:.42,no_bid:.58,no_ask:.60},orderbook:{observed_at:now,yes_bids_top:[[.40,10]],no_bids_top:[[.58,10]],yes_asks_top:[[.42,10]],no_asks_top:[[.60,10]]}},candles:{ok:true,forecast_ready:true,count:359,source:"fixture",series:Array.from({length:35},(_,i)=>({time:now-(35-i)*60000,close:80000}))},coinbase:{ok:true,price:80000},kraken:{ok:true,price:80001},binance:{ok:false,price:null},signal:{direction:side,setup:"CONFIRMED CONTINUATION",forecast:{bias:side,strength:"HIGH",up_timeframes:side==="UP"?4:0,down_timeframes:side==="DOWN"?4:0,roc_3m_pct:side==="UP"?.1:-.1,roc_5m_pct:side==="UP"?.2:-.2,reason:"Private free text must not leak into categories"},metrics:{spot_spread_pct:.001,healthy_spot_feeds:2},market_flip:{status:"NO_FLIP"},paper_entry:{decision_at:now,status:"ELIGIBLE",eligible:true,direction:side,bid:side==="UP"?.40:.58,ask:side==="UP"?.42:.60,fee:.02,reason:"Fixture eligible"},reasons:["Raw free text"]}});
 test("exact decision captures versioned fixed evidence codes and actual strategy/quote status, never raw strings",()=>{
  const s=fixture(),o=tapeObservation(s,now,open+120000),h=horizonCapture(o);
  assert.equal(h.status,"CAPTURED");assert.equal(h.forecast,"UP");assert.equal(h.eligible_entry,"UP");
@@ -12,16 +12,16 @@ test("exact decision captures versioned fixed evidence codes and actual strategy
  assert.equal(h.strategy_direction,"UP");assert.equal(h.attribution.pressure_side,"UP");
  assert.doesNotMatch(JSON.stringify(h.attribution),/Raw free text|Private free text|80000|KXBTC/);
  assert.equal(tapeObservation(s,now,open+60000).attribution,undefined); // no duplication outside horizons
- s.signal.market_flip={status:"CONFIRMED",confirmed_direction:"DOWN",reason:"flip fixture"};s.signal.direction="WAIT";s.signal.setup="NONE";s.signal.reasons=["flip fixture"];s.signal.paper_entry={status:"NO_DIRECTION",eligible:false,reason:"No live UP or DOWN entry setup is available."};
+ s.signal.market_flip={status:"CONFIRMED",confirmed_direction:"DOWN",reason:"flip fixture"};s.signal.direction="WAIT";s.signal.setup="NONE";s.signal.reasons=["flip fixture"];s.signal.paper_entry={decision_at:now,status:"NO_DIRECTION",eligible:false,reason:"No live UP or DOWN entry setup is available."};
  assert.equal(captureDecisionAttribution(s,false).codes.flip,"CONFIRMED_DOWN");assert.equal(captureDecisionAttribution(s,false).codes.entry_gate,"NO_DIRECTION_FLIP");
  const malformed=sanitizeAttribution({version:1,codes:{forecast_basis:"__proto__",alignment:"not allowed",entry_gate:"BLOCKED_SPREAD"}});
  assert.equal(malformed.codes.forecast_basis,"UNKNOWN");assert.equal(malformed.codes.alignment,"UNKNOWN");assert.equal(malformed.codes.entry_gate,"BLOCKED_SPREAD");
 });
 test("known stale history, neutral setup and quote spread blockers remain distinct; missing market never fabricated",()=>{
  const s=fixture("DOWN");
- s.signal.paper_entry={status:"BLOCKED",eligible:false,reason:"Kalshi spread is wider than the 12¢ paper-entry limit."};
+ s.signal.paper_entry={decision_at:now,status:"BLOCKED",eligible:false,reason:"Kalshi spread is wider than the 12¢ paper-entry limit."};
  assert.equal(captureDecisionAttribution(s,false).codes.entry_gate,"BLOCKED_SPREAD");
- s.signal={direction:"WAIT",setup:"NONE",forecast:{bias:"NEUTRAL",reason:"Latest completed candle is stale; directional signals are disabled."},data_quality:{candle_age_seconds:200},reasons:["Latest completed candle is stale; directional signals are disabled."],paper_entry:{status:"NO_DIRECTION",eligible:false}};
+ s.signal={direction:"WAIT",setup:"NONE",forecast:{bias:"NEUTRAL",reason:"Latest completed candle is stale; directional signals are disabled."},data_quality:{candle_age_seconds:200},reasons:["Latest completed candle is stale; directional signals are disabled."],paper_entry:{decision_at:now,status:"NO_DIRECTION",eligible:false}};
  const h=horizonCapture(tapeObservation(s,now,open+120000));
  assert.equal(h.forecast,"WAIT");assert.equal(h.eligible_entry,null);assert.equal(h.attribution.codes.entry_gate,"NO_DIRECTION_DATA");assert.equal(h.attribution.codes.source_validity,"CANDLE_STALE");assert.equal(h.attribution.codes.forecast_basis,"NEUTRAL_STALE");
  s.kalshi.ok=false;assert.equal(tapeObservation(s,now,open+120000),null);
@@ -29,7 +29,7 @@ test("known stale history, neutral setup and quote spread blockers remain distin
 test("finalized associations count directional correct/wrong, abstain, missing/late, eligible and unknown; old buckets are not retroclassified",()=>{
  const a=newHorizonBucket(),older=newHorizonBucket();
  const up=horizonCapture(tapeObservation(fixture("UP"),now,open+120000)),downS=fixture("DOWN");
- downS.signal.paper_entry={status:"BLOCKED",eligible:false,reason:"Kalshi spread is wider than the 12¢ paper-entry limit."};
+ downS.signal.paper_entry={decision_at:now,status:"BLOCKED",eligible:false,reason:"Kalshi spread is wider than the 12¢ paper-entry limit."};
  const down=horizonCapture(tapeObservation(downS,now,open+120000));
  const waiter={...down,forecast:"WAIT",strategy_direction:"WAIT",attribution:{version:1,codes:{forecast_basis:"NEUTRAL_MIXED",entry_gate:"NO_DIRECTION_NO_SETUP"}}};
  const contract=(outcome,o)=>({result:outcome,official_status:"finalized",horizon_observations:{2:o,4:{h:4,status:"LATE"}}});
@@ -55,7 +55,7 @@ test("finalized associations count directional correct/wrong, abstain, missing/l
 
 test("NO_DIRECTION only attributes explicit known engine reasons; malformed or new reasons stay unknown",()=>{
  const s=fixture("UP");s.signal.direction="WAIT";s.signal.setup="NONE";
- s.signal.paper_entry={status:"NO_DIRECTION",eligible:false,reason:"No live UP or DOWN entry setup is available."};
+ s.signal.paper_entry={decision_at:now,status:"NO_DIRECTION",eligible:false,reason:"No live UP or DOWN entry setup is available."};
  for(const reasons of [undefined,[],["Unrecognized gate"],"No setup passed directional and momentum checks.",{}]){
   s.signal.reasons=reasons;
   assert.equal(captureDecisionAttribution(s,false).codes.entry_gate,"UNKNOWN");
@@ -93,8 +93,8 @@ test("displayed pressure must be server-coherent and within the existing UI age 
  const good=fixture("UP");assert.equal(captureDecisionAttribution(good,true,now).pressure_side,"UP");
  for(const change of [{snapshot_stale:true},{snapshot_status:"UNAVAILABLE"},{ok:false},{snapshot_started_at:new Date(now-11000).toISOString()},{kalshi:{...good.kalshi,orderbook:null}}]){
   const bad={...good,...change};
-  const o=tapeObservation(bad,now,open+120000),h=horizonCapture(o);
-  assert.equal(h.forecast,"UP"); // unchanged pre-D1 scoring, not a browser label
-  assert.equal(h.attribution.pressure_side,null);assert.equal(h.attribution.codes.pressure_basis,"UNAVAILABLE");
+  const o=tapeObservation(bad,now,open+120000);
+  if(!bad.kalshi.orderbook){const h=horizonCapture(o);assert.equal(h.forecast,"UP");assert.equal(h.attribution.pressure_side,null);assert.equal(h.attribution.codes.pressure_basis,"UNAVAILABLE");}
+  else assert.equal(o,null); // explicit stale/unavailable is excluded from scoring
  }
 });

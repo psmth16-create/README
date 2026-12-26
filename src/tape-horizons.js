@@ -12,13 +12,14 @@ export const horizonRetentionKey=now=>horizonDayKey(dayStart(now)-(HORIZON_RETEN
 
 export function horizonCapture(o){
  const h=Math.floor((o?.scheduled_at-o?.open)/MIN);
- if(!HORIZONS.includes(h)||!Number.isFinite(o.scheduled_at)||!Number.isFinite(o.observed_at)||!Number.isFinite(o.snapshot_at))return null;
+ if(!HORIZONS.includes(h)||![o.scheduled_at,o.observed_at,o.snapshot_at,o.snapshot_started_at,o.decision_at].every(Number.isFinite))return null;
+ if(o.snapshot_started_at>o.snapshot_at||o.snapshot_at>o.decision_at||o.decision_at>o.observed_at||o.observed_at-o.snapshot_started_at>10000)return null;
  const start=o.open+h*MIN,end=start+MIN;
- if(o.snapshot_at<start||o.snapshot_at>=end||o.observed_at<start||o.observed_at>=end)
-  return {h,status:"LATE"};
+ if([o.snapshot_started_at,o.snapshot_at,o.decision_at,o.observed_at].some(t=>t<start||t>=end))
+  return {h,status:"LATE",scoring_policy:o.scoring_policy};
  const forecast=direction(o.forecast),entry=direction(o.strategy);
- const q=o.quote,valid=o.quote_eligible===true&&o.eligible===true&&entry&&q&&Number.isFinite(q.ask)&&q.ask>0&&q.ask<1&&Number.isFinite(q.estimated_fee)&&q.estimated_fee>=0&&q.ask+q.estimated_fee<1;
- return {h,status:"CAPTURED",forecast:forecast||"WAIT",eligible_entry:valid?entry:null,cost_ticks:valid?Math.round((q.ask+q.estimated_fee)*10000):null,strategy_direction:entry||((o.strategy==="WAIT")?"WAIT":null),attribution:sanitizeAttribution(o.attribution)};
+ const q=o.quote,valid=q?.source==="NORMALIZED_ORDER_BOOK"&&o.quote_eligible===true&&o.eligible===true&&entry&&q&&Number.isFinite(q.ask)&&q.ask>0&&q.ask<1&&Number.isFinite(q.estimated_fee)&&q.estimated_fee>=0&&q.ask+q.estimated_fee<1;
+ return {h,status:"CAPTURED",scoring_policy:o.scoring_policy,forecast:forecast||"WAIT",eligible_entry:valid?entry:null,cost_ticks:valid?Math.round((q.ask+q.estimated_fee)*10000):null,strategy_direction:entry||((o.strategy==="WAIT")?"WAIT":null),attribution:sanitizeAttribution(o.attribution)};
 }
 
 const side=()=>({correct:0,incorrect:0});
@@ -67,7 +68,7 @@ const summarizeSide=s=>({correct:s.correct,incorrect:s.incorrect,calls:resultCou
 export function horizonSummary(buckets,start,now,attributionStart,lateStart){
  const totals=newHorizonBucket();for(const b of buckets)mergeCounters(totals,b);
  return {status:Number.isFinite(start)?"FORWARD_ONLY":"NOT_STARTED",start_at:Number.isFinite(start)?new Date(start).toISOString():null,retention_days:HORIZON_RETENTION_DAYS,as_of:new Date(now).toISOString(),
-  scope:"Finalized contracts with at least one verified scheduled observation, opened at or after forward start, within rolling 30 UTC close dates. Missing/late minutes are not interpolated. Entirely unseen contracts and unresolved contracts are not in the scored denominator. Quote-only hypothetical one-unit entries after estimated fee; each horizon is a separate experiment, no real fills.",
+  scope:"Finalized contracts with at least one verified scheduled observation, opened at or after forward start, within rolling 30 UTC close dates. Missing/late minutes are not interpolated. Entirely unseen contracts and unresolved contracts are not in the scored denominator. Historical cohorts may mix listing and book quotes or older freshness policy. Quote-only hypothetical one-unit entries after estimated fee; each horizon is a separate experiment, no real fills.",
   finalized_binary_contracts:totals.settled,void_contracts:totals.void,expired_unsettled_contracts:totals.expired_unsettled,reason_attribution:reasonAttributionSummary(buckets,attributionStart,now,totals.settled),
   horizons:HORIZONS.map(h=>{
    const r=totals.horizons[h],forecast={UP:summarizeSide(r.forecast.UP),DOWN:summarizeSide(r.forecast.DOWN)},entries={UP:summarizeSide(r.entry.UP),DOWN:summarizeSide(r.entry.DOWN)};
