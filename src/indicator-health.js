@@ -4,7 +4,8 @@ const compare=(v,w)=>Number.isFinite(v)&&Number.isFinite(w)?flag(v>w,v<w):null;
 const single=(v,side)=>typeof v==="boolean"?(v?side:"neutral"):null;
 const inputs=["volume","atr"];
 const oneSide={strict_down:"down",reclaim:"up"};
-const keys=["ema1","ema3","ema5","ema15","rsi1","rsi5","macd","roc3","roc5","divergence_research","retest_research","fakeout","supply_demand","breakout","sweep","early","strict_down","reclaim","volume","atr","book","feeds"];
+export const INDICATOR_KEYS=Object.freeze(["ema1","ema3","ema5","ema15","rsi1","rsi5","macd","roc3","roc5","divergence_research","retest_research","fakeout","supply_demand","breakout","sweep","early","strict_down","reclaim","volume","atr","book","feeds"]);
+const keys=INDICATOR_KEYS;
 export function indicatorSample(signal={}){
  const m=signal.metrics||{},f=signal.forecast||{},c=signal.corrected_structure_diagnostics;
  const div=c?.available?c.pivot_divergence:null,retest=c?.available?c.retest:null;

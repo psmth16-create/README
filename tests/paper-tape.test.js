@@ -305,3 +305,27 @@ test("official finalized audit carries one exact +3 research point without fee o
   const legacy=structuredClone(a);delete legacy.early_research;assert.equal(sanitizeWindowAudit(legacy).early_research.status,"UNKNOWN_LEGACY");
  }finally{Date.now=realNow;}
 });
+
+test("indicator outcome cohort uses exact official settlement once and survives raw expiry in existing daily bucket",async()=>{
+ const {env,map}=envFor(),realNow=Date.now;let now=Date.parse("2026-12-25T20:00:00Z"),open=now+15*MIN;Date.now=()=>now;
+ try{
+  await collectPaperTape(env,null,async()=>({}));
+  now=open+3*MIN+1000;const s=makeSnapshot(now,open,"WAIT","UP"),cutoff=open+3*MIN;
+  s.candles={ok:true,latest_completed_at:new Date(cutoff).toISOString(),series:Array.from({length:21},(_,i)=>({time:cutoff-(21-i)*MIN,close:80000+i,high:80001+i,low:79999+i,volume:10}))};
+  s.signal.forecast.roc_3m_pct=.1;s.signal.metrics.rsi_1m=60;
+  await collectPaperTape(env,s,async()=>({}),now,open+3*MIN);
+  const duplicate=structuredClone(s);duplicate.signal.forecast.roc_3m_pct=-.1;await collectPaperTape(env,duplicate,async()=>({}),now,open+3*MIN);
+  now=open+15*MIN;await collectPaperTape(env,null,async()=>({market:{ticker,status:"determined",result:"yes"}}));
+  assert.equal((await readPaperTape(env)).indicator_outcomes_v1.finalized,0);
+  now+=5*MIN;await collectPaperTape(env,null,async()=>({market:{ticker,status:"finalized",result:"yes"}}));
+  let r=await readPaperTape(env),a=r.indicator_outcomes_v1;
+  assert.equal(a.finalized,1);assert.equal(a.captured,1);assert.equal(a.indicators.roc3.by_direction.UP.correct,1);assert.equal(a.indicators.roc3.paired_midpoint.calls,1);
+  assert.equal(a.indicators.roc3.paired_midpoint.midpoint_correct,0);assert.equal(a.indicators.rsi1.correct,1);
+  assert.equal((await readPaperTapeHealth(env)).recent_finalized_model_window.early_research.indicator_states.roc3,"up");
+  assert.doesNotMatch(JSON.stringify(await readPaperTapeHealth(env)),/indicator_outcomes_v1/);
+  now+=5*MIN;await collectPaperTape(env,null,async()=>({market:{ticker,status:"finalized",result:"yes"}}));
+  assert.equal((await readPaperTape(env)).indicator_outcomes_v1.finalized,1);
+  now+=4*86400000;await collectPaperTape(env,null,async()=>({}));r=await readPaperTape(env);assert.equal(r.summary.contracts,0);
+  assert.equal(r.indicator_outcomes_v1.indicators.roc3.correct,1);assert.equal([...map.keys()].filter(k=>k.startsWith("h:")).length,1);
+ }finally{Date.now=realNow;}
+});

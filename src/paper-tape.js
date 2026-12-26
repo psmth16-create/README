@@ -1,4 +1,5 @@
 import {indicatorSample,recordIndicators,indicatorSummary} from "./indicator-health.js";
+import {scoreIndicatorContract,indicatorOutcomeSummary,sanitizeIndicatorStates} from "./indicator-outcomes.js";
 import {captureResearchFeatures,sanitizeResearchFeatures} from "./tape-features.js";
 import {bookEntry} from "./market-integrity.js";
 import {captureDecisionAttribution,sanitizeAttribution} from "./tape-attribution.js";
@@ -131,7 +132,7 @@ function earlyResearchPoint(input,open){
  if(!times.every(t=>Number.isSafeInteger(t)&&t>=start&&t<end)||input.scheduled_at>input.snapshot_started_at||input.snapshot_started_at>input.snapshot_at||input.snapshot_at>input.decision_at||input.decision_at>input.observed_at||input.observed_at-input.snapshot_started_at>MAX_SCORING_AGE)return {version:1,elapsed_minute:3,status:"UNVERIFIED"};
  const features=sanitizeResearchFeatures(input.features,{start:input.snapshot_started_at,decision:input.decision_at,observed:input.observed_at});
  if(!features)return {version:1,elapsed_minute:3,status:"UNVERIFIED"};
- return {version:1,elapsed_minute:3,status:"CAPTURED",scoring_policy:policy,scheduled_at:input.scheduled_at,snapshot_started_at:input.snapshot_started_at,snapshot_at:input.snapshot_at,decision_at:input.decision_at,observed_at:input.observed_at,baseline_forecast:auditDir(input.baseline_forecast),technical_direction:auditDir(input.technical_direction),model_decision:auditDecision(input.model_decision),features};
+ return {version:1,elapsed_minute:3,status:"CAPTURED",scoring_policy:policy,scheduled_at:input.scheduled_at,snapshot_started_at:input.snapshot_started_at,snapshot_at:input.snapshot_at,decision_at:input.decision_at,observed_at:input.observed_at,baseline_forecast:auditDir(input.baseline_forecast),technical_direction:auditDir(input.technical_direction),model_decision:auditDecision(input.model_decision),indicator_states:sanitizeIndicatorStates(input.indicator_states,features),features};
 }
 function captureEarlyResearch(r,forwardStart){
  const start=r.open+3*MIN,end=start+MIN;
@@ -141,7 +142,7 @@ function captureEarlyResearch(r,forwardStart){
  if(o.scoring_policy!==SCORING_POLICY||!o.research_features_v1)return earlyResearchPoint({version:1,elapsed_minute:3,status:"UNKNOWN_LEGACY"},r.open);
  if(observed?.status==="LATE")return earlyResearchPoint({version:1,elapsed_minute:3,status:"LATE"},r.open);
  if(observed?.status!=="CAPTURED"||r.horizon_observations?.[3]?.scoring_policy!==SCORING_POLICY||r.horizon_observations?.[3]?.status!=="CAPTURED")return earlyResearchPoint({version:1,elapsed_minute:3,status:"UNVERIFIED"},r.open);
- return earlyResearchPoint({version:1,elapsed_minute:3,status:"CAPTURED",scoring_policy:o.scoring_policy,scheduled_at:o.scheduled_at,snapshot_started_at:o.snapshot_started_at,snapshot_at:o.snapshot_at,decision_at:o.decision_at,observed_at:o.observed_at,baseline_forecast:o.forecast,technical_direction:o.strategy,model_decision:o.decision,features:o.research_features_v1},r.open);
+ return earlyResearchPoint({version:1,elapsed_minute:3,status:"CAPTURED",scoring_policy:o.scoring_policy,scheduled_at:o.scheduled_at,snapshot_started_at:o.snapshot_started_at,snapshot_at:o.snapshot_at,decision_at:o.decision_at,observed_at:o.observed_at,baseline_forecast:o.forecast,technical_direction:o.strategy,model_decision:o.decision,indicator_states:o.indicators,features:o.research_features_v1},r.open);
 }
 export function sanitizeWindowAudit(p){
  const open=auditInt(p?.open_at),close=auditInt(p?.close_at),verified=auditInt(p?.verified_at);
@@ -189,6 +190,7 @@ export class PaperDecisionTape{
       scoring_policy:{version:SCORING_POLICY,start_at:Number.isFinite(meta?.strict_start_at)?iso(meta.strict_start_at):null,scope:"New verified snapshot START within 10 seconds, actual decision timestamp, independent book quote only. Prior history retained and mixed aggregates are not directly comparable.",scheduled_attempts:meta?.strict_attempts??null},
       fresh_book_summary:summarize(rows.filter(r=>r.open>=meta?.strict_start_at).map(r=>({...r,observations:r.observations.filter(o=>o.scoring_policy===SCORING_POLICY)})).filter(r=>r.observations.length)),
       fresh_book_horizons:{...horizonSummary(buckets.map(b=>b.strict_policy).filter(Boolean),meta?.strict_start_at,now,undefined,meta?.strict_start_at),scope:"FRESH_BOOK_V1 only: verified exact-minute timestamps, normalized book eligibility, official finalized outcome. Entirely unseen and unsettled excluded; missing/late never invented."},
+      indicator_outcomes_v1:indicatorOutcomeSummary(buckets,meta?.indicator_outcomes_start_at,now),
       gap_minutes:gaps.filter(t=>t>=now-RETENTION).length,latest_observation_at:rows[0]?.observations.at(-1)?.observed_at??null,summary:summarize(rows),indicator_health:indicatorSummary(meta?.indicators_v2??meta?.indicators),legacy_indicator_health:indicatorSummary(meta?.indicators),exact_horizon_summary:horizonSummary(buckets,meta?.horizons_start_at,now,meta?.attribution_start_at,meta?.late_start_at),
       recent_contracts:rows.slice(0,16).map(({pending_key,...r})=>({...r,observations:r.observations.map(o=>({...o,forecast_correct:dir(o.forecast)&&dir(r.result)?o.forecast===r.result:null})),first_quote_eligible_buy:r.observations.find(o=>o.quote_eligible)?(()=>{const o=r.observations.find(o=>o.quote_eligible),correct=dir(r.result)?o.strategy===r.result:null;return {observed_at:o.observed_at,direction:o.strategy,correct,hypothetical_net:correct===null?null:Number(((correct?1:0)-o.quote.ask-o.quote.estimated_fee).toFixed(4))};})():null}))});
    }
@@ -199,6 +201,7 @@ export class PaperDecisionTape{
     if(o&&(!validTicker(o.ticker)||!Number.isFinite(o.close)||!Number.isFinite(o.observed_at)||o.close-o.open!==15*MIN||o.observed_at<o.open||o.observed_at>=o.close||Math.abs(now-o.observed_at)>2*MIN))return response({ok:false,error:"Invalid observation"},400);
     return await store.transaction(async tx=>{
      const meta=await tx.get("health")||{first_attempt_at:now,latest_attempt_at:now,latest_observation_at:null,latest_gap_at:null,observations_recorded:0};
+     if(!Number.isFinite(meta.indicator_outcomes_start_at))meta.indicator_outcomes_start_at=horizonStart(now);
      if(!Number.isFinite(meta.research_audit_start_at))meta.research_audit_start_at=horizonStart(now);
      if(!Number.isFinite(meta.strict_start_at))meta.strict_start_at=horizonStart(now);
      if(!Number.isFinite(meta.late_start_at))meta.late_start_at=horizonStart(now);
@@ -279,6 +282,7 @@ export class PaperDecisionTape{
          if(r.open>=meta.strict_start_at&&r.observations.some(o=>o.scoring_policy===SCORING_POLICY)){
           const strict=bucket.strict_policy??=newHorizonBucket();scoreHorizonContract(strict,{...r,horizon_observations:Object.fromEntries(Object.entries(r.horizon_observations||{}).filter(([,o])=>o.scoring_policy===SCORING_POLICY))},{lateStart:meta.strict_start_at});
          }
+         scoreIndicatorContract(bucket,r,meta.indicator_outcomes_start_at);
          await tx.put(day,bucket);
          await tx.put(seen,day);await tx.put("hx:"+day.slice(2)+":"+r.ticker,seen);
         }
